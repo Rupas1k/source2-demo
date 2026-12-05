@@ -6,14 +6,14 @@ use crate::stream::field_path::{FieldOp, FieldPathCodec};
 
 pub(crate) struct FieldReader {
     codec: FieldPathCodec,
-    paths_buf: [FieldPath; 8192],
+    paths_buf: [FieldPath; 16384],
 }
 
 impl Default for FieldReader {
     fn default() -> Self {
         FieldReader {
             codec: FieldPathCodec::default(),
-            paths_buf: [FieldPath::default(); 8192],
+            paths_buf: [FieldPath::default(); 16384],
         }
     }
 }
