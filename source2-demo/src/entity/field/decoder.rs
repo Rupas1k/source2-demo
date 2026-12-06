@@ -835,9 +835,13 @@ impl QuantizedFloatDecoder {
 
         // Round to the nearest step like the encoder does. Truncating can keep a
         // RoundUp/RoundDown marker the encoder never writes, which desyncs the stream.
-        let i = ((v - self.low) * self.high_low_mul).round_ties_even() as u32;
+        let i = self.quantized_step(v);
 
         self.low + (self.high - self.low) * i as f32 * self.dec_mul
+    }
+
+    fn  quantized_step(&self, value: f32) -> u32 {
+        ((value - self.low) * self.high_low_mul).round_ties_even() as u32
     }
 
     fn decode_float(&self, reader: &mut SliceReader) -> f32 {
@@ -896,8 +900,8 @@ impl Encode<f32> for QuantizedFloatDecoder {
             writer.write_bit(false)?;
         }
 
-        let q = self.quantize(value);
-        let i = ((q - self.low) * self.high_low_mul) as u32;
+        let i = self.quantized_step(value.max(self.low).min(self.high));
+        
         writer.write_bits(self.bit_count, i as u64)
     }
 }
