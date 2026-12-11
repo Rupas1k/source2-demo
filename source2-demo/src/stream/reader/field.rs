@@ -4,16 +4,21 @@ use crate::entity::field::{Decode, FieldPath, FieldState, Serializer};
 use crate::reader::{BitsReader, SliceReader};
 use crate::stream::field_path::{FieldOp, FieldPathCodec};
 
+const PATHS_CAPACITY: usize = 16384;
+
 pub(crate) struct FieldReader {
     codec: FieldPathCodec,
-    paths_buf: [FieldPath; 16384],
+    paths_buf: Box<[FieldPath; PATHS_CAPACITY]>,
 }
 
 impl Default for FieldReader {
     fn default() -> Self {
         FieldReader {
             codec: FieldPathCodec::default(),
-            paths_buf: [FieldPath::default(); 16384],
+            paths_buf: vec![FieldPath::default(); PATHS_CAPACITY]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
         }
     }
 }
