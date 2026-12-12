@@ -9,7 +9,7 @@ where
     W: Write + Seek,
 {
     pub(crate) fn read_next_raw_message(&mut self) -> Result<Option<RawDemoMessage>, ParserError> {
-        read_raw_command(&mut self.parser.reader)
+        read_raw_command(&mut self.parser.reader, Vec::new())
     }
 
     pub(crate) fn decode_raw_payload(message: &RawDemoMessage) -> Result<Vec<u8>, ParserError> {

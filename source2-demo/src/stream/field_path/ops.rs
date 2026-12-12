@@ -1,5 +1,5 @@
 use crate::entity::field::FieldPath;
-use crate::reader::{BitsReader, SliceReader};
+use crate::stream::reader::{BitsReader, SliceReader};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldOp {

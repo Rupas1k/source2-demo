@@ -1,23 +1,42 @@
+use super::framing::decode_payload;
+use super::traits::{MessageReader, OuterMessage, ReplayInfoReader};
+use super::BitsReader;
 use crate::error::ParserError;
 #[cfg(feature = "deadlock")]
 use crate::proto::{
     CCitadelUserMsgPostMatchDetails, CDemoPacket, CMsgMatchMetaDataContents, CitadelUserMessageIds,
 };
 use crate::proto::{CDemoFileInfo, EDemoCommands, Message};
-use crate::stream::bits::BitsReader;
-use crate::stream::msg::{MessageReader, OuterMessage, ReplayInfoReader};
 use crate::stream::reader::{SeekableReader, SliceReader};
+use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::io::{Read, Seek};
 
 pub(crate) struct RawDemoMessage {
     pub(crate) msg_type: EDemoCommands,
     pub(crate) tick: u32,
     pub(crate) raw_payload: Vec<u8>,
+    decoded: OnceCell<Vec<u8>>,
     pub(crate) compressed: bool,
+}
+
+impl RawDemoMessage {
+    // Outer and packet callbacks may inspect the same compressed command.
+    pub(crate) fn payload(&self) -> Result<&[u8], ParserError> {
+        if !self.compressed {
+            return Ok(&self.raw_payload);
+        }
+        if let Some(bytes) = self.decoded.get() {
+            return Ok(bytes);
+        }
+        let bytes = decode_payload(Cow::Borrowed(&self.raw_payload), self.compressed)?.into_owned();
+        Ok(self.decoded.get_or_init(|| bytes))
+    }
 }
 
 pub(crate) fn read_raw_command(
     reader: &mut impl BitsReader,
+    mut raw_payload: Vec<u8>,
 ) -> Result<Option<RawDemoMessage>, ParserError> {
     reader.refill();
     if reader.remaining_bytes() == 0 {
@@ -25,11 +44,13 @@ pub(crate) fn read_raw_command(
     }
     let header = super::framing::CommandHeader::read(reader);
     let msg_type = EDemoCommands::try_from(header.id as i32)?;
+    reader.read_bytes_into(header.size, &mut raw_payload);
     Ok(Some(RawDemoMessage {
         msg_type,
         tick: header.tick,
         compressed: header.compressed,
-        raw_payload: reader.read_bytes(header.size),
+        raw_payload,
+        decoded: OnceCell::new(),
     }))
 }
 
@@ -39,15 +60,12 @@ fn read_outer_message(reader: &mut impl BitsReader) -> Result<Option<OuterMessag
         tick,
         compressed,
         raw_payload,
-    }) = read_raw_command(reader)?
+        ..
+    }) = read_raw_command(reader, Vec::new())?
     else {
         return Ok(None);
     };
-    let buf = if compressed {
-        snap::raw::Decoder::new().decompress_vec(&raw_payload)?
-    } else {
-        raw_payload
-    };
+    let buf = decode_payload(Cow::Owned(raw_payload), compressed)?.into_owned();
     Ok(Some(OuterMessage {
         msg_type,
         tick,
@@ -120,7 +138,11 @@ impl<'a> ReplayInfoReader for SliceReader<'a> {
 
         let mut reader = SliceReader::new(&source_data[offset..]);
         Ok(CDemoFileInfo::decode(
-            reader.read_next_message()?.unwrap().buf.as_slice(),
+            reader
+                .read_next_message()?
+                .ok_or(ParserError::ReplayEncodingError)?
+                .buf
+                .as_slice(),
         )?)
     }
 

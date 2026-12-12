@@ -1,4 +1,4 @@
-use crate::stream::bits::BitsWriter;
+use super::BitsWriter;
 use bitter::{BitWriter, LittleEndianWriter};
 use std::io;
 

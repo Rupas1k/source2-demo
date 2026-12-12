@@ -122,8 +122,8 @@ impl<R: Read + Seek> BitsReader for SeekableReader<R> {
     }
 
     #[inline(always)]
-    fn read_bytes(&mut self, amount: u32) -> Vec<u8> {
-        let mut bytes = vec![0u8; amount as usize];
+    fn read_bytes_into(&mut self, amount: u32, bytes: &mut Vec<u8>) {
+        bytes.resize(amount as usize, 0);
         let mut bytes_read = 0;
 
         unsafe {
@@ -159,7 +159,7 @@ impl<R: Read + Seek> BitsReader for SeekableReader<R> {
             }
         }
 
-        bytes
+        bytes[bytes_read as usize..].fill(0);
     }
 
     #[inline]

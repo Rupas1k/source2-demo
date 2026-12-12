@@ -1,8 +1,8 @@
 #[cfg(feature = "entity-field-updates")]
 use crate::entity::field::FieldValue;
 use crate::entity::field::{Decode, FieldPath, FieldState, Serializer};
-use crate::reader::{BitsReader, SliceReader};
 use crate::stream::field_path::{FieldOp, FieldPathCodec};
+use crate::stream::reader::{BitsReader, SliceReader};
 
 const PATHS_CAPACITY: usize = 16384;
 

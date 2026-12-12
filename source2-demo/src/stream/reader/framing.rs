@@ -1,7 +1,7 @@
+use super::BitsReader;
 use super::SliceReader;
 use crate::error::ParserError;
 use crate::proto::{CDemoFullPacket, CDemoPacket, EDemoCommands, Message};
-use crate::stream::bits::BitsReader;
 use std::{borrow::Cow, ops::Range};
 
 /// Location of one outer command in the original replay.
@@ -33,14 +33,18 @@ impl Command {
         let data = file
             .get(self.range.clone())
             .ok_or(ParserError::InvalidFrame("command range outside replay"))?;
-        if self.compressed {
-            snap::raw::Decoder::new()
-                .decompress_vec(data)
-                .map(Cow::Owned)
-                .map_err(ParserError::from)
-        } else {
-            Ok(Cow::Borrowed(data))
-        }
+        decode_payload(Cow::Borrowed(data), self.compressed)
+    }
+}
+
+pub(super) fn decode_payload(
+    data: Cow<'_, [u8]>,
+    compressed: bool,
+) -> Result<Cow<'_, [u8]>, ParserError> {
+    if compressed {
+        Ok(Cow::Owned(snap::raw::Decoder::new().decompress_vec(&data)?))
+    } else {
+        Ok(data)
     }
 }
 

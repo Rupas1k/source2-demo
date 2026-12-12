@@ -1,25 +1,27 @@
-use crate::reader::{BitsReader, SliceReader};
 use crate::stream::field_path::{FieldOp, FIELD_OPS};
+use crate::stream::reader::{BitsReader, SliceReader};
 use bitter::BitReader;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
-use std::rc::Rc;
+use std::sync::LazyLock;
 
 const DECODE_TABLE_BITS: u32 = 8;
 const DECODE_TABLE_LEN: usize = 1 << DECODE_TABLE_BITS;
 
 #[derive(Clone, Debug)]
 pub(crate) struct FieldPathCodec {
-    tree: Rc<FieldPathTree>,
-    decode_table: Rc<[Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN]>,
+    tree: &'static FieldPathTree,
+    decode_table: &'static [Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN],
 }
 
 impl Default for FieldPathCodec {
     fn default() -> Self {
-        let tree = Rc::new(FieldPathTree::default());
+        static TREE: LazyLock<FieldPathTree> = LazyLock::new(FieldPathTree::default);
+        static TABLE: LazyLock<[Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN]> =
+            LazyLock::new(|| TREE.decode_table());
         Self {
-            decode_table: Rc::new(tree.decode_table()),
-            tree,
+            decode_table: &TABLE,
+            tree: &TREE,
         }
     }
 }
@@ -36,7 +38,7 @@ impl FieldPathCodec {
             }
         }
 
-        let mut node = self.tree.as_ref();
+        let mut node = self.tree;
         loop {
             node = if reader.read_bool() {
                 node.right()
