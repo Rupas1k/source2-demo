@@ -11,9 +11,11 @@ pub(crate) enum PacketDataRewrite {
     Changed(Vec<u8>),
 }
 
-enum PacketDataPart {
-    Original { start_bit: usize, bit_len: usize },
-    Changed(PacketMessage),
+// Only edits need storage. Consecutive untouched messages are copied as one bit range.
+struct PacketEdit {
+    start: usize,
+    end: usize,
+    replacement: Option<PacketMessage>,
 }
 
 impl<'a, R, W> DemoWriter<'a, R, W>
@@ -30,9 +32,9 @@ where
         let mut reader = SliceReader::new(data);
         let retain_messages = self.has_rewriters(RewriteInterests::PACKET_MESSAGES);
         let mut messages = Vec::new();
-        let mut parts = Vec::new();
-        let mut scratch = Vec::new();
-        let mut changed = false;
+        let mut edits = Vec::new();
+        let mut scratch = std::mem::take(&mut self.packet_scratch);
+        let mut message_end = 0;
 
         'messages: loop {
             let message_start = bit_position(&reader);
@@ -40,10 +42,19 @@ where
                 break;
             };
             let msg_type = msg_type as i32;
-            let msg_buf = std::mem::take(&mut scratch);
-            let message_end = bit_position(&reader);
+            let mut msg_payload = std::mem::take(&mut scratch);
+            message_end = bit_position(&reader);
 
-            let mut msg_payload = msg_buf;
+            let mut drop_message = |payload| {
+                if !retain_messages {
+                    edits.push(PacketEdit {
+                        start: message_start,
+                        end: message_end,
+                        replacement: None,
+                    });
+                }
+                scratch = payload;
+            };
             let mut payload_changed = false;
             let ctx = &self.parser.context;
             for mut rewriter in self.rewriters.subscribers(RewriteInterests::PACKET_MESSAGE) {
@@ -54,11 +65,10 @@ where
                     msg_payload.as_slice(),
                 )? {
                     MessageRewrite::Drop => {
-                        changed = true;
+                        drop_message(msg_payload);
                         continue 'messages;
                     }
                     MessageRewrite::Replace(bytes) => {
-                        changed = true;
                         payload_changed = true;
                         msg_payload = bytes;
                     }
@@ -79,7 +89,6 @@ where
                                 self.rewrite_svc_packet_entities(msg_payload.as_slice())?
                             {
                                 msg_payload = rewritten;
-                                changed = true;
                                 payload_changed = true;
                             }
                             handled_entity = true;
@@ -101,18 +110,16 @@ where
                                     .rewrite_svc_create_string_table(ctx, tick, &mut msg)?
                                 {
                                     MessageRewrite::Drop => {
-                                        changed = true;
+                                        drop_message(msg_payload);
                                         continue 'messages;
                                     }
                                     MessageRewrite::Keep => {}
                                     MessageRewrite::Rewrite => {
-                                        changed = true;
                                         payload_changed = true;
                                         table_changed = false;
                                         msg_payload = msg.encode_to_vec();
                                     }
                                     MessageRewrite::Replace(bytes) => {
-                                        changed = true;
                                         payload_changed = true;
                                         table_changed = false;
                                         if update_string_table_state {
@@ -129,7 +136,6 @@ where
                             }
                             if table_changed {
                                 msg_payload = msg.encode_to_vec();
-                                changed = true;
                                 payload_changed = true;
                             }
                         }
@@ -150,18 +156,16 @@ where
                                     .rewrite_svc_update_string_table(ctx, tick, &mut msg)?
                                 {
                                     MessageRewrite::Drop => {
-                                        changed = true;
+                                        drop_message(msg_payload);
                                         continue 'messages;
                                     }
                                     MessageRewrite::Keep => {}
                                     MessageRewrite::Rewrite => {
-                                        changed = true;
                                         payload_changed = true;
                                         table_changed = false;
                                         msg_payload = msg.encode_to_vec();
                                     }
                                     MessageRewrite::Replace(bytes) => {
-                                        changed = true;
                                         payload_changed = true;
                                         table_changed = false;
                                         if update_string_table_state {
@@ -178,7 +182,6 @@ where
                             }
                             if table_changed {
                                 msg_payload = msg.encode_to_vec();
-                                changed = true;
                                 payload_changed = true;
                             }
                         }
@@ -194,18 +197,16 @@ where
             if retain_messages {
                 messages.push(PacketMessage::new(msg_type, msg_payload));
             } else if payload_changed {
-                parts.push(PacketDataPart::Changed(PacketMessage::new(
-                    msg_type,
-                    msg_payload,
-                )));
+                edits.push(PacketEdit {
+                    start: message_start,
+                    end: message_end,
+                    replacement: Some(PacketMessage::new(msg_type, msg_payload)),
+                });
             } else {
                 scratch = msg_payload;
-                parts.push(PacketDataPart::Original {
-                    start_bit: message_start,
-                    bit_len: message_end - message_start,
-                });
             }
         }
+        self.packet_scratch = scratch;
 
         for mut rewriter in self
             .rewriters
@@ -213,10 +214,9 @@ where
         {
             let ctx = &self.parser.context;
             rewriter.rewrite_packet_messages(ctx, tick, &mut messages)?;
-            changed = true;
         }
 
-        if !changed {
+        if !retain_messages && edits.is_empty() {
             return Ok(PacketDataRewrite::Unchanged);
         }
 
@@ -229,18 +229,17 @@ where
                 writer.write_bytes(message.payload.as_slice())?;
             }
         } else {
-            for part in parts {
-                match part {
-                    PacketDataPart::Original { start_bit, bit_len } => {
-                        copy_original_bits(data, start_bit, bit_len, &mut writer)?;
-                    }
-                    PacketDataPart::Changed(message) => {
-                        writer.write_ubit_var(message.msg_type as u32)?;
-                        writer.write_var_u32(message.payload.len() as u32)?;
-                        writer.write_bytes(message.payload.as_slice())?;
-                    }
+            let mut start = 0;
+            for edit in edits {
+                copy_original_bits(data, start, edit.start - start, &mut writer)?;
+                if let Some(message) = edit.replacement {
+                    writer.write_ubit_var(message.msg_type as u32)?;
+                    writer.write_var_u32(message.payload.len() as u32)?;
+                    writer.write_bytes(&message.payload)?;
                 }
+                start = edit.end;
             }
+            copy_original_bits(data, start, message_end - start, &mut writer)?;
         }
         writer.flush()?;
         drop(writer);

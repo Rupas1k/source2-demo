@@ -1853,6 +1853,32 @@ fn keep_preserves_original_snappy_encoding() {
 }
 
 #[test]
+fn sparse_edits_preserve_unaligned_runs_and_allow_empty_packets() {
+    let replay = minimal_replay();
+    let mut writer = DemoWriter::from_slice(&replay, Cursor::new(Vec::new())).unwrap();
+    writer.add_rewriter(ReplaceAndDropPacketMessages);
+    let input = packet_data(&[
+        (1, &[1]),
+        (2, &[2]),
+        (8, &[]),
+        (3, &[3]),
+        (7, &[4]),
+        (4, &[5]),
+        (8, &[6]),
+    ]);
+    let expected = packet_data(&[(1, &[1]), (2, &[2]), (3, &[3]), (7, &[9, 9]), (4, &[5])]);
+    assert_eq!(
+        writer.rewrite_packet_data(0, &input, false).unwrap(),
+        expected
+    );
+    let drops = packet_data(&[(8, &[1]), (8, &[2])]);
+    assert!(writer
+        .rewrite_packet_data(0, &drops, false)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn missing_file_info_is_an_error_for_both_readers() {
     let replay = replay_with_messages(&[]);
     assert!(matches!(
