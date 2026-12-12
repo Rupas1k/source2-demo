@@ -48,25 +48,16 @@ impl FieldDecoder {
 
             "CUtlBinaryBlock" => FieldDecoder::BinaryBlock,
 
-            "Vector" | "VectorWS" => FieldDecoder::Vector(VectorDecoder {
-                properties,
-                dimensions: 3,
-            }),
-            "Vector2D" => FieldDecoder::Vector(VectorDecoder {
-                properties,
-                dimensions: 2,
-            }),
-            "Vector4D" | "Quaternion" => FieldDecoder::Vector(VectorDecoder {
-                properties,
-                dimensions: 4,
-            }),
+            "Vector" | "VectorWS" => FieldDecoder::Vector(VectorDecoder::new(properties, 3)),
+            "Vector2D" => FieldDecoder::Vector(VectorDecoder::new(properties, 2)),
+            "Vector4D" | "Quaternion" => FieldDecoder::Vector(VectorDecoder::new(properties, 4)),
 
             "QAngle" => FieldDecoder::QAngle(QAngleDecoder { properties }),
 
             "CNetworkedQuantizedFloat" => {
                 FieldDecoder::QuantizedFloat(QuantizedFloatDecoder::new(&properties))
             }
-            "float32" | "GameTime_t" => FieldDecoder::Float32(Float32Decoder { properties }),
+            "float32" | "GameTime_t" => FieldDecoder::Float32(Float32Decoder::new(properties)),
 
             "int8" => FieldDecoder::Signed8(Signed8Decoder { properties }),
             "int16" => FieldDecoder::Signed16,
@@ -199,11 +190,25 @@ impl Encode for FieldDecoder {
 
 #[derive(Clone, Copy)]
 pub(crate) struct VectorDecoder {
-    properties: FieldProperties,
+    component: Float32Decoder,
+    normal: bool,
     pub(crate) dimensions: u8,
 }
 
 impl VectorDecoder {
+    fn new(properties: FieldProperties, dimensions: u8) -> Self {
+        let normal = dimensions == 3 && properties.encoder == Some(FieldEncoder::Normal);
+        Self {
+            component: if normal {
+                Float32Decoder::Raw
+            } else {
+                Float32Decoder::new(properties)
+            },
+            normal,
+            dimensions,
+        }
+    }
+
     pub(crate) fn dimensions(&self) -> u8 {
         self.dimensions
     }
@@ -211,28 +216,26 @@ impl VectorDecoder {
 
 impl Decode for VectorDecoder {
     fn decode(&self, reader: &mut SliceReader) -> FieldValue {
-        let decoder = Float32Decoder {
-            properties: self.properties,
-        };
+        let decoder = &self.component;
 
         match self.dimensions {
-            2 => FieldValue::Vector2D([decoder.decode(reader).f32(), decoder.decode(reader).f32()]),
+            2 => FieldValue::Vector2D([decoder.read_float(reader), decoder.read_float(reader)]),
             3 => {
-                if self.properties.encoder == Some(FieldEncoder::Normal) {
+                if self.normal {
                     FieldValue::Vector3D(reader.read_normal_vec3())
                 } else {
                     FieldValue::Vector3D([
-                        decoder.decode(reader).f32(),
-                        decoder.decode(reader).f32(),
-                        decoder.decode(reader).f32(),
+                        decoder.read_float(reader),
+                        decoder.read_float(reader),
+                        decoder.read_float(reader),
                     ])
                 }
             }
             4 => FieldValue::Vector4D([
-                decoder.decode(reader).f32(),
-                decoder.decode(reader).f32(),
-                decoder.decode(reader).f32(),
-                decoder.decode(reader).f32(),
+                decoder.read_float(reader),
+                decoder.read_float(reader),
+                decoder.read_float(reader),
+                decoder.read_float(reader),
             ]),
             _ => unreachable!("Invalid vector dimension: {}", self.dimensions),
         }
@@ -241,9 +244,7 @@ impl Decode for VectorDecoder {
 
 impl Skip for VectorDecoder {
     fn skip(&self, reader: &mut SliceReader) {
-        let decoder = Float32Decoder {
-            properties: self.properties,
-        };
+        let decoder = &self.component;
 
         match self.dimensions {
             2 => {
@@ -251,7 +252,7 @@ impl Skip for VectorDecoder {
                 decoder.skip(reader);
             }
             3 => {
-                if self.properties.encoder == Some(FieldEncoder::Normal) {
+                if self.normal {
                     reader.read_normal_vec3();
                 } else {
                     decoder.skip(reader);
@@ -272,9 +273,7 @@ impl Skip for VectorDecoder {
 
 impl Encode for VectorDecoder {
     fn encode(&self, writer: &mut BitstreamWriter<'_>, value: &FieldValue) -> io::Result<()> {
-        let decoder = Float32Decoder {
-            properties: self.properties,
-        };
+        let decoder = &self.component;
 
         match self.dimensions {
             2 => {
@@ -285,7 +284,7 @@ impl Encode for VectorDecoder {
                 decoder.encode(writer, &FieldValue::Float(v[1]))
             }
             3 => {
-                if self.properties.encoder == Some(FieldEncoder::Normal) {
+                if self.normal {
                     let v: [f32; 3] = value.try_into().map_err(|_| {
                         io::Error::new(io::ErrorKind::InvalidInput, "expected vec3")
                     })?;
@@ -422,48 +421,55 @@ impl Encode for Unsigned64Decoder {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Float32Decoder {
-    properties: FieldProperties,
+pub(crate) enum Float32Decoder {
+    Raw,
+    Coord,
+    SimTime,
+    RuneTime(u32),
+    Quantized(QuantizedFloatDecoder),
+}
+
+impl Float32Decoder {
+    fn new(properties: FieldProperties) -> Self {
+        match properties.encoder {
+            Some(FieldEncoder::Coord) => Self::Coord,
+            Some(FieldEncoder::SimTime) => Self::SimTime,
+            Some(FieldEncoder::RuneTime) => Self::RuneTime(properties.bit_count as u32),
+            _ if properties.bit_count == 32 => Self::Raw,
+            _ => Self::Quantized(QuantizedFloatDecoder::new(&properties)),
+        }
+    }
+
+    #[inline]
+    fn read_float(&self, reader: &mut SliceReader) -> f32 {
+        match self {
+            Self::Raw => reader.read_f32(),
+            Self::Coord => reader.read_coordinate(),
+            Self::SimTime => reader.read_var_u32() as f32 / 30.0,
+            Self::RuneTime(bits) => f32::from_bits(reader.read_bits(*bits)),
+            Self::Quantized(decoder) => decoder.decode_float(reader),
+        }
+    }
 }
 
 impl Decode for Float32Decoder {
     fn decode(&self, reader: &mut SliceReader) -> FieldValue {
-        match self.properties.encoder {
-            Some(FieldEncoder::Coord) => FieldValue::Float(reader.read_coordinate()),
-            Some(FieldEncoder::SimTime) => FieldValue::Float(reader.read_var_u32() as f32 / 30.0),
-            Some(FieldEncoder::RuneTime) => FieldValue::Float(f32::from_bits(
-                reader.read_bits(self.properties.bit_count as u32),
-            )),
-            _ => {
-                if self.properties.bit_count == 32 {
-                    FieldValue::Float(reader.read_f32())
-                } else {
-                    QuantizedFloatDecoder::new(&self.properties).decode(reader)
-                }
-            }
-        }
+        FieldValue::Float(self.read_float(reader))
     }
 }
 
 impl Skip for Float32Decoder {
     fn skip(&self, reader: &mut SliceReader) {
-        match self.properties.encoder {
-            Some(FieldEncoder::Coord) => {
+        match self {
+            Self::Raw => reader.skip_bits(32),
+            Self::Coord => {
                 reader.read_coordinate();
             }
-            Some(FieldEncoder::SimTime) => {
+            Self::SimTime => {
                 reader.read_var_u32();
             }
-            Some(FieldEncoder::RuneTime) => {
-                reader.skip_bits(self.properties.bit_count as u32);
-            }
-            _ => {
-                if self.properties.bit_count == 32 {
-                    reader.skip_bits(32);
-                } else {
-                    QuantizedFloatDecoder::new(&self.properties).skip(reader);
-                }
-            }
+            Self::RuneTime(bits) => reader.skip_bits(*bits),
+            Self::Quantized(decoder) => decoder.skip(reader),
         }
     }
 }
@@ -471,19 +477,12 @@ impl Skip for Float32Decoder {
 impl Encode for Float32Decoder {
     fn encode(&self, writer: &mut BitstreamWriter<'_>, value: &FieldValue) -> io::Result<()> {
         let v = value.f32();
-        match self.properties.encoder {
-            Some(FieldEncoder::Coord) => writer.write_coordinate(v),
-            Some(FieldEncoder::SimTime) => writer.write_var_u32((v * 30.0).round() as u32),
-            Some(FieldEncoder::RuneTime) => {
-                writer.write_bits(self.properties.bit_count as u32, v.to_bits() as u64)
-            }
-            _ => {
-                if self.properties.bit_count == 32 {
-                    writer.write_f32(v)
-                } else {
-                    QuantizedFloatDecoder::new(&self.properties).encode(writer, &v)
-                }
-            }
+        match self {
+            Self::Raw => writer.write_f32(v),
+            Self::Coord => writer.write_coordinate(v),
+            Self::SimTime => writer.write_var_u32((v * 30.0).round() as u32),
+            Self::RuneTime(bits) => writer.write_bits(*bits, v.to_bits() as u64),
+            Self::Quantized(decoder) => decoder.encode(writer, &v),
         }
     }
 }

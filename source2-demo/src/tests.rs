@@ -362,6 +362,76 @@ fn normal_sign_bit_matches_reader_encoding() {
     }
 }
 
+#[test]
+fn quantized_scalar_and_vector_reuse_component_settings() {
+    use crate::entity::field::{Decode, Encode, FieldDecoder, FieldProperties, FieldType, Skip};
+
+    let properties = FieldProperties {
+        encoder: None,
+        encoder_flags: 0,
+        bit_count: 8,
+        low_value: 0.0,
+        high_value: 255.0,
+    };
+    let scalar = FieldDecoder::from_field(&FieldType::new("float32"), properties);
+    let vector = FieldDecoder::from_field(&FieldType::new("Vector"), properties);
+    let value = FieldValue::Vector3D([0.0, 32.0, 128.0]);
+    let mut bytes = Vec::new();
+    let mut writer = BitstreamWriter::new(&mut bytes);
+    vector.encode(&mut writer, &value).unwrap();
+    scalar
+        .encode(&mut writer, &FieldValue::Float(64.0))
+        .unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    assert_eq!(bytes, [0, 32, 128, 64]);
+
+    let mut reader = SliceReader::new(&bytes);
+    assert_eq!(vector.decode(&mut reader), value);
+    scalar.skip(&mut reader);
+    assert_eq!(reader.remaining_bytes(), 0);
+
+    let mut reader = SliceReader::new(&bytes);
+    vector.skip(&mut reader);
+    assert_eq!(scalar.decode(&mut reader), FieldValue::Float(64.0));
+}
+
+#[test]
+fn normal_vectors_and_simulation_time_ignore_component_bit_count() {
+    use crate::entity::field::{
+        Decode, Encode, FieldDecoder, FieldEncoder, FieldProperties, FieldType, Skip,
+    };
+
+    let special = |name, encoder| {
+        FieldDecoder::from_field(
+            &FieldType::new(name),
+            FieldProperties {
+                encoder: Some(encoder),
+                encoder_flags: 0,
+                bit_count: 0,
+                low_value: 0.0,
+                high_value: 0.0,
+            },
+        )
+    };
+    let normal = special("Vector", FieldEncoder::Normal);
+    let time = special("GameTime_t", FieldEncoder::SimTime);
+    let value = FieldValue::Vector3D([0.0, 0.0, -1.0]);
+    let mut bytes = Vec::new();
+    let mut writer = BitstreamWriter::new(&mut bytes);
+    normal.encode(&mut writer, &value).unwrap();
+    time.encode(&mut writer, &FieldValue::Float(2.0)).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+
+    let mut reader = SliceReader::new(&bytes);
+    assert_eq!(normal.decode(&mut reader), value);
+    assert_eq!(reader.read_var_u32(), 60);
+    let mut reader = SliceReader::new(&bytes);
+    normal.skip(&mut reader);
+    assert_eq!(time.decode(&mut reader), FieldValue::Float(2.0));
+}
+
 // CS2 CBeam m_fWidth. Truncating kept a RoundUp marker bit the server never wrote.
 #[test]
 fn round_up_dropped_when_high_quantizes_exactly() {
