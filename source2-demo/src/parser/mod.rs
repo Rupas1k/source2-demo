@@ -1,20 +1,28 @@
+//! Apply demo commands to replay state and notify observers.
+//! Rewriting reuses these handlers through the internal DemoCommands trait.
+
+mod commands;
 mod context;
-mod demo;
+mod messages;
 mod observer;
+mod runner;
+mod svc;
 
 pub use context::*;
-pub use demo::runner::*;
-pub use demo::writer::*;
 pub use observer::*;
+pub use runner::DemoRunner;
 
 use crate::error::*;
 use crate::proto::*;
-use crate::reader::*;
+use crate::stream::reader::{
+    BitsReader, FieldReader, MessageReader, ReplayInfoReader, SeekableReader, SliceReader,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::parser::demo::DemoCommands;
 use crate::try_observers;
+pub(crate) use commands::DemoCommands;
+use messages::DemoMessages;
 #[cfg(any(feature = "dota", feature = "deadlock"))]
 use std::collections::VecDeque;
 
@@ -109,7 +117,6 @@ where
     pub(crate) prologue_completed: bool,
     pub(crate) skip_deltas: bool,
 
-    pub(crate) replay_info: CDemoFileInfo,
     pub(crate) last_tick: u32,
     pub(crate) context: Context,
 
@@ -152,43 +159,10 @@ impl<'a> Parser<'a, SliceReader<'a>> {
     /// # }
     /// ```
     pub fn new(replay: &'a [u8]) -> Result<Self, ParserError> {
-        let mut reader = SliceReader::new(replay);
-
-        if replay.len() < 16 || reader.read_bytes(8) != b"PBDEMS2\0" {
+        if replay.len() < 16 || !replay.starts_with(b"PBDEMS2\0") {
             return Err(ParserError::WrongMagic);
-        };
-
-        reader.read_bytes(8);
-
-        let replay_info = reader.read_replay_info()?;
-        let last_tick = replay_info.playback_ticks() as u32;
-
-        reader.seek(16);
-
-        Ok(Parser {
-            reader,
-            field_reader: FieldReader::default(),
-
-            observers: Vec::default(),
-            observer_masks: Vec::default(),
-            #[cfg(feature = "entity-field-updates")]
-            field_recipients: Vec::new(),
-            global_mask: Interests::empty(),
-
-            #[cfg(feature = "dota")]
-            combat_log: VecDeque::default(),
-            #[cfg(feature = "deadlock")]
-            citadel_combat_log: VecDeque::default(),
-
-            prologue_completed: false,
-            skip_deltas: false,
-
-            context: Context::new(replay_info.clone()),
-
-            replay_info,
-            last_tick,
-            _phantom: std::marker::PhantomData,
-        })
+        }
+        Self::from_stream(SliceReader::new(replay))
     }
 
     /// Creates a new parser from replay bytes (same as `new`).
@@ -256,9 +230,19 @@ where
             return Err(ParserError::WrongMagic);
         }
 
-        reader.read_bytes(8);
+        Self::from_stream(reader)
+    }
+}
 
-        let replay_info = Self::read_file_info_from_reader(&mut reader)?;
+impl<'a, R> Parser<'a, R>
+where
+    R: BitsReader + MessageReader,
+{
+    fn from_stream(mut reader: R) -> Result<Self, ParserError>
+    where
+        R: ReplayInfoReader,
+    {
+        let replay_info = reader.read_replay_info()?;
         let last_tick = replay_info.playback_ticks() as u32;
 
         reader.seek(16);
@@ -266,6 +250,7 @@ where
         Ok(Parser {
             reader,
             field_reader: FieldReader::default(),
+
             observers: Vec::default(),
             observer_masks: Vec::default(),
             #[cfg(feature = "entity-field-updates")]
@@ -280,40 +265,12 @@ where
             prologue_completed: false,
             skip_deltas: false,
 
-            context: Context::new(replay_info.clone()),
-
-            replay_info,
+            context: Context::new(replay_info),
             last_tick,
             _phantom: std::marker::PhantomData,
         })
     }
 
-    fn read_file_info_from_reader(
-        reader: &mut SeekableReader<S>,
-    ) -> Result<CDemoFileInfo, ParserError> {
-        reader.seek(8);
-        let offset_bytes = reader.read_bytes(4);
-        let offset = u32::from_le_bytes([
-            offset_bytes[0],
-            offset_bytes[1],
-            offset_bytes[2],
-            offset_bytes[3],
-        ]) as usize;
-
-        reader.seek(offset);
-
-        if let Some(msg) = reader.read_next_message()? {
-            Ok(CDemoFileInfo::decode(msg.buf.as_slice())?)
-        } else {
-            Err(ParserError::ReplayEncodingError)
-        }
-    }
-}
-
-impl<'a, R> Parser<'a, R>
-where
-    R: BitsReader + MessageReader,
-{
     /// Returns a reference to the current parser context.
     ///
     /// The context contains the current state of the replay, including
@@ -360,7 +317,7 @@ where
     /// # }
     /// ```
     pub fn replay_info(&self) -> &CDemoFileInfo {
-        &self.replay_info
+        self.context.replay_info()
     }
 
     /// Registers an observer and returns a reference-counted handle to it.

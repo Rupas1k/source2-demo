@@ -4,7 +4,7 @@ use crate::error::ParserError;
 #[cfg(feature = "entity-field-updates")]
 use crate::metadata::EntityFieldUpdate;
 use crate::proto::*;
-use crate::reader::*;
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 #[cfg(feature = "entity-field-updates")]
 use crate::Interests;
 use crate::{try_observers, Parser, StringTable};

@@ -1,6 +1,6 @@
 use crate::entity::field::{FieldEncoder, FieldProperties, FieldType, FieldValue};
-use crate::reader::{BitsReader, SliceReader};
-use crate::writer::{BitsWriter, BitstreamWriter};
+use crate::stream::reader::{BitsReader, SliceReader};
+use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use std::convert::TryInto;
 use std::io;
 
@@ -840,7 +840,7 @@ impl QuantizedFloatDecoder {
         self.low + (self.high - self.low) * i as f32 * self.dec_mul
     }
 
-    fn  quantized_step(&self, value: f32) -> u32 {
+    fn quantized_step(&self, value: f32) -> u32 {
         ((value - self.low) * self.high_low_mul).round_ties_even() as u32
     }
 
@@ -901,7 +901,7 @@ impl Encode<f32> for QuantizedFloatDecoder {
         }
 
         let i = self.quantized_step(value.max(self.low).min(self.high));
-        
+
         writer.write_bits(self.bit_count, i as u64)
     }
 }

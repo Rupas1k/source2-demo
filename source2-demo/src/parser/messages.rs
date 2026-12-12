@@ -1,7 +1,7 @@
 use crate::error::ParserError;
-use crate::parser::demo::svc::SvcMsg;
+use crate::parser::svc::SvcMsg;
 use crate::proto::*;
-use crate::reader::{BitsReader, MessageReader};
+use crate::stream::reader::{BitsReader, MessageReader};
 use crate::{try_observers, GameEvent, GameEventList};
 use crate::{Interests, Parser};
 

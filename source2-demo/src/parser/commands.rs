@@ -1,10 +1,10 @@
 use crate::entity::field::*;
 use crate::entity::Class;
 use crate::error::ParserError;
-use crate::parser::demo::DemoMessages;
+use crate::parser::DemoMessages;
 use crate::parser::Parser;
 use crate::proto::*;
-use crate::reader::*;
+use crate::stream::reader::{packet_messages, BitsReader, MessageReader, SliceReader};
 use crate::try_observers;
 use crate::StringTableRow;
 use crate::{HashMap, Interests};

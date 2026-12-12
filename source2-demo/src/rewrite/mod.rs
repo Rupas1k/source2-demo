@@ -1,10 +1,13 @@
+//! Coordinate rewrite callbacks and output using a Parser for replay state.
+//! Keep original command bytes available for unchanged output.
+
 mod baseline;
 mod commands;
 mod entity;
-mod input;
 mod output;
-mod packet;
+pub(crate) mod packet;
 mod packet_state;
+mod registry;
 mod rewriter;
 mod runner;
 mod string_table;
@@ -13,19 +16,20 @@ use crate::entity::field::{FieldPath, FieldValue, Serializer};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
 use crate::parser::Parser;
-use crate::reader::{BitsReader, FieldPathCodec, MessageReader, SeekableReader, SliceReader};
+use crate::stream::reader::{
+    BitsReader, FieldPathCodec, MessageReader, SeekableReader, SliceReader,
+};
 use crate::string_table::PackedStringTableState;
 use std::cell::RefCell;
 use std::io::{Seek, Write};
 use std::rc::Rc;
 
-pub(crate) use crate::reader::RawDemoMessage;
+pub(crate) use crate::stream::reader::RawDemoMessage;
 pub use rewriter::{
     rewrite_protobuf_message, DemoRewriter, MessageRewrite, PacketMessage, RewriteInterests,
 };
 
 const INSTANCE_BASELINE_TABLE: &str = "instancebaseline";
-const ENTITY_REWRITE_BUFFER_CAPACITY: usize = 8192;
 
 struct FieldReplacement {
     serializer: Rc<Serializer>,
@@ -57,9 +61,9 @@ impl EntityRewriteState {
         Self {
             filters: Vec::new(),
             field_path_codec: FieldPathCodec::default(),
-            rewrite_paths: Vec::with_capacity(ENTITY_REWRITE_BUFFER_CAPACITY),
-            decoded_fields: Vec::with_capacity(ENTITY_REWRITE_BUFFER_CAPACITY),
-            replacements: Vec::with_capacity(ENTITY_REWRITE_BUFFER_CAPACITY),
+            rewrite_paths: Vec::new(),
+            decoded_fields: Vec::new(),
+            replacements: Vec::new(),
         }
     }
 }
@@ -107,9 +111,9 @@ where
     pub(crate) parser: Parser<'a, R>,
     writer: W,
     string_table_rewrite: StringTableRewriteState,
-    rewriters: Vec<Box<dyn DemoRewriter + 'a>>,
-    rewriter_interests: RewriteInterests,
+    rewriters: registry::Registry<'a>,
     entity_rewrite: EntityRewriteState,
+    encoder: crate::stream::writer::CommandEncoder,
     bytes_written: u64,
     file_info_offset: Option<u64>,
     spawn_groups_offset: Option<u64>,
@@ -126,9 +130,9 @@ where
             parser,
             writer,
             string_table_rewrite: StringTableRewriteState::default(),
-            rewriters: Vec::new(),
-            rewriter_interests: RewriteInterests::empty(),
+            rewriters: registry::Registry::new(),
             entity_rewrite: EntityRewriteState::new(),
+            encoder: Default::default(),
             bytes_written: 0,
             file_info_offset: None,
             spawn_groups_offset: None,
@@ -150,9 +154,8 @@ where
                 .filters
                 .push(rewriter.field_rewrite_filter());
         }
-        self.rewriter_interests |= interests;
         let rewriter = Rc::new(RefCell::new(rewriter));
-        self.rewriters.push(Box::new(rewriter.clone()));
+        self.rewriters.register(rewriter.clone());
         rewriter
     }
 
@@ -211,26 +214,16 @@ where
     pub(crate) fn should_rewrite_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {
         let ctx = &self.parser.context;
         self.rewriters
-            .iter_mut()
-            .filter(|rewriter| {
-                rewriter
-                    .interests()
-                    .contains(RewriteInterests::ENTITY_FIELDS)
-            })
-            .all(|rewriter| rewriter.should_rewrite_entity(ctx, event, entity))
+            .subscribers(RewriteInterests::ENTITY_FIELDS)
+            .all(|mut rewriter| rewriter.should_rewrite_entity(ctx, event, entity))
             && self.matches_field(entity.class().name(), None)
     }
 
     fn should_track_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {
         let ctx = &self.parser.context;
         self.rewriters
-            .iter_mut()
-            .filter(|rewriter| {
-                rewriter
-                    .interests()
-                    .contains(RewriteInterests::ENTITY_FIELDS)
-            })
-            .all(|rewriter| rewriter.should_track_entity(ctx, event, entity))
+            .subscribers(RewriteInterests::ENTITY_FIELDS)
+            .all(|mut rewriter| rewriter.should_track_entity(ctx, event, entity))
     }
 
     fn replace_entity_field(
@@ -242,19 +235,14 @@ where
     ) -> Option<FieldValue> {
         let ctx = &self.parser.context;
         self.rewriters
-            .iter_mut()
-            .filter(|rewriter| {
-                rewriter
-                    .interests()
-                    .contains(RewriteInterests::ENTITY_FIELDS)
-            })
-            .find_map(|rewriter| {
+            .subscribers(RewriteInterests::ENTITY_FIELDS)
+            .find_map(|mut rewriter| {
                 rewriter.replace_entity_field(ctx, event, entity, field_name, value)
             })
     }
 
     fn has_rewriters(&self, interests: RewriteInterests) -> bool {
-        self.rewriter_interests.intersects(interests)
+        self.rewriters.has(interests)
     }
 
     fn rewrites_entity_fields(&self) -> bool {

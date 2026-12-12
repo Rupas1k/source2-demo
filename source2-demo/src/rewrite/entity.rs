@@ -1,12 +1,12 @@
+use super::{DecodedEntityField, DemoWriter, FieldReplacement};
 use crate::entity::field::{Decode, Encode, FieldPath, FieldState, Serializer, Skip};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{DecodedEntityField, DemoWriter, FieldReplacement};
 use crate::proto::{CSvcMsgPacketEntities, Message};
-use crate::reader::{BitsReader, FieldPathCodec, MessageReader, SliceReader};
 use crate::stream::copy::{bit_position, copy_original_bits};
 use crate::stream::field_path::FieldOp;
-use crate::writer::{BitsWriter, BitstreamWriter};
+use crate::stream::reader::{BitsReader, FieldPathCodec, MessageReader, SliceReader};
+use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use std::io::{Seek, Write};
 
 impl<'a, R, W> DemoWriter<'a, R, W>

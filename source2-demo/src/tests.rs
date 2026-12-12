@@ -129,10 +129,7 @@ fn citadel_combat_log_dispatches_at_tick_end_with_names() {
 use crate::CitadelCombatLogEntry;
 
 use crate::error::ParserError;
-use crate::parser::{
-    Context, DemoRewriter, DemoRunner, DemoWriter, Interests, MessageRewrite, Observer,
-    ObserverResult, PacketMessage, Parser, RewriteInterests,
-};
+use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
 use crate::proto::{
     csvc_msg_game_event, csvc_msg_game_event_list, CDemoFileInfo, CDemoPacket, CNetMsgTick,
     CSvcMsgGameEvent, CSvcMsgGameEventList, CSvcMsgServerInfo, CUserMessageSayText2,
@@ -144,11 +141,12 @@ use crate::proto::{CDotaUserMsgChatMessage, EDotaUserMessages};
 use crate::proto::{CitadelUserMessageIds, ECitadelGameEvents};
 #[cfg(feature = "cs2")]
 use crate::proto::{ECsgoGameEvents, ECstrike15UserMessages};
-use crate::reader::{BitsReader, MessageReader, SliceReader};
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::writer::{
     write_demo_message, write_demo_message_with_compression, write_var_u64_to_vec, BitsWriter,
     BitstreamWriter,
 };
+use crate::writer::{DemoRewriter, DemoWriter, MessageRewrite, PacketMessage, RewriteInterests};
 #[cfg(feature = "dota")]
 use crate::CombatLogEntry;
 use crate::{Entity, EntityEvents, FieldValue, GameEvent, StringTable};
@@ -213,6 +211,22 @@ fn replay_with_playback_ticks(
 
 fn sync_payload() -> Vec<u8> {
     Vec::new()
+}
+
+impl<R: BitsReader + MessageReader, W: std::io::Write + std::io::Seek> DemoWriter<'_, R, W> {
+    fn rewrite_packet_data(
+        &mut self,
+        tick: u32,
+        data: &[u8],
+        process_state: bool,
+    ) -> Result<Vec<u8>, ParserError> {
+        use crate::rewrite::packet::PacketDataRewrite;
+
+        match self.rewrite_packet_data_if_changed(tick, data, process_state)? {
+            PacketDataRewrite::Unchanged => Ok(data.to_vec()),
+            PacketDataRewrite::Changed(data) => Ok(data),
+        }
+    }
 }
 
 fn demo_packet_payload(messages: &[(i32, &[u8])]) -> Vec<u8> {
@@ -1810,6 +1824,117 @@ fn writer_macro_typed_packet_callback_can_receive_msg_type() {
     .unwrap();
 
     assert_eq!(rewriter.typed_msg_type, NetMessages::NetTick as i32);
+}
+
+#[test]
+fn keep_preserves_original_snappy_encoding() {
+    struct Keep;
+    impl DemoRewriter for Keep {
+        fn interests(&self) -> RewriteInterests {
+            RewriteInterests::DEMO_MESSAGE
+        }
+    }
+    let mut replay = minimal_replay();
+    // Two separate literal runs for "ab" are valid but differ from encoder output.
+    replay.extend_from_slice(&[
+        (EDemoCommands::DemConsoleCmd as u8) | (EDemoCommands::DemIsCompressed as u8),
+        0,
+        5,
+        2,
+        0,
+        b'a',
+        0,
+        b'b',
+    ]);
+    let mut writer = DemoWriter::from_slice(&replay, Cursor::new(Vec::new())).unwrap();
+    writer.add_rewriter(Keep);
+    writer.run().unwrap();
+    assert_eq!(writer.into_parts().1.into_inner(), replay);
+}
+
+#[test]
+fn missing_file_info_is_an_error_for_both_readers() {
+    let replay = replay_with_messages(&[]);
+    assert!(matches!(
+        Parser::from_slice(&replay),
+        Err(ParserError::ReplayEncodingError)
+    ));
+    assert!(matches!(
+        Parser::from_reader(Cursor::new(replay)),
+        Err(ParserError::ReplayEncodingError)
+    ));
+}
+
+#[test]
+fn registered_callbacks_share_state_and_chain_replacements_in_order() {
+    struct Append {
+        byte: u8,
+        outer_calls: usize,
+        packet_calls: usize,
+    }
+    impl DemoRewriter for Append {
+        fn interests(&self) -> RewriteInterests {
+            RewriteInterests::DEMO_MESSAGE | RewriteInterests::PACKET_MESSAGE
+        }
+
+        fn rewrite_demo_message(
+            &mut self,
+            _: &Context,
+            _: u32,
+            _: EDemoCommands,
+            _: &[u8],
+        ) -> Result<MessageRewrite, ParserError> {
+            self.outer_calls += 1;
+            Ok(MessageRewrite::Keep)
+        }
+
+        fn rewrite_packet_message(
+            &mut self,
+            _: &Context,
+            _: u32,
+            _: i32,
+            payload: &[u8],
+        ) -> Result<MessageRewrite, ParserError> {
+            self.packet_calls += 1;
+            let mut bytes = payload.to_vec();
+            bytes.push(self.byte);
+            Ok(MessageRewrite::Replace(bytes))
+        }
+    }
+    let mut replay = minimal_replay();
+    for tick in [1, 2] {
+        write_demo_message_with_compression(
+            &mut replay,
+            EDemoCommands::DemPacket,
+            tick,
+            &demo_packet_payload(&[(9, &[0])]),
+            true,
+        )
+        .unwrap();
+    }
+    let mut writer = DemoWriter::from_reader(Cursor::new(replay), Cursor::new(Vec::new())).unwrap();
+    let handles = [1, 2].map(|byte| {
+        writer.add_rewriter(Append {
+            byte,
+            outer_calls: 0,
+            packet_calls: 0,
+        })
+    });
+    writer.run().unwrap();
+    for handle in handles {
+        let handler = handle.borrow();
+        assert_eq!((handler.outer_calls, handler.packet_calls), (3, 2));
+    }
+    let output = writer.into_parts().1.into_inner();
+    let mut reader = SliceReader::new(&output[16..]);
+    reader.read_next_message().unwrap().unwrap();
+    for tick in [1, 2] {
+        let message = reader.read_next_message().unwrap().unwrap();
+        assert_eq!(message.tick, tick);
+        assert!(message.compressed);
+        let packet = CDemoPacket::decode(message.buf.as_slice()).unwrap();
+        assert_eq!(decode_packet_data(packet.data()), vec![(9, vec![0, 1, 2])]);
+    }
 }
 
 #[cfg(feature = "entity-field-updates")]

@@ -1,12 +1,12 @@
+use super::{DecodedEntityField, DemoWriter, INSTANCE_BASELINE_TABLE};
 use crate::entity::field::{Decode, Encode, FieldPath};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{DecodedEntityField, DemoWriter, INSTANCE_BASELINE_TABLE};
 use crate::proto::{c_demo_string_tables::ItemsT, CDemoStringTables};
-use crate::reader::{BitsReader, MessageReader, SliceReader};
 use crate::stream::copy::{bit_position, copy_original_bits};
 use crate::stream::field_path::FieldOp;
-use crate::writer::{BitsWriter, BitstreamWriter};
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
+use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use std::io::{Seek, Write};
 
 impl<'a, R, W> DemoWriter<'a, R, W>

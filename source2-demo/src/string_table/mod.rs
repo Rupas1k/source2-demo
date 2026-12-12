@@ -78,7 +78,7 @@ pub(crate) use rewrite::{
 
 use crate::entity::BaselineContainer;
 use crate::error::StringTableError;
-use crate::reader::{BitsReader, SliceReader};
+use crate::stream::reader::{BitsReader, SliceReader};
 use std::cell::RefCell;
 use std::rc::Rc;
 

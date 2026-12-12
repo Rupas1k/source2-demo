@@ -1,11 +1,9 @@
+use super::{DemoWriter, MessageRewrite, RewriteInterests, INSTANCE_BASELINE_TABLE};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{
-    DemoWriter, MessageRewrite, RewriteInterests, INSTANCE_BASELINE_TABLE,
-};
 use crate::proto::{
     CDemoStringTables, CSvcMsgCreateStringTable, CSvcMsgUpdateStringTable, Message,
 };
-use crate::reader::{BitsReader, MessageReader};
+use crate::stream::reader::{BitsReader, MessageReader};
 use crate::string_table::{
     rewrite_create_string_table, rewrite_demo_string_table_items, rewrite_update_string_table,
     PackedStringTableFormat, PackedStringTableState, StringTableEntryUpdate, DECAL_PRECACHE_TABLE,
@@ -27,11 +25,10 @@ where
             changed |= self.rewrite_instance_baselines(&mut msg)?;
         }
         changed |= self.rewrite_demo_string_table_entries(tick, &mut msg)?;
-        for rewriter in self.rewriters.iter_mut().filter(|rewriter| {
-            rewriter
-                .interests()
-                .contains(RewriteInterests::DEMO_STRING_TABLES)
-        }) {
+        for mut rewriter in self
+            .rewriters
+            .subscribers(RewriteInterests::DEMO_STRING_TABLES)
+        {
             let ctx = &self.parser.context;
             match rewriter.rewrite_demo_string_tables(ctx, tick, &mut msg)? {
                 MessageRewrite::Drop => return Ok(None),
@@ -192,11 +189,10 @@ where
         table_name: &str,
         entry: &mut StringTableEntryUpdate,
     ) -> Result<(), ParserError> {
-        for rewriter in self.rewriters.iter_mut().filter(|rewriter| {
-            rewriter
-                .interests()
-                .contains(RewriteInterests::STRING_TABLE_ENTRIES)
-        }) {
+        for mut rewriter in self
+            .rewriters
+            .subscribers(RewriteInterests::STRING_TABLE_ENTRIES)
+        {
             let ctx = &self.parser.context;
             rewriter.rewrite_string_table_entry(ctx, tick, table_name, entry)?;
         }

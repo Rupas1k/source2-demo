@@ -14,6 +14,7 @@ mod event;
 mod macros;
 pub mod metadata;
 mod parser;
+mod rewrite;
 mod stream;
 mod string_table;
 
@@ -30,10 +31,6 @@ pub mod reader {
         commands, packet_data, packet_messages, Command, PacketMessage as RawPacketMessage,
         SeekableReader, SliceReader,
     };
-    pub(crate) use crate::stream::reader::{
-        read_raw_command, BitsReader, FieldPathCodec, FieldReader, MessageReader, RawDemoMessage,
-        ReplayInfoReader,
-    };
 }
 
 /// Demo rewriting APIs and lower-level bitstream writer utilities.
@@ -44,7 +41,7 @@ pub mod reader {
 /// the bitstream writer utilities used by advanced rewrites.
 pub mod writer {
     pub use crate::error::ParserError;
-    pub use crate::parser::{
+    pub use crate::rewrite::{
         rewrite_protobuf_message, DemoRewriter, DemoWriter, MessageRewrite, PacketMessage,
         RewriteInterests,
     };

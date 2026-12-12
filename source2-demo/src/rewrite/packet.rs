@@ -1,9 +1,9 @@
+use super::{DemoWriter, MessageRewrite, PacketMessage, RewriteInterests};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{DemoWriter, MessageRewrite, PacketMessage, RewriteInterests};
 use crate::proto::{CSvcMsgCreateStringTable, CSvcMsgUpdateStringTable, Message, SvcMessages};
-use crate::reader::{BitsReader, MessageReader, SliceReader};
 use crate::stream::copy::{bit_position, copy_original_bits};
-use crate::writer::{BitsWriter, BitstreamWriter};
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
+use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use std::io::{Seek, Write};
 
 pub(crate) enum PacketDataRewrite {
@@ -21,19 +21,6 @@ where
     R: BitsReader + MessageReader,
     W: Write + Seek,
 {
-    #[cfg(test)]
-    pub(crate) fn rewrite_packet_data(
-        &mut self,
-        tick: u32,
-        data: &[u8],
-        process_state: bool,
-    ) -> Result<Vec<u8>, ParserError> {
-        match self.rewrite_packet_data_if_changed(tick, data, process_state)? {
-            PacketDataRewrite::Unchanged => Ok(data.to_vec()),
-            PacketDataRewrite::Changed(data) => Ok(data),
-        }
-    }
-
     pub(crate) fn rewrite_packet_data_if_changed(
         &mut self,
         tick: u32,
@@ -59,11 +46,7 @@ where
             let mut msg_payload = msg_buf;
             let mut payload_changed = false;
             let ctx = &self.parser.context;
-            for rewriter in self.rewriters.iter_mut().filter(|rewriter| {
-                rewriter
-                    .interests()
-                    .contains(RewriteInterests::PACKET_MESSAGE)
-            }) {
+            for mut rewriter in self.rewriters.subscribers(RewriteInterests::PACKET_MESSAGE) {
                 match rewriter.rewrite_packet_message(
                     ctx,
                     tick,
@@ -109,11 +92,10 @@ where
                             let mut msg = CSvcMsgCreateStringTable::decode(msg_payload.as_slice())?;
                             let mut table_changed =
                                 self.rewrite_create_string_table_entries(tick, &mut msg)?;
-                            for rewriter in self.rewriters.iter_mut().filter(|rewriter| {
-                                rewriter
-                                    .interests()
-                                    .contains(RewriteInterests::SVC_CREATE_STRING_TABLE)
-                            }) {
+                            for mut rewriter in self
+                                .rewriters
+                                .subscribers(RewriteInterests::SVC_CREATE_STRING_TABLE)
+                            {
                                 let ctx = &self.parser.context;
                                 match rewriter
                                     .rewrite_svc_create_string_table(ctx, tick, &mut msg)?
@@ -159,11 +141,10 @@ where
                             let mut msg = CSvcMsgUpdateStringTable::decode(msg_payload.as_slice())?;
                             let mut table_changed =
                                 self.rewrite_update_string_table_entries(tick, &mut msg)?;
-                            for rewriter in self.rewriters.iter_mut().filter(|rewriter| {
-                                rewriter
-                                    .interests()
-                                    .contains(RewriteInterests::SVC_UPDATE_STRING_TABLE)
-                            }) {
+                            for mut rewriter in self
+                                .rewriters
+                                .subscribers(RewriteInterests::SVC_UPDATE_STRING_TABLE)
+                            {
                                 let ctx = &self.parser.context;
                                 match rewriter
                                     .rewrite_svc_update_string_table(ctx, tick, &mut msg)?
@@ -226,11 +207,10 @@ where
             }
         }
 
-        for rewriter in self.rewriters.iter_mut().filter(|rewriter| {
-            rewriter
-                .interests()
-                .contains(RewriteInterests::PACKET_MESSAGES)
-        }) {
+        for mut rewriter in self
+            .rewriters
+            .subscribers(RewriteInterests::PACKET_MESSAGES)
+        {
             let ctx = &self.parser.context;
             rewriter.rewrite_packet_messages(ctx, tick, &mut messages)?;
             changed = true;

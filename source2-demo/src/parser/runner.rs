@@ -4,10 +4,10 @@
 //! controlling replay parsing execution.
 
 use crate::error::ParserError;
-use crate::parser::demo::DemoMessages;
+use crate::parser::DemoMessages;
 use crate::parser::Parser;
 use crate::proto::*;
-use crate::reader::*;
+use crate::stream::reader::{BitsReader, MessageReader};
 use crate::Entity;
 use std::cmp::min;
 use std::mem;
