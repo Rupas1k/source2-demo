@@ -39,7 +39,7 @@ pub trait SvcMsg {
 
 impl<'a, R> SvcMsg for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn server_info(&mut self, server_info: CSvcMsgServerInfo) -> Result<(), ParserError> {
         self.context.classes.class_id_size =
@@ -275,7 +275,7 @@ where
 #[cfg(feature = "entity-field-updates")]
 impl<'a, R> Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     pub(crate) fn read_entity_fields(
         &mut self,

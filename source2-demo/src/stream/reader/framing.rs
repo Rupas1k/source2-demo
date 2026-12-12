@@ -48,7 +48,7 @@ pub(super) fn decode_payload(
     }
 }
 
-pub(crate) struct CommandHeader {
+pub struct CommandHeader {
     pub id: u32,
     pub compressed: bool,
     pub tick: u32,
@@ -57,13 +57,20 @@ pub(crate) struct CommandHeader {
 
 impl CommandHeader {
     pub fn read(reader: &mut impl BitsReader) -> Self {
-        let flags = reader.read_var_u32();
+        Self::new(
+            reader.read_var_u32(),
+            reader.read_var_u32(),
+            reader.read_var_u32(),
+        )
+    }
+
+    pub(super) fn new(flags: u32, tick: u32, size: u32) -> Self {
         let compression = EDemoCommands::DemIsCompressed as u32;
         Self {
             id: flags & !compression,
             compressed: flags & compression != 0,
-            tick: reader.read_var_u32(),
-            size: reader.read_var_u32(),
+            tick,
+            size,
         }
     }
 }
@@ -102,6 +109,20 @@ pub struct PacketMessage {
     pub id: u32,
     /// Original protobuf payload.
     pub payload: Vec<u8>,
+}
+
+/// Borrow the common CDemoPacket layout (field 3, length-delimited).
+/// Use Prost for packets with additional fields or alternate field ordering.
+pub(crate) fn packet_payload(payload: &[u8]) -> Result<Cow<'_, [u8]>, ParserError> {
+    if let Some(mut data) = payload.strip_prefix(&[0x1a]) {
+        let size = source2_demo_protobufs::prost::decode_length_delimiter(&mut data)?;
+        if size == data.len() {
+            return Ok(Cow::Borrowed(data));
+        }
+    }
+    Ok(Cow::Owned(
+        CDemoPacket::decode(payload)?.data.unwrap_or_default(),
+    ))
 }
 
 /// Decode a packet-bearing command and return its contained packet bytes.

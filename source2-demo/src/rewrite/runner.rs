@@ -1,6 +1,6 @@
 use super::{DemoWriter, MessageRewrite, RawDemoMessage, RewriteInterests};
 use crate::error::ParserError;
-use crate::stream::reader::{read_raw_command, BitsReader, MessageReader};
+use crate::stream::reader::{read_raw_command, MessageReader};
 use std::io::{Seek, Write};
 
 pub(crate) enum DemoMessageRewrite {
@@ -10,13 +10,14 @@ pub(crate) enum DemoMessageRewrite {
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     /// Parses the demo while writing the rewritten stream.
     pub fn run(&mut self) -> Result<(), ParserError> {
-        self.parser.reader.seek(0);
-        let header = self.parser.reader.read_bytes(16);
+        self.parser.reader.seek_command(0)?;
+        let mut header = Vec::new();
+        self.parser.reader.read_frame_into(16, &mut header)?;
         self.writer.write_all(&header)?;
         self.bytes_written = header.len() as u64;
 

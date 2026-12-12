@@ -6,7 +6,7 @@ use crate::proto::{
     CDemoClassInfo, CDemoFullPacket, CDemoPacket, CDemoSendTables, CDemoStringTables,
     EDemoCommands, Message,
 };
-use crate::stream::reader::{BitsReader, MessageReader};
+use crate::stream::reader::MessageReader;
 use std::borrow::Cow;
 use std::io::{Seek, Write};
 
@@ -22,7 +22,7 @@ fn command_payload(
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn write_demo_command(

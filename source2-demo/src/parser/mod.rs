@@ -15,7 +15,7 @@ pub use runner::DemoRunner;
 use crate::error::*;
 use crate::proto::*;
 use crate::stream::reader::{
-    BitsReader, FieldReader, MessageReader, ReplayInfoReader, SeekableReader, SliceReader,
+    packet_payload, FieldReader, MessageReader, OuterMessage, SeekableReader, SliceReader,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -98,10 +98,11 @@ pub(crate) struct FieldUpdateRecipient {
 /// ```
 pub struct Parser<'a, R = SliceReader<'a>>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     pub(crate) reader: R,
     pub(crate) field_reader: FieldReader,
+    packet_buffer: Vec<u8>,
 
     pub(crate) observers: Vec<Box<dyn Observer + 'a>>,
     pub(crate) observer_masks: Vec<Interests>,
@@ -159,7 +160,7 @@ impl<'a> Parser<'a, SliceReader<'a>> {
     /// # }
     /// ```
     pub fn new(replay: &'a [u8]) -> Result<Self, ParserError> {
-        if replay.len() < 16 || !replay.starts_with(b"PBDEMS2\0") {
+        if replay.len() < 16 {
             return Err(ParserError::WrongMagic);
         }
         Self::from_stream(SliceReader::new(replay))
@@ -190,7 +191,7 @@ where
 {
     /// Byte offset immediately after the last command read by this parser.
     pub fn replay_position(&self) -> usize {
-        self.reader.position()
+        self.reader.command_position()
     }
 
     /// Creates a new parser from a reader.
@@ -222,34 +223,34 @@ where
     /// # }
     /// ```
     pub fn from_reader(reader: S) -> Result<Self, ParserError> {
-        let mut reader =
-            SeekableReader::new(reader).map_err(|e| ParserError::IoError(e.to_string()))?;
-
-        let magic = reader.read_bytes(8);
-        if magic != b"PBDEMS2\0" {
-            return Err(ParserError::WrongMagic);
-        }
-
-        Self::from_stream(reader)
+        Self::from_stream(SeekableReader::new(reader)?)
     }
 }
 
 impl<'a, R> Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
-    fn from_stream(mut reader: R) -> Result<Self, ParserError>
-    where
-        R: ReplayInfoReader,
-    {
-        let replay_info = reader.read_replay_info()?;
+    fn from_stream(mut reader: R) -> Result<Self, ParserError> {
+        let mut header = Vec::new();
+        reader.read_frame_into(16, &mut header)?;
+        if !header.starts_with(b"PBDEMS2\0") {
+            return Err(ParserError::WrongMagic);
+        }
+        let offset = u32::from_le_bytes(header[8..12].try_into().unwrap()) as usize;
+        reader.seek_command(offset)?;
+        let info = reader
+            .read_next_message()?
+            .ok_or(ParserError::ReplayEncodingError)?;
+        let replay_info = CDemoFileInfo::decode(info.buf.as_slice())?;
         let last_tick = replay_info.playback_ticks() as u32;
 
-        reader.seek(16);
+        reader.seek_command(16)?;
 
         Ok(Parser {
             reader,
             field_reader: FieldReader::default(),
+            packet_buffer: Vec::new(),
 
             observers: Vec::default(),
             observer_masks: Vec::default(),
@@ -397,7 +398,8 @@ where
             return Ok(());
         }
 
-        while let Some(message) = self.reader.read_next_message()? {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_into(&mut message)? {
             if self.prologue_completed
                 && (message.msg_type == EDemoCommands::DemSendTables
                     || message.msg_type == EDemoCommands::DemClassInfo)
@@ -429,7 +431,7 @@ where
                 self.dem_class_info(CDemoClassInfo::decode(msg)?)?;
             }
             EDemoCommands::DemPacket | EDemoCommands::DemSignonPacket => {
-                self.dem_packet(CDemoPacket::decode(msg)?)?;
+                self.dem_packet(&packet_payload(msg)?)?;
             }
             EDemoCommands::DemFullPacket => self.dem_full_packet(CDemoFullPacket::decode(msg)?)?,
             EDemoCommands::DemStringTables => {

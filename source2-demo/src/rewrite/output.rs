@@ -1,13 +1,13 @@
 use super::{DemoWriter, RawDemoMessage};
 use crate::error::ParserError;
 use crate::proto::EDemoCommands;
-use crate::stream::reader::{BitsReader, MessageReader};
+use crate::stream::reader::MessageReader;
 
 use std::io::{Seek, SeekFrom, Write};
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn write_demo_message_with_compression(

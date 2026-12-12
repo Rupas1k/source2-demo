@@ -2,7 +2,7 @@ use super::{DemoWriter, MessageRewrite, PacketMessage, RewriteInterests};
 use crate::error::ParserError;
 use crate::proto::{CSvcMsgCreateStringTable, CSvcMsgUpdateStringTable, Message, SvcMessages};
 use crate::stream::copy::{bit_position, copy_original_bits};
-use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
+use crate::stream::reader::{MessageReader, SliceReader};
 use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use std::io::{Seek, Write};
 
@@ -20,7 +20,7 @@ struct PacketEdit {
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn rewrite_packet_data_if_changed(

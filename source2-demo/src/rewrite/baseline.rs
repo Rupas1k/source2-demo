@@ -5,13 +5,13 @@ use crate::error::ParserError;
 use crate::proto::{c_demo_string_tables::ItemsT, CDemoStringTables};
 use crate::stream::copy::{bit_position, copy_original_bits};
 use crate::stream::field_path::FieldOp;
-use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
+use crate::stream::reader::{MessageReader, SliceReader};
 use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use std::io::{Seek, Write};
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn rewrite_instance_baselines(

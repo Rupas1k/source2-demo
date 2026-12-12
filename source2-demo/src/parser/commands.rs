@@ -4,7 +4,7 @@ use crate::error::ParserError;
 use crate::parser::DemoMessages;
 use crate::parser::Parser;
 use crate::proto::*;
-use crate::stream::reader::{packet_messages, BitsReader, MessageReader, SliceReader};
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::try_observers;
 use crate::StringTableRow;
 use crate::{HashMap, Interests};
@@ -15,7 +15,7 @@ pub trait DemoCommands {
 
     fn dem_class_info(&mut self, class_info: CDemoClassInfo) -> Result<(), ParserError>;
 
-    fn dem_packet(&mut self, demo_packet: CDemoPacket) -> Result<(), ParserError>;
+    fn dem_packet(&mut self, data: &[u8]) -> Result<(), ParserError>;
 
     fn dem_full_packet(&mut self, full_packet: CDemoFullPacket) -> Result<(), ParserError>;
 
@@ -28,7 +28,7 @@ pub trait DemoCommands {
 
 impl<'a, R> DemoCommands for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn dem_send_tables(&mut self, send_tables: CDemoSendTables) -> Result<(), ParserError> {
         let serializers = &mut self.context.serializers;
@@ -159,15 +159,16 @@ where
         Ok(())
     }
 
-    fn dem_packet(&mut self, packet: CDemoPacket) -> Result<(), ParserError> {
-        for frame in packet_messages(packet.data()) {
-            let frame = frame?;
-            let msg_type = frame.id as i32;
-            let msg_buf = frame.payload;
+    fn dem_packet(&mut self, data: &[u8]) -> Result<(), ParserError> {
+        let mut reader = SliceReader::new(data);
+        // Callbacks borrow each payload only until the next message.
+        let mut msg_buf = std::mem::take(&mut self.packet_buffer);
+        while let Some(id) = reader.read_packet_message_into(&mut msg_buf)? {
+            let msg_type = id as i32;
             try_observers!(
                 self,
                 RAW_PACKET_MESSAGE,
-                on_raw_packet_message(&self.context, frame.id, &msg_buf)
+                on_raw_packet_message(&self.context, id, &msg_buf)
             )?;
 
             #[cfg(feature = "dota")]
@@ -205,6 +206,7 @@ where
             }
         }
 
+        self.packet_buffer = msg_buf;
         Ok(())
     }
 
@@ -227,7 +229,7 @@ where
                 self.dem_string_tables(string_tables)?;
             }
             if let Some(packet) = full_packet.packet {
-                self.dem_packet(packet)?;
+                self.dem_packet(packet.data())?;
             }
         }
 

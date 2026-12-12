@@ -16,9 +16,7 @@ use crate::entity::field::{FieldPath, FieldValue, Serializer};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
 use crate::parser::Parser;
-use crate::stream::reader::{
-    BitsReader, FieldPathCodec, MessageReader, SeekableReader, SliceReader,
-};
+use crate::stream::reader::{FieldPathCodec, MessageReader, SeekableReader, SliceReader};
 use crate::string_table::PackedStringTableState;
 use std::cell::RefCell;
 use std::io::{Seek, Write};
@@ -105,7 +103,7 @@ impl StringTableRewriteState {
 /// patched after writing.
 pub struct DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) parser: Parser<'a, R>,
@@ -122,7 +120,7 @@ where
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     /// Creates a new demo writer from an existing parser and output target.

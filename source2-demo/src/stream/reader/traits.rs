@@ -1,9 +1,10 @@
 use crate::error::ParserError;
 #[cfg(feature = "deadlock")]
 use crate::proto::CMsgMatchMetaDataContents;
-use crate::proto::{CDemoFileInfo, EDemoCommands};
+use crate::proto::EDemoCommands;
 
 #[doc(hidden)]
+#[derive(Default)]
 pub struct OuterMessage {
     pub msg_type: EDemoCommands,
     pub tick: u32,
@@ -12,13 +13,23 @@ pub struct OuterMessage {
 }
 
 #[doc(hidden)]
-pub trait MessageReader {
-    fn read_next_message(&mut self) -> Result<Option<OuterMessage>, ParserError>;
-}
+pub trait MessageReader: Sized {
+    fn command_position(&self) -> usize;
+    fn seek_command(&mut self, offset: usize) -> Result<(), ParserError>;
+    fn next_header(&mut self) -> Result<Option<super::framing::CommandHeader>, ParserError>;
+    fn read_frame_into(&mut self, size: u32, output: &mut Vec<u8>) -> Result<(), ParserError>;
 
-#[doc(hidden)]
-pub trait ReplayInfoReader: MessageReader {
-    fn read_replay_info(&mut self) -> Result<CDemoFileInfo, ParserError>;
+    fn read_next_into(&mut self, message: &mut OuterMessage) -> Result<bool, ParserError> {
+        super::message::read_next_into(self, message)
+    }
+
+    fn read_next_message(&mut self) -> Result<Option<OuterMessage>, ParserError> {
+        let mut message = OuterMessage::default();
+        Ok(self.read_next_into(&mut message)?.then_some(message))
+    }
+
+    fn read_compressed_into(&mut self, size: u32, output: &mut Vec<u8>) -> Result<(), ParserError>;
+
     #[cfg(feature = "deadlock")]
     fn read_deadlock_match_details(&mut self) -> Result<CMsgMatchMetaDataContents, ParserError>;
 }

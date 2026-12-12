@@ -7,7 +7,7 @@ use crate::error::ParserError;
 use crate::parser::DemoMessages;
 use crate::parser::Parser;
 use crate::proto::*;
-use crate::stream::reader::{BitsReader, MessageReader};
+use crate::stream::reader::{MessageReader, OuterMessage};
 use crate::Entity;
 use std::cmp::min;
 use std::mem;
@@ -115,12 +115,13 @@ pub trait DemoRunner {
 
 impl<'a, R> DemoRunner for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn run_to_end(&mut self) -> Result<(), ParserError> {
         self.prologue()?;
 
-        while let Some(message) = self.reader.read_next_message()? {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_into(&mut message)? {
             self.on_tick_start(message.tick)?;
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
         }
@@ -136,7 +137,8 @@ where
 
         let target_tick = min(target_tick, self.last_tick);
 
-        while let Some(message) = self.reader.read_next_message()? {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_into(&mut message)? {
             self.on_tick_start(message.tick)?;
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
             if self.context.tick >= target_tick {
@@ -161,7 +163,7 @@ where
             self.context.last_full_packet_tick = u32::MAX;
             self.context.tick = u32::MAX;
             self.context.net_tick = u32::MAX;
-            self.reader.seek(16);
+            self.reader.seek_command(16)?;
 
             self.context.entities.entities_vec = vec![Entity::default(); 8192];
 
@@ -178,13 +180,14 @@ where
             self.context.previous_tick = 0;
             let observers = mem::take(&mut self.observers);
             let result = (|| {
+                let mut message = OuterMessage::default();
                 loop {
-                    let position = self.reader.position();
-                    let Some(message) = self.reader.read_next_message()? else {
+                    let position = self.reader.command_position();
+                    if !self.reader.read_next_into(&mut message)? {
                         break;
-                    };
+                    }
                     if (message.tick as i32) > 0 {
-                        self.reader.seek(position);
+                        self.reader.seek_command(position)?;
                         break;
                     }
                     self.on_demo_command(message.msg_type, message.buf.as_slice())?;
@@ -203,7 +206,8 @@ where
             && self.context.last_full_packet_tick < target_tick
             && (target_tick - self.context.last_full_packet_tick) <= fp_delta;
 
-        while let Some(mut message) = self.reader.read_next_message()? {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_into(&mut message)? {
             self.context.previous_tick = self.context.tick;
             self.context.tick = message.tick;
 

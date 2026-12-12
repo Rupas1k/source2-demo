@@ -1,7 +1,7 @@
 use crate::error::ParserError;
 use crate::parser::svc::SvcMsg;
 use crate::proto::*;
-use crate::stream::reader::{BitsReader, MessageReader};
+use crate::stream::reader::MessageReader;
 use crate::{try_observers, GameEvent, GameEventList};
 use crate::{Interests, Parser};
 
@@ -70,7 +70,7 @@ pub trait DemoMessages {
 
 impl<'a, R> DemoMessages for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn on_base_user_message(
         &mut self,

@@ -3,7 +3,7 @@ use crate::error::ParserError;
 use crate::proto::{
     CDemoStringTables, CSvcMsgCreateStringTable, CSvcMsgUpdateStringTable, Message,
 };
-use crate::stream::reader::{BitsReader, MessageReader};
+use crate::stream::reader::MessageReader;
 use crate::string_table::{
     rewrite_create_string_table, rewrite_demo_string_table_items, rewrite_update_string_table,
     PackedStringTableFormat, PackedStringTableState, StringTableEntryUpdate, DECAL_PRECACHE_TABLE,
@@ -12,7 +12,7 @@ use std::io::{Seek, Write};
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn rewrite_string_tables(

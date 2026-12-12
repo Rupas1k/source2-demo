@@ -6,7 +6,7 @@ mod slice;
 mod traits;
 
 pub(crate) use super::field_path::FieldPathCodec;
-pub(crate) use traits::{BitsReader, MessageReader, ReplayInfoReader};
+pub(crate) use traits::{BitsReader, MessageReader, OuterMessage};
 
 #[doc(hidden)]
 pub use seekable::SeekableReader;
@@ -15,5 +15,6 @@ pub use slice::SliceReader;
 
 pub(crate) use field::*;
 
+pub(crate) use framing::packet_payload;
 pub use framing::{commands, packet_data, packet_messages, Command, PacketMessage};
 pub(crate) use message::{read_raw_command, RawDemoMessage};

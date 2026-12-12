@@ -213,7 +213,7 @@ fn sync_payload() -> Vec<u8> {
     Vec::new()
 }
 
-impl<R: BitsReader + MessageReader, W: std::io::Write + std::io::Seek> DemoWriter<'_, R, W> {
+impl<R: MessageReader, W: std::io::Write + std::io::Seek> DemoWriter<'_, R, W> {
     fn rewrite_packet_data(
         &mut self,
         tick: u32,
@@ -1960,6 +1960,85 @@ fn registered_callbacks_share_state_and_chain_replacements_in_order() {
         assert!(message.compressed);
         let packet = CDemoPacket::decode(message.buf.as_slice()).unwrap();
         assert_eq!(decode_packet_data(packet.data()), vec![(9, vec![0, 1, 2])]);
+    }
+}
+
+#[test]
+fn command_readers_agree_across_short_reads_and_seeks() {
+    use crate::stream::reader::{OuterMessage, SeekableReader};
+    use std::io::{self, Read, Seek, SeekFrom};
+
+    struct Chunked<'a>(Cursor<&'a [u8]>);
+    impl Read for Chunked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let len = buf.len().min(7);
+            self.0.read(&mut buf[..len])
+        }
+    }
+    impl Seek for Chunked<'_> {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    let mut data = Vec::new();
+    let mut offsets = Vec::new();
+    let mut state = 1u32;
+    let large: Vec<u8> = (0..100_000)
+        .map(|_| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 24) as u8
+        })
+        .collect();
+    let cases = [
+        (u32::MAX, false, &large[..2]),
+        (128, true, &large[..]),
+        (129, false, &large[..]),
+        (130, true, &large[..3]),
+        (131, false, &large[..0]),
+    ];
+    for (tick, compressed, payload) in cases {
+        offsets.push(data.len());
+        write_demo_message_with_compression(
+            &mut data,
+            EDemoCommands::DemPacket,
+            tick,
+            payload,
+            compressed,
+        )
+        .unwrap();
+    }
+    let mut slice = SliceReader::new(&data);
+    let mut stream = SeekableReader::new(Chunked(Cursor::new(&data))).unwrap();
+    let mut message = OuterMessage::default();
+    for (i, (tick, compressed, payload)) in cases.into_iter().enumerate() {
+        assert_eq!(stream.command_position(), offsets[i]);
+        assert!(stream.read_next_into(&mut message).unwrap());
+        let expected = slice.read_next_message().unwrap().unwrap();
+        assert_eq!(message.msg_type, expected.msg_type);
+        assert_eq!((message.tick, message.compressed), (tick, compressed));
+        assert_eq!(message.buf, payload);
+        assert_eq!(message.buf, expected.buf);
+        assert_eq!(stream.command_position(), slice.command_position());
+    }
+    assert!(!stream.read_next_into(&mut message).unwrap());
+    stream.seek_command(offsets[1]).unwrap();
+    assert!(stream.read_next_into(&mut message).unwrap());
+    assert_eq!(message.buf, large);
+}
+
+#[test]
+fn packet_payload_borrows_the_single_field_and_handles_extra_fields() {
+    use crate::stream::reader::packet_payload;
+    use std::borrow::Cow;
+    let bytes = demo_packet_payload(&[(17, &[42; 256])]);
+    let expected = packet_data(&[(17, &[42; 256])]);
+    assert!(matches!(packet_payload(&bytes).unwrap(),Cow::Borrowed(data) if data==expected));
+    for extended in [
+        [&[8, 1][..], &bytes].concat(),
+        [&bytes[..], &[8, 1]].concat(),
+    ] {
+        assert_eq!(packet_payload(&extended).unwrap().as_ref(), expected);
     }
 }
 
