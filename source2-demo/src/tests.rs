@@ -2058,6 +2058,36 @@ fn compact_field_path_supports_all_seven_components() {
     assert_eq!(&path.path[..=path.last_index()], &[2, 9]);
 }
 
+#[test]
+fn batched_field_writes_preserve_baseline_and_apply_in_order() {
+    use crate::entity::field::{FieldPath, FieldState};
+    let mut root = FieldPath::default();
+    root.inc_curr(1);
+    let mut child = root;
+    child.push(5);
+    let mut nested = child;
+    nested.push(7);
+    let mut baseline = FieldState::default();
+    baseline.set(&root, FieldValue::Boolean(true));
+    baseline.set(&child, FieldValue::String("original".into()));
+    let mut entity = baseline.clone();
+    let mut n = 0;
+    entity.set_fields(&[], |_| unreachable!());
+    entity.set_fields(&[child, nested, root, child], |_| {
+        n += 1;
+        FieldValue::Signed32(n)
+    });
+    assert_eq!(entity.get_value(&root), Some(&FieldValue::Signed32(3)));
+    assert_eq!(entity.get_value(&child), Some(&FieldValue::Signed32(4)));
+    assert_eq!(entity.get_value(&nested), Some(&FieldValue::Signed32(2)));
+    assert_eq!(baseline.get_value(&root), Some(&FieldValue::Boolean(true)));
+    assert_eq!(
+        baseline.get_value(&child),
+        Some(&FieldValue::String("original".into()))
+    );
+    assert!(baseline.get_state(&nested).is_none());
+}
+
 #[cfg(feature = "entity-field-updates")]
 mod field_capture {
     use crate::entity::field::*;

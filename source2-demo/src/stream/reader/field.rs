@@ -32,9 +32,9 @@ impl FieldReader {
         state: &mut FieldState,
     ) {
         let count = self.read_paths(reader);
-        self.paths_buf[..count]
-            .iter_mut()
-            .for_each(|fp| state.set(fp, serializer.get_decoder(fp).decode(reader)));
+        state.set_fields(&self.paths_buf[..count], |fp| {
+            serializer.get_decoder(fp).decode(reader)
+        });
     }
 
     #[cfg(feature = "entity-field-updates")]

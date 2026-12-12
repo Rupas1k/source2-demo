@@ -29,16 +29,40 @@ impl FieldState {
 
     #[inline]
     pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue) {
-        let mut current_state = self;
-        for i in 0..=fp.last_index() {
-            let index = fp.path[i] as usize;
-            let children = current_state.children.make_mut();
-            while children.len() <= index {
-                children.push(FieldState::default());
-            }
-            current_state = &mut children[index];
+        Self::set_in(self.children.make_mut(), fp, v);
+    }
+
+    #[inline]
+    pub(crate) fn set_fields(
+        &mut self,
+        paths: &[FieldPath],
+        mut decode: impl FnMut(&FieldPath) -> FieldValue,
+    ) {
+        if paths.is_empty() {
+            return;
         }
-        current_state.value = Some(v);
+        // Detach a shared baseline only once for the entire update.
+        let children = self.children.make_mut();
+        for fp in paths {
+            Self::set_in(children, fp, decode(fp));
+        }
+    }
+
+    #[inline]
+    fn set_in(children: &mut Vec<Self>, fp: &FieldPath, value: FieldValue) {
+        let mut node = Self::child_mut(children, fp.path[0] as usize);
+        for i in 1..=fp.last_index() {
+            node = Self::child_mut(node.children.make_mut(), fp.path[i] as usize);
+        }
+        node.value = Some(value);
+    }
+
+    #[inline]
+    fn child_mut(children: &mut Vec<Self>, index: usize) -> &mut Self {
+        if index >= children.len() {
+            children.resize_with(index + 1, Self::default);
+        }
+        &mut children[index]
     }
 }
 
