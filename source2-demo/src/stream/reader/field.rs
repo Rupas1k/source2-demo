@@ -2,13 +2,13 @@
 use crate::entity::field::FieldValue;
 use crate::entity::field::{Decode, FieldPath, FieldState, Serializer};
 use crate::stream::field_path::{FieldOp, FieldPathCodec};
-use crate::stream::reader::{BitsReader, SliceReader};
+use crate::stream::reader::SliceReader;
 
 const PATHS_CAPACITY: usize = 16384;
 
 pub(crate) struct FieldReader {
     codec: FieldPathCodec,
-    paths_buf: Box<[FieldPath; PATHS_CAPACITY]>,
+    pub(crate) paths_buf: Box<[FieldPath; PATHS_CAPACITY]>,
 }
 
 impl Default for FieldReader {
@@ -54,19 +54,21 @@ impl FieldReader {
     }
 
     #[inline(always)]
-    fn read_paths(&mut self, reader: &mut SliceReader) -> usize {
+    pub(crate) fn read_paths(&mut self, reader: &mut SliceReader) -> usize {
         let mut i = 0;
         let mut fp = FieldPath::default();
-        reader.refill();
+        // read_op refills the lookahead before decoding each path operation.
         loop {
-            let op = self.codec.read_op(reader);
-            if let FieldOp::FieldPathEncodeFinish = op {
-                break;
+            match self.codec.read_op(reader) {
+                FieldOp::FieldPathEncodeFinish => break,
+                FieldOp::PlusOne => fp.inc_curr(1),
+                FieldOp::PlusTwo => fp.inc_curr(2),
+                FieldOp::PlusThree => fp.inc_curr(3),
+                FieldOp::PlusFour => fp.inc_curr(4),
+                op => op.execute(reader, &mut fp),
             }
-            op.execute(reader, &mut fp);
             self.paths_buf[i] = fp;
             i += 1;
-            reader.refill();
         }
         i
     }

@@ -2527,3 +2527,22 @@ mod field_rewrite {
         assert_eq!(mixed.borrow().0, 2);
     }
 }
+
+mod path_reader {
+    use crate::stream::reader::BitsReader;
+    use crate::stream::reader::{FieldReader, SliceReader};
+
+    #[test]
+    fn path_increments_cross_lookahead_boundary_and_preserve_payload() {
+        // 64 PlusOne codes, PlusTwo, PlusThree, PlusFour, Finish, then four payload bits.
+        let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0x37, 0xed, 0x57];
+        let mut reader = SliceReader::new(&bytes);
+        let mut fields = FieldReader::default();
+        assert_eq!(fields.read_paths(&mut reader), 67);
+        for (path, index) in fields.paths_buf.iter().zip((0..64).chain([65, 68, 72])) {
+            assert_eq!(path.path[0], index);
+            assert_eq!(path.last_index(), 0);
+        }
+        assert_eq!(reader.read_bits(4), 5);
+    }
+}
