@@ -21,7 +21,7 @@ impl FieldState {
     #[inline]
     pub(crate) fn get_state(&self, fp: &FieldPath) -> Option<&FieldState> {
         let mut current_state = self;
-        for i in 0..=fp.last {
+        for i in 0..=fp.last_index() {
             current_state = current_state.children().get(fp.path[i] as usize)?;
         }
         Some(current_state)
@@ -30,7 +30,7 @@ impl FieldState {
     #[inline]
     pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue) {
         let mut current_state = self;
-        for i in 0..=fp.last {
+        for i in 0..=fp.last_index() {
             let index = fp.path[i] as usize;
             let children = current_state.children.make_mut();
             while children.len() <= index {

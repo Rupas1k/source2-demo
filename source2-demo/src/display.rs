@@ -19,9 +19,9 @@ impl Display for Classes {
 
 impl Display for FieldPath {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        for i in 0..=self.last {
+        for i in 0..=self.last_index() {
             write!(f, "{}", self.path[i])?;
-            if i != self.last {
+            if i != self.last_index() {
                 write!(f, "/")?;
             }
         }

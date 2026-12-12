@@ -50,7 +50,7 @@ impl Serializer {
             i += 1;
             match &current_field.model {
                 FieldModel::Array | FieldModel::ValueVector(_) => {
-                    if i > fp.last {
+                    if i > fp.last_index() {
                         break;
                     }
 
@@ -59,7 +59,7 @@ impl Serializer {
                     break;
                 }
                 FieldModel::Vector(serializer) => {
-                    if i > fp.last {
+                    if i > fp.last_index() {
                         break;
                     }
 
@@ -70,7 +70,7 @@ impl Serializer {
                     current_serializer = serializer;
                 }
                 FieldModel::Pointer(serializer) => {
-                    if i > fp.last {
+                    if i > fp.last_index() {
                         break;
                     }
 
@@ -99,13 +99,13 @@ impl Serializer {
             match &current_field.model {
                 FieldModel::Value | FieldModel::Array => return current_field.field_type.as_ref(),
                 FieldModel::ValueVector(_) => {
-                    if i == fp.last {
+                    if i == fp.last_index() {
                         return current_field.field_type.as_ref().generic.as_ref().unwrap();
                     }
                     return current_field.field_type.as_ref();
                 }
                 FieldModel::Vector(serializer) => {
-                    if i >= fp.last {
+                    if i >= fp.last_index() {
                         return current_field.field_type.as_ref();
                     }
 
@@ -114,7 +114,7 @@ impl Serializer {
                     current_serializer = serializer;
                 }
                 FieldModel::Pointer(serializer) => {
-                    if i > fp.last {
+                    if i > fp.last_index() {
                         return current_field.field_type.as_ref();
                     }
 
@@ -135,13 +135,13 @@ impl Serializer {
             match &current_field.model {
                 FieldModel::Value | FieldModel::Array => return &current_field.decoder,
                 FieldModel::ValueVector(decoder) => {
-                    if i == fp.last {
+                    if i == fp.last_index() {
                         return decoder;
                     }
                     return &current_field.decoder;
                 }
                 FieldModel::Vector(serializer) => {
-                    if i >= fp.last {
+                    if i >= fp.last_index() {
                         return &current_field.decoder;
                     }
 
@@ -150,7 +150,7 @@ impl Serializer {
                     current_serializer = serializer;
                 }
                 FieldModel::Pointer(serializer) => {
-                    if i > fp.last {
+                    if i > fp.last_index() {
                         return &current_field.decoder;
                     }
 
@@ -177,21 +177,22 @@ impl Serializer {
                 };
 
                 if name.len() == offset + field_name_len {
-                    fp.path[fp.last] = i as u16;
+                    fp.path[fp.last_index()] = i as u16;
                     break 'outer;
                 }
 
                 if name.as_bytes().get(offset + field_name_len) == Some(&b'.') {
-                    fp.path[fp.last] = i as u16;
+                    fp.path[fp.last_index()] = i as u16;
                     fp.last += 1;
                     offset += field_name_len + 1;
                     match &f.model {
                         FieldModel::Array | FieldModel::ValueVector(_) => {
-                            fp.path[fp.last] = name[offset..].parse::<u16>().unwrap();
+                            fp.path[fp.last_index()] = name[offset..].parse::<u16>().unwrap();
                             break 'outer;
                         }
                         FieldModel::Vector(serializer) => {
-                            fp.path[fp.last] = name[offset..(offset + 4)].parse::<u16>().unwrap();
+                            fp.path[fp.last_index()] =
+                                name[offset..(offset + 4)].parse::<u16>().unwrap();
                             fp.last += 1;
                             offset += 5;
                             current_serializer = serializer;
@@ -226,7 +227,7 @@ impl Serializer {
             .iter()
             .enumerate()
             .flat_map(|(i, f)| {
-                fp.path[fp.last] = i as u16;
+                fp.path[fp.last_index()] = i as u16;
                 f.get_paths(fp, st)
             })
             .collect::<Vec<_>>()

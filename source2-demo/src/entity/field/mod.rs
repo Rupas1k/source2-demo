@@ -78,7 +78,7 @@ impl Field {
                 if let Some(s) = st.get_state(fp) {
                     fp.last += 1;
                     for i in 0..s.children().len() {
-                        fp.path[fp.last] = i as u16;
+                        fp.path[fp.last_index()] = i as u16;
                         field_paths.push(*fp);
                     }
                     fp.last -= 1;
@@ -88,7 +88,7 @@ impl Field {
                 if let Some(x) = st.get_state(fp) {
                     fp.last += 2;
                     for i in 0..x.children().len() {
-                        fp.path[fp.last - 1] = i as u16;
+                        fp.path[fp.last_index() - 1] = i as u16;
                         field_paths.extend(serializer.get_paths(fp, st));
                     }
                     fp.last -= 2;

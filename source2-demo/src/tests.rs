@@ -2042,6 +2042,22 @@ fn packet_payload_borrows_the_single_field_and_handles_extra_fields() {
     }
 }
 
+#[test]
+fn compact_field_path_supports_all_seven_components() {
+    use crate::entity::field::FieldPath;
+    assert_eq!(std::mem::size_of::<FieldPath>(), 16);
+    let mut path = FieldPath::default();
+    path.inc_curr(1);
+    for index in 1..=6 {
+        path.push(index);
+    }
+    assert_eq!(path.path, [0, 1, 2, 3, 4, 5, 6]);
+    path.pop(6);
+    path.inc_curr(2);
+    path.push(9);
+    assert_eq!(&path.path[..=path.last_index()], &[2, 9]);
+}
+
 #[cfg(feature = "entity-field-updates")]
 mod field_capture {
     use crate::entity::field::*;

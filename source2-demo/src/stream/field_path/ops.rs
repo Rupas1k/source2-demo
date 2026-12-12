@@ -152,7 +152,7 @@ impl FieldOp {
                 }
             }
             FieldOp::PushNAndNonTopological => {
-                for i in 0..=fp.last {
+                for i in 0..=fp.last_index() {
                     if r.read_bool() {
                         fp.inc(i, r.read_var_i32() as u16 + 1);
                     }
@@ -171,19 +171,19 @@ impl FieldOp {
                 fp.inc_curr(r.read_ubit_var_fp_unchecked() as u16 + 1);
             }
             FieldOp::PopAllButOnePlusOne => {
-                fp.pop(fp.last);
+                fp.pop(fp.last_index());
                 fp.inc(0, 1);
             }
             FieldOp::PopAllButOnePlusN => {
-                fp.pop(fp.last);
+                fp.pop(fp.last_index());
                 fp.inc(0, r.read_ubit_var_fp_unchecked() as u16 + 1);
             }
             FieldOp::PopAllButOnePlusNPack3Bits => {
-                fp.pop(fp.last);
+                fp.pop(fp.last_index());
                 fp.inc(0, r.read_bits_unchecked(3) as u16 + 1);
             }
             FieldOp::PopAllButOnePlusNPack6Bits => {
-                fp.pop(fp.last);
+                fp.pop(fp.last_index());
                 fp.inc(0, r.read_bits_unchecked(6) as u16 + 1);
             }
             FieldOp::PopNPlusOne => {
@@ -196,22 +196,22 @@ impl FieldOp {
             }
             FieldOp::PopNAndNonTopographical => {
                 fp.pop(r.read_ubit_var_fp_unchecked() as usize);
-                for i in 0..=fp.last {
+                for i in 0..=fp.last_index() {
                     if r.read_bool() {
                         fp.inc(i, r.read_var_i32() as u16);
                     }
                 }
             }
             FieldOp::NonTopoComplex => {
-                for i in 0..=fp.last {
+                for i in 0..=fp.last_index() {
                     if r.read_bool() {
                         fp.inc(i, r.read_var_i32() as u16);
                     }
                 }
             }
-            FieldOp::NonTopoPenultimatePlusOne => fp.inc(fp.last - 1, 1),
+            FieldOp::NonTopoPenultimatePlusOne => fp.inc(fp.last_index() - 1, 1),
             FieldOp::NonTopoComplexPack4Bits => {
-                for i in 0..=fp.last {
+                for i in 0..=fp.last_index() {
                     if r.read_bool() {
                         fp.inc(i, r.read_bits_unchecked(4) as u16);
                         fp.sub(i, 7);
