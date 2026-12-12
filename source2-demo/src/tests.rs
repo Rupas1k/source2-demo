@@ -2088,6 +2088,72 @@ fn batched_field_writes_preserve_baseline_and_apply_in_order() {
     assert!(baseline.get_state(&nested).is_none());
 }
 
+#[test]
+fn field_decoder_distinguishes_container_and_element_paths() {
+    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldPath, FieldType, Serializer};
+    use std::rc::Rc;
+    fn field(model: FieldModel, decoder: FieldDecoder) -> Rc<Field> {
+        Rc::new(Field {
+            var_name: "test".into(),
+            send_node: None,
+            field_type: Rc::new(FieldType::new("uint32")),
+            model,
+            decoder,
+        })
+    }
+    let mut inner = Serializer::default();
+    inner.fields.push(field(
+        FieldModel::ValueVector(FieldDecoder::Signed32),
+        FieldDecoder::Unsigned32,
+    ));
+    let inner = Rc::new(inner);
+    let mut serializer = Serializer::default();
+    serializer.fields.push(field(
+        FieldModel::Pointer(inner.clone()),
+        FieldDecoder::Boolean,
+    ));
+    serializer
+        .fields
+        .push(field(FieldModel::Vector(inner), FieldDecoder::Signed16));
+    let mut path = FieldPath::default();
+    path.inc_curr(1);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        FieldDecoder::Boolean
+    ));
+    path.push(0);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        FieldDecoder::Unsigned32
+    ));
+    path.push(2);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        FieldDecoder::Signed32
+    ));
+    path.pop(2);
+    path.inc_curr(1);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        FieldDecoder::Signed16
+    ));
+    path.push(12);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        FieldDecoder::Signed16
+    ));
+    path.push(0);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        FieldDecoder::Unsigned32
+    ));
+    path.push(3);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        FieldDecoder::Signed32
+    ));
+}
+
 #[cfg(feature = "entity-field-updates")]
 mod field_capture {
     use crate::entity::field::*;

@@ -127,38 +127,22 @@ impl Serializer {
 
     #[inline]
     pub(crate) fn get_decoder(&self, fp: &FieldPath) -> &FieldDecoder {
+        let mut field = &self.fields[fp.path[0] as usize];
         let mut i = 0;
-        let mut current_serializer = self;
-        let mut current_field = &current_serializer.fields[fp.path[i] as usize];
-        loop {
+        while i < fp.last_index() {
             i += 1;
-            match &current_field.model {
-                FieldModel::Value | FieldModel::Array => return &current_field.decoder,
-                FieldModel::ValueVector(decoder) => {
-                    if i == fp.last_index() {
-                        return decoder;
-                    }
-                    return &current_field.decoder;
-                }
-                FieldModel::Vector(serializer) => {
-                    if i >= fp.last_index() {
-                        return &current_field.decoder;
-                    }
-
+            let serializer = match &field.model {
+                FieldModel::Pointer(serializer) => serializer,
+                FieldModel::Vector(serializer) if i < fp.last_index() => {
                     i += 1;
-
-                    current_serializer = serializer;
+                    serializer
                 }
-                FieldModel::Pointer(serializer) => {
-                    if i > fp.last_index() {
-                        return &current_field.decoder;
-                    }
-
-                    current_serializer = serializer;
-                }
-            }
-            current_field = &current_serializer.fields[fp.path[i] as usize];
+                FieldModel::ValueVector(decoder) if i == fp.last_index() => return decoder,
+                _ => break,
+            };
+            field = &serializer.fields[fp.path[i] as usize];
         }
+        &field.decoder
     }
 
     #[inline]
