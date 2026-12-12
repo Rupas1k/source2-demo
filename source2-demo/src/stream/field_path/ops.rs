@@ -75,12 +75,14 @@ impl FieldOp {
                 fp.push(r.read_ubit_var_fp_unchecked() as u16 + 1);
             }
             FieldOp::PushOneLeftDeltaNRightNonZeroPack6Bits => {
-                fp.inc_curr(r.read_bits_unchecked(3) as u16 + 2);
-                fp.push(r.read_bits_unchecked(3) as u16 + 1);
+                let packed = r.read_bits_unchecked(6) as u16;
+                fp.inc_curr((packed & 7) + 2);
+                fp.push((packed >> 3) + 1);
             }
             FieldOp::PushOneLeftDeltaNRightNonZeroPack8Bits => {
-                fp.inc_curr(r.read_bits_unchecked(4) as u16 + 2);
-                fp.push(r.read_bits_unchecked(4) as u16 + 1);
+                let packed = r.read_bits_unchecked(8) as u16;
+                fp.inc_curr((packed & 15) + 2);
+                fp.push((packed >> 4) + 1);
             }
             FieldOp::PushTwoLeftDeltaZero => {
                 fp.push(r.read_ubit_var_fp_unchecked() as u16);

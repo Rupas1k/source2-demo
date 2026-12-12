@@ -2598,6 +2598,34 @@ mod field_rewrite {
     }
 }
 
+mod packed_paths {
+    use crate::entity::field::FieldPath;
+    use crate::stream::field_path::FieldOp;
+    use crate::stream::reader::{BitsReader, SliceReader};
+
+    #[test]
+    fn packed_pushes_consume_both_deltas_and_leave_the_next_bit() {
+        for (op, width) in [
+            (FieldOp::PushOneLeftDeltaNRightNonZeroPack6Bits, 3),
+            (FieldOp::PushOneLeftDeltaNRightNonZeroPack8Bits, 4),
+        ] {
+            for left in 0..1u16 << width {
+                for right in 0..1u16 << width {
+                    let bytes = (left | (right << width) | (1 << (width * 2))).to_le_bytes();
+                    let mut reader = SliceReader::new(&bytes);
+                    reader.refill();
+                    let mut path = FieldPath::default();
+                    op.execute(&mut reader, &mut path);
+                    // The initial path starts at -1.
+                    assert_eq!(path.path[..2], [left + 1, right + 1]);
+                    assert_eq!(path.last_index(), 1);
+                    assert!(reader.read_bool());
+                }
+            }
+        }
+    }
+}
+
 mod path_reader {
     use crate::stream::reader::BitsReader;
     use crate::stream::reader::{FieldReader, SliceReader};
