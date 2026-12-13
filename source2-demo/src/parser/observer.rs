@@ -382,6 +382,17 @@ pub trait Observer {
         true
     }
 
+    /// Per-entity variant of [`Observer::wants_entity_field_updates`], checked
+    /// before allocating field update metadata.
+    ///
+    /// Returning false skips capture and delivery for this observer only; entity
+    /// state is still decoded. Called before decoding and again before delivery,
+    /// so predicates should depend on stable identity (for example class name).
+    #[cfg(feature = "entity-field-updates")]
+    fn wants_entity_field_updates_for(&self, entity: &Entity) -> bool {
+        true
+    }
+
     /// Receives explicit field writes after the decoder applies them.
     #[cfg(feature = "entity-field-updates")]
     fn on_entity_field_updates(
@@ -626,6 +637,11 @@ where
     #[cfg(feature = "entity-field-updates")]
     fn wants_entity_field_updates(&self) -> bool {
         self.borrow().wants_entity_field_updates()
+    }
+
+    #[cfg(feature = "entity-field-updates")]
+    fn wants_entity_field_updates_for(&self, entity: &Entity) -> bool {
+        self.borrow().wants_entity_field_updates_for(entity)
     }
 
     #[cfg(feature = "entity-field-updates")]

@@ -1043,6 +1043,38 @@ fn observer_macro_supports_gated_field_updates() {
 
 #[cfg(feature = "entity-field-updates")]
 #[test]
+fn entity_capture_filter_defaults_and_shared_observer_forwarding() {
+    struct SelectClasses;
+    #[observer]
+    impl SelectClasses {
+        #[crate::wants_entity_field_updates_for]
+        fn include(&self, entity: &Entity) -> bool {
+            entity.class().name() == "CPlayerPawn"
+        }
+
+        #[crate::on_field_update]
+        fn writes(&mut self, _: &[crate::metadata::EntityFieldUpdate]) -> ObserverResult {
+            Ok(())
+        }
+    }
+    struct Unfiltered;
+    impl Observer for Unfiltered {}
+
+    let excluded = Entity::default();
+    let included = Entity {
+        class: crate::Class::new(1, "CPlayerPawn".into(), Default::default()).into(),
+        ..Default::default()
+    };
+    let shared = std::rc::Rc::new(std::cell::RefCell::new(SelectClasses));
+    assert!(!shared.wants_entity_field_updates_for(&excluded));
+    assert!(shared.wants_entity_field_updates_for(&included));
+    assert!(Unfiltered.wants_entity_field_updates_for(&excluded));
+    assert!(Unfiltered.wants_entity_field_updates_for(&included));
+    assert!(shared.wants_entity_field_updates());
+}
+
+#[cfg(feature = "entity-field-updates")]
+#[test]
 fn observer_macro_filters_individual_field_updates() {
     use crate::metadata::EntityFieldUpdate;
     use crate::Class;

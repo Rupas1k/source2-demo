@@ -115,6 +115,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     let mut on_entity_field_updates_body = quote!();
     let mut full_packet_snapshot = None;
     let mut entity_field_updates = None;
+    let mut entity_field_updates_for = None;
     let mut interests_override = None;
     let mut on_game_event_body = quote!();
     let mut on_string_table_body = quote!();
@@ -225,18 +226,21 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                                 Err(error) => errors.extend(error.to_compile_error()),
                             }
                         }
-                        "on_field_update" | "wants_entity_field_updates" if !cfg!(feature = "entity-field-updates") => {
+                        "on_field_update" | "wants_entity_field_updates" | "wants_entity_field_updates_for"
+                            if !cfg!(feature = "entity-field-updates") =>
+                        {
                             errors.extend(
                                 syn::Error::new_spanned(attr, "field update observers require the entity-field-updates feature").to_compile_error(),
                             );
                         }
-                        "observer_interests" | "wants_full_packet_snapshot" | "wants_entity_field_updates" => {
+                        "observer_interests" | "wants_full_packet_snapshot" | "wants_entity_field_updates" | "wants_entity_field_updates_for" => {
                             let name = segment.ident.to_string();
                             let (handler, args) = match name.as_str() {
                                 "observer_interests" => (&mut interests_override, observer_no_args(method, &name)),
                                 "wants_full_packet_snapshot" => {
                                     (&mut full_packet_snapshot, observer_context_args(method, "#[wants_full_packet_snapshot]"))
                                 }
+                                "wants_entity_field_updates_for" => (&mut entity_field_updates_for, observer_entity_field_updates_for_args(method)),
                                 _ => (&mut entity_field_updates, observer_no_args(method, &name)),
                             };
                             match args {
@@ -657,6 +661,13 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
             }
         });
     }
+    if let Some(handler) = entity_field_updates_for {
+        obs_body.extend(quote! {
+            fn wants_entity_field_updates_for(&self, entity: &::source2_demo::Entity) -> bool {
+                #handler
+            }
+        });
+    }
     if has_entity_field_updates {
         obs_body.extend(quote! {
             fn on_entity_field_updates(
@@ -778,6 +789,24 @@ fn observer_context_args(method: &syn::ImplItemFn, attr_name: &str) -> syn::Resu
         }
     }
     Ok(quote! { #(#args),* })
+}
+
+fn observer_entity_field_updates_for_args(method: &syn::ImplItemFn) -> syn::Result<proc_macro2::TokenStream> {
+    if method.sig.inputs.len() == 2
+        && method
+            .sig
+            .inputs
+            .iter()
+            .nth(1)
+            .is_some_and(|arg| matches!(arg, FnArg::Typed(p) if is_entity_type(&stringify_type(p.ty.as_ref()))))
+    {
+        Ok(quote! { entity })
+    } else {
+        Err(syn::Error::new_spanned(
+            &method.sig,
+            "#[wants_entity_field_updates_for] takes &self and &Entity",
+        ))
+    }
 }
 
 fn observer_no_args(method: &syn::ImplItemFn, attr_name: &str) -> syn::Result<proc_macro2::TokenStream> {

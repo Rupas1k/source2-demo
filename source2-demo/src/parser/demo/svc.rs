@@ -290,6 +290,9 @@ where
                 .any(|(observer, mask)| {
                     mask.contains(Interests::ENTITY_FIELD_UPDATES)
                         && observer.wants_entity_field_updates()
+                        && observer.wants_entity_field_updates_for(
+                            &self.context.entities.entities_vec[index],
+                        )
                 });
         let entity = &mut self.context.entities.entities_vec[index];
         let serializer = &entity.class.serializer;
@@ -317,6 +320,8 @@ where
         for (observer, mask) in self.observers.iter_mut().zip(&self.observer_masks) {
             if mask.contains(Interests::ENTITY_FIELD_UPDATES)
                 && observer.wants_entity_field_updates()
+                && observer
+                    .wants_entity_field_updates_for(&self.context.entities.entities_vec[index])
             {
                 observer.on_entity_field_updates(
                     &self.context,
@@ -326,5 +331,75 @@ where
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "entity-field-updates"))]
+mod capture_filter_tests {
+    use super::*;
+    use crate::writer::write_demo_message;
+    use crate::{Observer, ObserverResult};
+    use prost::Message;
+
+    struct Capture(bool, usize);
+    impl Observer for Capture {
+        fn interests(&self) -> Interests {
+            Interests::ENTITY_STATE | Interests::ENTITY_FIELD_UPDATES
+        }
+        fn wants_entity_field_updates_for(&self, _: &Entity) -> bool {
+            self.0
+        }
+        fn on_entity_field_updates(
+            &mut self,
+            _: &crate::Context,
+            _: &Entity,
+            updates: &[EntityFieldUpdate],
+        ) -> ObserverResult {
+            self.1 += updates.len();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn excluded_capture_still_decodes_and_other_observers_can_capture() {
+        let mut replay = b"PBDEMS2\0\x10\0\0\0\0\0\0\0".to_vec();
+        write_demo_message(
+            &mut replay,
+            EDemoCommands::DemFileInfo,
+            0,
+            &CDemoFileInfo::default().encode_to_vec(),
+        )
+        .unwrap();
+        let mut parser = Parser::from_slice(&replay).unwrap();
+        let mut serializer = Serializer::default();
+        serializer.fields.push(std::rc::Rc::new(Field {
+            var_name: "m_bTest".into(),
+            send_node: None,
+            field_type: std::rc::Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+        parser.context.entities.entities_vec[0].class =
+            std::rc::Rc::new(Class::new(0, "CTest".into(), serializer.into()));
+        let excluded = parser.add_observer(Capture(false, 0));
+        // Huffman PlusOne=0, Finish=10, then boolean=true (LSB first).
+        let bytes = [0b1010];
+        parser
+            .read_entity_fields(&mut SliceReader::new(&bytes), 0)
+            .unwrap();
+        assert_eq!(
+            parser.context.entities.entities_vec[0]
+                .get_property("m_bTest")
+                .unwrap(),
+            &FieldValue::Boolean(true)
+        );
+        assert_eq!(excluded.borrow().1, 0);
+
+        let included = parser.add_observer(Capture(true, 0));
+        parser
+            .read_entity_fields(&mut SliceReader::new(&bytes), 0)
+            .unwrap();
+        assert_eq!(excluded.borrow().1, 0);
+        assert_eq!(included.borrow().1, 1);
     }
 }
