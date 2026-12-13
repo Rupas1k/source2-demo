@@ -1,4 +1,4 @@
-use crate::field_filter::{parse_field_filters, string_predicate};
+use crate::field_filter::{self, FieldFilter};
 use crate::protobuf_map::get_enum_from_struct;
 use crate::type_utils::{
     is_context_type, is_demo_command_type, is_entity_events_type, is_entity_type, is_field_value_ref_type, is_field_value_type,
@@ -189,14 +189,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
         }
     }
 
-    let filter_method = (!raw_field_handler).then(|| {
-        quote! {
-            fn field_rewrite_filter(&self) -> fn(&str, ::core::option::Option<&str>) -> bool {
-                |_class_name, _field| false #( || (#field_filters) )*
-            }
-        }
-    });
-
+    let filter_method = field_filter::rewrite_method(&field_filters, raw_field_handler);
     let ret = quote! {
         impl ::source2_demo::writer::DemoRewriter for #struct_name {
             fn interests(&self) -> ::source2_demo::writer::RewriteInterests {
@@ -317,34 +310,15 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     TokenStream::from(ret)
 }
 
-fn rewrite_field_body(
-    attr: &syn::Attribute,
-    method: &syn::ImplItemFn,
-    filters: &mut Vec<proc_macro2::TokenStream>,
-) -> syn::Result<proc_macro2::TokenStream> {
+fn rewrite_field_body(attr: &syn::Attribute, method: &syn::ImplItemFn, filters: &mut Vec<FieldFilter>) -> syn::Result<proc_macro2::TokenStream> {
     let method_name = &method.sig.ident;
-    let (class, field) = parse_field_filters(attr)?;
-    let class_predicate = match &class {
-        Some(expr) => string_predicate(&quote! { entity.class().name() }, expr)?,
-        None => quote! { true },
-    };
-    let filter_class = match &class {
-        Some(expr) => string_predicate(&quote! { _class_name }, expr)?,
-        None => quote! { true },
-    };
-    let class_only = field.is_none();
-    let field_predicate = match field {
-        Some(field) => string_predicate(&quote! { field_name }, &field)?,
-        None => quote! { true },
-    };
-    if class_only {
+    let filter = FieldFilter::parse(attr)?;
+    if !filter.has_field() {
         ensure_rewrite_field_raw_value(method)?;
-        filters.push(filter_class);
-    } else {
-        filters.push(quote! {
-            (#filter_class) && _field.is_none_or(|field_name| #field_predicate)
-        });
     }
+    let class_predicate = filter.matches_entity();
+    let field_predicate = filter.matches_field();
+    filters.push(filter);
     let value_predicate = rewrite_field_value_predicate(method)?;
     let args = rewrite_field_method_args(method)?;
 

@@ -1,4 +1,4 @@
-use crate::field_filter::{parse_field_filters, string_predicate};
+use crate::field_filter::{self, FieldFilter};
 use crate::protobuf_map::get_enum_from_struct;
 #[cfg(any(feature = "dota", feature = "citadel"))]
 use crate::type_utils::is_combat_log_type;
@@ -662,35 +662,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
             }
         });
     }
-    if !capture_filters.is_empty() && capture_filters.iter().all(|(class, _)| class.is_some()) {
-        let classes = capture_filters.iter().filter_map(|(class, _)| class.as_ref());
-        let gate = capture_entity_fields.unwrap_or_else(|| quote!(true));
-        capture_entity_fields = Some(quote! {
-            (#gate) && {
-                let _class_name = entity.class().name();
-                false #( || (#classes) )*
-            }
-        });
-    }
-    if capture_filters.iter().any(|(_, field)| field.is_some()) && !capture_filters.iter().any(|(class, field)| class.is_none() && field.is_none()) {
-        let filters = capture_filters.iter().map(|(class, field)| {
-            let class = class.clone().unwrap_or_else(|| quote!(true));
-            let field = field.clone().unwrap_or_else(|| quote!(true));
-            quote! { (#class) && (#field) }
-        });
-        obs_body.extend(quote! {
-            fn field_capture_filter(&self) -> ::core::option::Option<fn(&str, &str) -> bool> {
-                ::core::option::Option::Some(|_class_name, field_name| false #( || (#filters) )*)
-            }
-        });
-    }
-    if let Some(handler) = capture_entity_fields {
-        obs_body.extend(quote! {
-            fn should_capture_entity_fields(&self, entity: &::source2_demo::Entity) -> bool {
-                #handler
-            }
-        });
-    }
+    obs_body.extend(field_filter::capture_methods(&capture_filters, capture_entity_fields));
     if has_entity_field_updates {
         obs_body.extend(quote! {
             fn on_entity_field_updates(
@@ -839,14 +811,12 @@ fn observer_no_args(method: &syn::ImplItemFn, attr_name: &str) -> syn::Result<pr
     Ok(quote! {})
 }
 
-type CaptureFilter = (Option<proc_macro2::TokenStream>, Option<proc_macro2::TokenStream>);
-
 fn observer_field_update_body(
     attr: &syn::Attribute,
     method: &syn::ImplItemFn,
-    capture_filters: &mut Vec<CaptureFilter>,
+    capture_filters: &mut Vec<FieldFilter>,
 ) -> syn::Result<proc_macro2::TokenStream> {
-    let (class, field) = parse_field_filters(attr)?;
+    let filter = FieldFilter::parse(attr)?;
     let mut args = Vec::new();
     let mut per_write = None;
     for input in method.sig.inputs.iter().skip(1) {
@@ -878,37 +848,23 @@ fn observer_field_update_body(
 
     let method_name = &method.sig.ident;
     let call = quote! { self.#method_name(#(#args),*)?; };
-    capture_filters.push((
-        class.as_ref().map(|expr| string_predicate(&quote!(_class_name), expr)).transpose()?,
-        field.as_ref().map(|expr| string_predicate(&quote!(field_name), expr)).transpose()?,
-    ));
+    if per_write != Some(true) && filter.has_field() {
+        return Err(syn::Error::new_spanned(
+            attr,
+            "field name filters require an `&EntityFieldUpdate` parameter",
+        ));
+    }
+    let class_matches = filter.matches_entity();
+    let field_matches = filter.matches_field();
+    capture_filters.push(filter);
     if per_write != Some(true) {
-        if field.is_some() {
-            return Err(syn::Error::new_spanned(
-                attr,
-                "field name filters require an `&EntityFieldUpdate` parameter",
-            ));
-        }
-        return match class {
-            Some(class) => {
-                let matches = string_predicate(&quote! { entity.class().name() }, &class)?;
-                Ok(quote! { if #matches { #call } })
-            }
-            None => Ok(call),
-        };
+        return Ok(quote! { if #class_matches { #call } });
     }
 
-    let class_matches = match class {
-        Some(class) => string_predicate(&quote! { entity.class().name() }, &class)?,
-        None => quote! { true },
-    };
-    let field_matches = match field {
-        Some(field) => string_predicate(&quote! { update.name.as_str() }, &field)?,
-        None => quote! { true },
-    };
     Ok(quote! {
         if #class_matches {
             for update in updates {
+                let field_name = update.name.as_str();
                 if #field_matches {
                     #call
                 }
