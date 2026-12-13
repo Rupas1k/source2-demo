@@ -37,21 +37,3 @@ pub(crate) fn copy_original_bits(
     }
     Ok(())
 }
-
-pub(crate) fn copy_remaining_bits(
-    reader: &mut SliceReader<'_>,
-    writer: &mut BitstreamWriter<'_>,
-) -> Result<(), ParserError> {
-    let Some(bits_left) = reader.bit_reader.bits_remaining() else {
-        return Ok(());
-    };
-
-    for _ in 0..bits_left {
-        let bit = reader
-            .bit_reader
-            .read_bit()
-            .ok_or_else(|| ParserError::IoError("unexpected end of entity data".to_string()))?;
-        writer.write_bit(bit)?;
-    }
-    Ok(())
-}

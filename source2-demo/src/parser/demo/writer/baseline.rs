@@ -1,14 +1,13 @@
 use crate::entity::field::{Decode, Encode, FieldPath};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{DemoWriter, INSTANCE_BASELINE_TABLE};
+use crate::parser::demo::writer::{DecodedEntityField, DemoWriter, INSTANCE_BASELINE_TABLE};
 use crate::proto::{c_demo_string_tables::ItemsT, CDemoStringTables};
 use crate::reader::{BitsReader, MessageReader, SliceReader};
-use crate::stream::copy::{bit_position, copy_original_bits, copy_remaining_bits};
+use crate::stream::copy::{bit_position, copy_original_bits};
 use crate::stream::field_path::FieldOp;
 use crate::writer::{BitsWriter, BitstreamWriter};
 use std::io::{Seek, Write};
-use std::rc::Rc;
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
@@ -82,11 +81,8 @@ where
         }
 
         let mut reader = SliceReader::new(data);
-        let mut out = Vec::with_capacity(data.len());
-        let mut writer = BitstreamWriter::new(&mut out);
         let path_reader = self.entity_rewrite.field_path_codec.clone();
 
-        let paths_start = bit_position(&reader);
         let mut paths = Vec::new();
         let mut fp = FieldPath::default();
         loop {
@@ -97,16 +93,6 @@ where
             op.execute(&mut reader, &mut fp);
             paths.push(fp);
         }
-        let paths_end = bit_position(&reader);
-        copy_original_bits(data, paths_start, paths_end - paths_start, &mut writer)?;
-
-        struct DecodedField {
-            fp: FieldPath,
-            name: Rc<str>,
-            value_start: usize,
-            value_end: usize,
-        }
-
         let mut decoded_fields = Vec::with_capacity(paths.len());
         for fp in paths {
             let name = entity.class.serializer.get_name(&fp);
@@ -115,7 +101,10 @@ where
             let value = decoder.decode(&mut reader);
             let value_end = bit_position(&reader);
             entity.state.set(&fp, value);
-            decoded_fields.push(DecodedField {
+            if !self.matches_field(entity.class.name(), Some(&name)) {
+                continue;
+            }
+            decoded_fields.push(DecodedEntityField {
                 fp,
                 name,
                 value_start,
@@ -123,7 +112,9 @@ where
             });
         }
 
-        let mut changed = false;
+        let mut out = Vec::new();
+        let mut writer = BitstreamWriter::new(&mut out);
+        let mut copy_start = 0;
         for field in decoded_fields {
             let decoder = entity.class.serializer.get_decoder(&field.fp);
             let replacement = self.replace_entity_field(
@@ -137,27 +128,23 @@ where
             );
 
             if let Some(next_value) = replacement {
-                decoder.encode(&mut writer, &next_value)?;
-                entity.state.set(&field.fp, next_value);
-                changed = true;
-            } else {
                 copy_original_bits(
-                    reader.source_buffer,
-                    field.value_start,
-                    field.value_end - field.value_start,
+                    data,
+                    copy_start,
+                    field.value_start - copy_start,
                     &mut writer,
                 )?;
+                decoder.encode(&mut writer, &next_value)?;
+                entity.state.set(&field.fp, next_value);
+                copy_start = field.value_end;
             }
         }
-
-        copy_remaining_bits(&mut reader, &mut writer)?;
+        if copy_start == 0 {
+            return Ok(None);
+        }
+        copy_original_bits(data, copy_start, data.len() * 8 - copy_start, &mut writer)?;
         writer.flush()?;
         drop(writer);
-
-        if changed {
-            Ok(Some(out))
-        } else {
-            Ok(None)
-        }
+        Ok(Some(out))
     }
 }

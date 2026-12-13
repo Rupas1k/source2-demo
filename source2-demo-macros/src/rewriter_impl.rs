@@ -28,6 +28,8 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     let mut rewrite_svc_create_string_table_body = quote!();
     let mut rewrite_svc_update_string_table_body = quote!();
     let mut replace_entity_field_body = quote!();
+    let mut field_filters = Vec::new();
+    let mut raw_field_handler = false;
     let mut should_rewrite_entity_body = quote!();
     let mut should_track_entity_body = quote!();
 
@@ -148,6 +150,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                     });
                 }
                 "replace_entity_field" => {
+                    raw_field_handler = true;
                     add_flag!(ENTITY_FIELDS);
                     let args = replace_entity_field_method_args(method);
                     replace_entity_field_body.extend(quote! {
@@ -158,7 +161,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 }
                 "rewrite_field" => {
                     add_flag!(ENTITY_FIELDS);
-                    match rewrite_field_body(attr, method) {
+                    match rewrite_field_body(attr, method, &mut field_filters) {
                         Ok(tokens) => replace_entity_field_body.extend(tokens),
                         Err(error) => replace_entity_field_body.extend(error.to_compile_error()),
                     }
@@ -185,6 +188,14 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
             }
         }
     }
+
+    let filter_method = (!raw_field_handler).then(|| {
+        quote! {
+            fn rewrite_field_filter(&self) -> fn(&str, ::core::option::Option<&str>) -> bool {
+                |_class_name, _field| false #( || (#field_filters) )*
+            }
+        }
+    });
 
     let ret = quote! {
         impl ::source2_demo::writer::DemoRewriter for #struct_name {
@@ -265,6 +276,8 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 Ok(::source2_demo::writer::MessageRewrite::Keep)
             }
 
+            #filter_method
+
             fn replace_entity_field(
                 &mut self,
                 ctx: &::source2_demo::Context,
@@ -304,11 +317,21 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     TokenStream::from(ret)
 }
 
-fn rewrite_field_body(attr: &syn::Attribute, method: &syn::ImplItemFn) -> syn::Result<proc_macro2::TokenStream> {
+fn rewrite_field_body(
+    attr: &syn::Attribute,
+    method: &syn::ImplItemFn,
+    filters: &mut Vec<proc_macro2::TokenStream>,
+) -> syn::Result<proc_macro2::TokenStream> {
     let method_name = &method.sig.ident;
     let (class, field) = parse_field_filters(attr)?;
-    let class = class.ok_or_else(|| syn::Error::new_spanned(attr, "missing `class = ...`"))?;
-    let class_predicate = string_predicate(&quote! { entity.class().name() }, &class)?;
+    let class_predicate = match &class {
+        Some(expr) => string_predicate(&quote! { entity.class().name() }, expr)?,
+        None => quote! { true },
+    };
+    let filter_class = match &class {
+        Some(expr) => string_predicate(&quote! { _class_name }, expr)?,
+        None => quote! { true },
+    };
     let class_only = field.is_none();
     let field_predicate = match field {
         Some(field) => string_predicate(&quote! { field_name }, &field)?,
@@ -316,6 +339,11 @@ fn rewrite_field_body(attr: &syn::Attribute, method: &syn::ImplItemFn) -> syn::R
     };
     if class_only {
         ensure_rewrite_field_raw_value(method)?;
+        filters.push(filter_class);
+    } else {
+        filters.push(quote! {
+            (#filter_class) && _field.is_none_or(|field_name| #field_predicate)
+        });
     }
     let value_predicate = rewrite_field_value_predicate(method)?;
     let args = rewrite_field_method_args(method)?;

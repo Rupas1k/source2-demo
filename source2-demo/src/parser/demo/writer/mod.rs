@@ -42,7 +42,10 @@ struct DecodedEntityField {
     value_end: usize,
 }
 
+type RewriteFieldFilter = fn(&str, Option<&str>) -> bool;
+
 struct EntityRewriteState {
+    filters: Vec<RewriteFieldFilter>,
     field_path_codec: FieldPathCodec,
     rewrite_paths: Vec<FieldPath>,
     decoded_fields: Vec<DecodedEntityField>,
@@ -52,6 +55,7 @@ struct EntityRewriteState {
 impl EntityRewriteState {
     fn new() -> Self {
         Self {
+            filters: Vec::new(),
             field_path_codec: FieldPathCodec::default(),
             rewrite_paths: Vec::with_capacity(ENTITY_REWRITE_BUFFER_CAPACITY),
             decoded_fields: Vec::with_capacity(ENTITY_REWRITE_BUFFER_CAPACITY),
@@ -100,7 +104,7 @@ where
     R: BitsReader + MessageReader,
     W: Write + Seek,
 {
-    parser: Parser<'a, R>,
+    pub(crate) parser: Parser<'a, R>,
     writer: W,
     string_table_rewrite: StringTableRewriteState,
     rewriters: Vec<Box<dyn DemoRewriter + 'a>>,
@@ -140,8 +144,14 @@ where
     where
         T: DemoRewriter + 'a,
     {
+        let interests = rewriter.interests();
+        if interests.contains(RewriteInterests::ENTITY_FIELDS) {
+            self.entity_rewrite
+                .filters
+                .push(rewriter.rewrite_field_filter());
+        }
+        self.rewriter_interests |= interests;
         let rewriter = Rc::new(RefCell::new(rewriter));
-        self.rewriter_interests |= rewriter.borrow().interests();
         self.rewriters.push(Box::new(rewriter.clone()));
         rewriter
     }
@@ -191,7 +201,14 @@ where
         self.add_rewriter(T::default())
     }
 
-    fn should_rewrite_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {
+    pub(crate) fn matches_field(&self, class: &str, field: Option<&str>) -> bool {
+        self.entity_rewrite
+            .filters
+            .iter()
+            .any(|filter| filter(class, field))
+    }
+
+    pub(crate) fn should_rewrite_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {
         let ctx = &self.parser.context;
         self.rewriters
             .iter_mut()
@@ -201,6 +218,7 @@ where
                     .contains(RewriteInterests::ENTITY_FIELDS)
             })
             .all(|rewriter| rewriter.should_rewrite_entity(ctx, event, entity))
+            && self.matches_field(entity.class().name(), None)
     }
 
     fn should_track_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {

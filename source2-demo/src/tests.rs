@@ -1984,3 +1984,204 @@ mod field_capture {
         assert_eq!(selected.borrow().0, 0);
     }
 }
+
+mod field_rewrite {
+    use crate::entity::field::Serializer;
+    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, FieldValue};
+    use crate::prelude::*;
+    use crate::proto::CDemoFileInfo;
+    use crate::proto::Message;
+    use crate::stream::reader::SliceReader;
+    use crate::writer::DemoWriter;
+    use crate::writer::{write_demo_message, DemoRewriter};
+    use crate::Class;
+    use std::io::Cursor;
+    use std::rc::Rc;
+
+    const INPUT: u8 = 0b1010_1000;
+    const EDITED: u8 = INPUT | (1 << 6);
+
+    fn fixture(replay: &mut Vec<u8>) -> DemoWriter<'_, SliceReader<'_>, Cursor<Vec<u8>>> {
+        replay.extend_from_slice(b"PBDEMS2\0\x10\0\0\0\0\0\0\0");
+        write_demo_message(
+            &mut *replay,
+            EDemoCommands::DemFileInfo,
+            0,
+            &CDemoFileInfo::default().encode_to_vec(),
+        )
+        .unwrap();
+        let mut writer = DemoWriter::from_slice(replay, Cursor::new(Vec::new())).unwrap();
+        let mut serializer = Serializer::default();
+        for name in ["first", "target", "last"] {
+            serializer.fields.push(Rc::new(Field {
+                var_name: name.into(),
+                send_node: None,
+                field_type: Rc::new(FieldType::new("bool")),
+                model: FieldModel::Value,
+                decoder: FieldDecoder::Boolean,
+            }));
+        }
+        let class = Rc::new(Class::new(0, "CTest".into(), serializer.into()));
+        writer
+            .parser
+            .context
+            .classes
+            .classes_vec
+            .push(class.clone());
+        writer.parser.context.entities.entities_vec[0] =
+            Entity::new(0, 1, class, Default::default());
+        writer
+    }
+
+    struct Edit(bool);
+    #[rewriter]
+    impl Edit {
+        #[should_track_entity]
+        fn track(&mut self) -> bool {
+            self.0
+        }
+
+        #[rewrite_field(class = starts_with("CT"), field = any("target", "absent"))]
+        fn edit(&mut self, entity: &Entity, value: bool) -> bool {
+            if self.0 {
+                assert_eq!(
+                    entity.get_property("last").unwrap(),
+                    &FieldValue::Boolean(true)
+                );
+            }
+            !value
+        }
+    }
+
+    struct Other;
+    #[rewriter]
+    impl Other {
+        #[rewrite_field(class = "COther")]
+        fn unused(&mut self, _: &FieldValue) -> Option<FieldValue> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn filters_are_additive_and_preserve_unmatched_baseline_bits() {
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(Other);
+        assert!(!writer.should_rewrite_entity(EntityEvents::Created, &Entity::default()));
+        writer.add_rewriter(Edit(true));
+        assert!(!writer.matches_field("CTest", Some("first")));
+        assert!(writer.matches_field("COther", Some("first")));
+        assert_eq!(
+            writer
+                .rewrite_instance_baseline_data(0, &[INPUT, 0x5a])
+                .unwrap(),
+            Some(vec![EDITED, 0x5a])
+        );
+    }
+
+    #[test]
+    fn baseline_and_packet_rewrites_do_not_reuse_stale_fields() {
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(Edit(true));
+
+        let first_only = 0b1010;
+        for _ in 0..2 {
+            assert_eq!(
+                writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
+                Some(vec![EDITED])
+            );
+            assert!(!writer.rewrite_entity_data(&[0, first_only], 1).unwrap().1);
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                [0, EDITED]
+            );
+            assert_eq!(
+                writer
+                    .rewrite_instance_baseline_data(0, &[first_only])
+                    .unwrap(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn edited_packet_preserves_neighbors_with_and_without_tracking() {
+        for track in [true, false] {
+            let mut replay = Vec::new();
+            let mut writer = fixture(&mut replay);
+            writer.add_rewriter(Edit(track));
+            let (bytes, changed) = writer.rewrite_entity_data(&[0, INPUT], 1).unwrap();
+            assert!(changed);
+            assert_eq!(bytes, [0, EDITED]);
+            let entity = &writer.parser.context.entities.entities_vec[0];
+            assert_eq!(entity.get_property("last").is_ok(), track);
+        }
+    }
+
+    #[test]
+    fn field_only_filters_respect_explicit_entity_vetoes() {
+        struct FieldOnly;
+        #[rewriter]
+        impl FieldOnly {
+            #[rewrite_field(field = all(starts_with("tar"), not(ends_with("x"))))]
+            fn flip(&mut self, value: bool) -> bool {
+                !value
+            }
+        }
+
+        struct Gate(bool);
+        #[rewriter]
+        impl Gate {
+            #[should_rewrite_entity]
+            fn allowed(&mut self) -> bool {
+                self.0
+            }
+        }
+
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(FieldOnly);
+        let gate = writer.add_rewriter(Gate(false));
+        assert!(writer.matches_field("OtherClass", Some("target")));
+        assert!(!writer.matches_field("CTest", Some("last")));
+        assert_eq!(
+            writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
+            None
+        );
+        assert!(!writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().1);
+        gate.borrow_mut().0 = true;
+        assert_eq!(
+            writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+            [0, EDITED]
+        );
+    }
+
+    #[test]
+    fn raw_callbacks_remain_eligible_and_first_replacement_wins() {
+        struct Mixed(usize);
+        #[rewriter]
+        impl Mixed {
+            #[rewrite_field(field = "target")]
+            fn later(&mut self, _: bool) -> bool {
+                panic!("already replaced")
+            }
+
+            #[replace_entity_field]
+            fn raw(&mut self, _: &FieldValue) -> Option<FieldValue> {
+                self.0 += 1;
+                None
+            }
+        }
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(Edit(true));
+        let mixed = writer.add_rewriter(Mixed(0));
+        assert!(mixed.rewrite_field_filter()("CTest", Some("last")));
+        assert_eq!(
+            writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+            [0, EDITED]
+        );
+        assert_eq!(mixed.borrow().0, 2);
+    }
+}

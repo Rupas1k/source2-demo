@@ -34,7 +34,7 @@ where
         }
     }
 
-    fn rewrite_entity_data(
+    pub(crate) fn rewrite_entity_data(
         &mut self,
         entity_data: &[u8],
         updated_entries: i32,
@@ -245,6 +245,10 @@ where
             for fp in paths.iter().copied() {
                 let name = entity.class.serializer.get_name(&fp);
                 let decoder = entity.class.serializer.get_decoder(&fp);
+                if !self.matches_field(entity.class.name(), Some(&name)) {
+                    decoder.skip(reader);
+                    continue;
+                }
                 let value_start = bit_position(reader);
                 let value = decoder.decode(reader);
                 let value_end = bit_position(reader);
@@ -268,12 +272,15 @@ where
         self.entity_rewrite.decoded_fields.clear();
         let mut paths = std::mem::take(&mut self.entity_rewrite.rewrite_paths);
         for fp in paths.iter().copied() {
-            let name = entity.class.serializer.get_name(&fp);
             let decoder = entity.class.serializer.get_decoder(&fp);
             let value_start = bit_position(reader);
             let value = decoder.decode(reader);
             let value_end = bit_position(reader);
             entity.state.set(&fp, value);
+            let name = entity.class.serializer.get_name(&fp);
+            if !self.matches_field(entity.class.name(), Some(&name)) {
+                continue;
+            }
             self.entity_rewrite.decoded_fields.push(DecodedEntityField {
                 fp,
                 name,

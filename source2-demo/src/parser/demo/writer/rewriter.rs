@@ -155,6 +155,11 @@ pub trait DemoRewriter {
         Ok(MessageRewrite::Keep)
     }
 
+    #[doc(hidden)]
+    fn rewrite_field_filter(&self) -> fn(&str, Option<&str>) -> bool {
+        |_, _| true
+    }
+
     /// Returns a replacement value for a decoded entity field.
     ///
     /// Requires [`RewriteInterests::ENTITY_FIELDS`] to be set. The first
@@ -272,6 +277,10 @@ where
     ) -> Result<MessageRewrite, ParserError> {
         self.borrow_mut()
             .rewrite_svc_update_string_table(ctx, tick, message)
+    }
+
+    fn rewrite_field_filter(&self) -> fn(&str, Option<&str>) -> bool {
+        self.borrow().rewrite_field_filter()
     }
 
     fn replace_entity_field(

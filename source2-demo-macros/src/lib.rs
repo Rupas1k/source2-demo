@@ -793,14 +793,19 @@ pub fn replace_entity_field(_attr: TokenStream, item: TokenStream) -> TokenStrea
 ///
 /// # Attribute Arguments
 ///
-/// - `class = ...` is required.
-/// - `field = ...` is optional.
+/// - `class = ...` is optional. Omitting it matches every class.
+/// - `field = ...` is optional. Omitting it matches every field.
+///
+/// The writer checks whether any handler can match before preparing a rewrite.
+/// Tracked entities still decode every value so handlers see the full state.
+/// For untracked entities, unmatched values are skipped. Explicit entity gates
+/// still take precedence and the first replacement wins.
 ///
 /// Both filters accept an exact string literal or the `exact`, `starts_with`,
 /// `ends_with`, `contains`, `any`, `all`, and `not` predicates.
 ///
 /// Field-specific handlers may use typed values such as `u64`, `bool`, or
-/// `String`. Class-only handlers must use `FieldValue` or `&FieldValue`
+/// `String`. Handlers without a field filter must use `FieldValue` or `&FieldValue`
 /// because there is no field predicate to determine one concrete value type.
 ///
 /// # Handler Parameters
