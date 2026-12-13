@@ -389,13 +389,13 @@ pub trait Observer {
     /// state is still decoded. The decision uses the state before this write
     /// batch and is reused for delivery.
     #[cfg(feature = "entity-field-updates")]
-    fn wants_entity_field_updates_for(&self, entity: &Entity) -> bool {
+    fn should_capture_entity_fields(&self, entity: &Entity) -> bool {
         true
     }
 
     #[doc(hidden)]
     #[cfg(feature = "entity-field-updates")]
-    fn field_update_filter(&self) -> Option<fn(&str, &str) -> bool> {
+    fn field_capture_filter(&self) -> Option<fn(&str, &str) -> bool> {
         None
     }
 
@@ -646,13 +646,13 @@ where
     }
 
     #[cfg(feature = "entity-field-updates")]
-    fn wants_entity_field_updates_for(&self, entity: &Entity) -> bool {
-        self.borrow().wants_entity_field_updates_for(entity)
+    fn should_capture_entity_fields(&self, entity: &Entity) -> bool {
+        self.borrow().should_capture_entity_fields(entity)
     }
 
     #[cfg(feature = "entity-field-updates")]
-    fn field_update_filter(&self) -> Option<fn(&str, &str) -> bool> {
-        self.borrow().field_update_filter()
+    fn field_capture_filter(&self) -> Option<fn(&str, &str) -> bool> {
+        self.borrow().field_capture_filter()
     }
 
     #[cfg(feature = "entity-field-updates")]

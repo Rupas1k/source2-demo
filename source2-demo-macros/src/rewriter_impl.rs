@@ -191,7 +191,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
 
     let filter_method = (!raw_field_handler).then(|| {
         quote! {
-            fn rewrite_field_filter(&self) -> fn(&str, ::core::option::Option<&str>) -> bool {
+            fn field_rewrite_filter(&self) -> fn(&str, ::core::option::Option<&str>) -> bool {
                 |_class_name, _field| false #( || (#field_filters) )*
             }
         }

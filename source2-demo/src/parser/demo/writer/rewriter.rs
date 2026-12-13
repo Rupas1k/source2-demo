@@ -156,7 +156,7 @@ pub trait DemoRewriter {
     }
 
     #[doc(hidden)]
-    fn rewrite_field_filter(&self) -> fn(&str, Option<&str>) -> bool {
+    fn field_rewrite_filter(&self) -> fn(&str, Option<&str>) -> bool {
         |_, _| true
     }
 
@@ -279,8 +279,8 @@ where
             .rewrite_svc_update_string_table(ctx, tick, message)
     }
 
-    fn rewrite_field_filter(&self) -> fn(&str, Option<&str>) -> bool {
-        self.borrow().rewrite_field_filter()
+    fn field_rewrite_filter(&self) -> fn(&str, Option<&str>) -> bool {
+        self.borrow().field_rewrite_filter()
     }
 
     fn replace_entity_field(

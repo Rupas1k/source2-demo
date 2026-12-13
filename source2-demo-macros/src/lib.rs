@@ -1078,7 +1078,7 @@ pub fn wants_entity_field_updates(_attr: TokenStream, item: TokenStream) -> Toke
 /// for delivery. It does not suppress entity state decoding.
 #[cfg(feature = "entity-field-updates")]
 #[proc_macro_attribute]
-pub fn wants_entity_field_updates_for(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn should_capture_entity_fields(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
 }
 

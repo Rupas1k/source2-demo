@@ -1047,7 +1047,7 @@ fn entity_capture_filter_defaults_and_shared_observer_forwarding() {
     struct SelectClasses;
     #[observer]
     impl SelectClasses {
-        #[crate::wants_entity_field_updates_for]
+        #[crate::should_capture_entity_fields]
         fn include(&self, entity: &Entity) -> bool {
             entity.class().name() == "CPlayerPawn"
         }
@@ -1066,10 +1066,10 @@ fn entity_capture_filter_defaults_and_shared_observer_forwarding() {
         ..Default::default()
     };
     let shared = std::rc::Rc::new(std::cell::RefCell::new(SelectClasses));
-    assert!(!shared.wants_entity_field_updates_for(&excluded));
-    assert!(shared.wants_entity_field_updates_for(&included));
-    assert!(Unfiltered.wants_entity_field_updates_for(&excluded));
-    assert!(Unfiltered.wants_entity_field_updates_for(&included));
+    assert!(!shared.should_capture_entity_fields(&excluded));
+    assert!(shared.should_capture_entity_fields(&included));
+    assert!(Unfiltered.should_capture_entity_fields(&excluded));
+    assert!(Unfiltered.should_capture_entity_fields(&included));
     assert!(shared.wants_entity_field_updates());
 }
 
@@ -1122,8 +1122,8 @@ fn observer_macro_filters_individual_field_updates() {
         ..Default::default()
     };
     let mut observer = FieldObserver::default();
-    assert!(observer.wants_entity_field_updates_for(&Entity::default()));
-    assert!(observer.field_update_filter().is_none());
+    assert!(observer.should_capture_entity_fields(&Entity::default()));
+    assert!(observer.field_capture_filter().is_none());
     observer
         .on_entity_field_updates(&ctx, &Entity::default(), &writes)
         .unwrap();
@@ -1827,7 +1827,7 @@ mod field_capture {
         fn interests(&self) -> Interests {
             Interests::ENTITY_STATE | Interests::ENTITY_FIELD_UPDATES
         }
-        fn wants_entity_field_updates_for(&self, _: &Entity) -> bool {
+        fn should_capture_entity_fields(&self, _: &Entity) -> bool {
             self.0
         }
         fn on_entity_field_updates(
@@ -1895,7 +1895,7 @@ mod field_capture {
         struct Before(std::cell::Cell<usize>, usize);
         #[crate::observer]
         impl Before {
-            #[crate::wants_entity_field_updates_for]
+            #[crate::should_capture_entity_fields]
             fn accept(&self, entity: &Entity) -> bool {
                 self.0.set(self.0.get() + 1);
                 matches!(
@@ -1950,9 +1950,9 @@ mod field_capture {
         let mut replay = Vec::new();
         let mut parser = test_parser(&mut replay);
         let selected = parser.add_observer(Selected(0));
-        assert!(!selected.wants_entity_field_updates_for(&Entity::default()));
-        assert!(selected.wants_entity_field_updates_for(&parser.context.entities.entities_vec[0]));
-        let matches = selected.field_update_filter().unwrap();
+        assert!(!selected.should_capture_entity_fields(&Entity::default()));
+        assert!(selected.should_capture_entity_fields(&parser.context.entities.entities_vec[0]));
+        let matches = selected.field_capture_filter().unwrap();
         assert!(!matches("CTest", "m_bTest"));
         assert!(matches("COther", "m_bTest"));
         assert!(matches("CTest", "m_missing"));
@@ -2177,7 +2177,7 @@ mod field_rewrite {
         let mut writer = fixture(&mut replay);
         writer.add_rewriter(Edit(true));
         let mixed = writer.add_rewriter(Mixed(0));
-        assert!(mixed.rewrite_field_filter()("CTest", Some("last")));
+        assert!(mixed.field_rewrite_filter()("CTest", Some("last")));
         assert_eq!(
             writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
             [0, EDITED]

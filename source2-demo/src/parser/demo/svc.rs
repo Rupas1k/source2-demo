@@ -289,12 +289,13 @@ where
             {
                 if mask.contains(Interests::ENTITY_FIELD_UPDATES)
                     && observer.wants_entity_field_updates()
-                    && observer.wants_entity_field_updates_for(entity)
+                    && observer.should_capture_entity_fields(entity)
                 {
-                    self.field_recipients.push(crate::parser::FieldRecipient {
-                        observer: i,
-                        filter: observer.field_update_filter(),
-                    });
+                    self.field_recipients
+                        .push(crate::parser::FieldUpdateRecipient {
+                            observer: i,
+                            filter: observer.field_capture_filter(),
+                        });
                 }
             }
         }

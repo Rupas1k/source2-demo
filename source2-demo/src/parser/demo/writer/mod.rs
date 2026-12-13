@@ -42,10 +42,10 @@ struct DecodedEntityField {
     value_end: usize,
 }
 
-type RewriteFieldFilter = fn(&str, Option<&str>) -> bool;
+type FieldRewriteFilter = fn(&str, Option<&str>) -> bool;
 
 struct EntityRewriteState {
-    filters: Vec<RewriteFieldFilter>,
+    filters: Vec<FieldRewriteFilter>,
     field_path_codec: FieldPathCodec,
     rewrite_paths: Vec<FieldPath>,
     decoded_fields: Vec<DecodedEntityField>,
@@ -148,7 +148,7 @@ where
         if interests.contains(RewriteInterests::ENTITY_FIELDS) {
             self.entity_rewrite
                 .filters
-                .push(rewriter.rewrite_field_filter());
+                .push(rewriter.field_rewrite_filter());
         }
         self.rewriter_interests |= interests;
         let rewriter = Rc::new(RefCell::new(rewriter));

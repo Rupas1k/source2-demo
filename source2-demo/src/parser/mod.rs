@@ -19,7 +19,7 @@ use crate::try_observers;
 use std::collections::VecDeque;
 
 #[cfg(feature = "entity-field-updates")]
-pub(crate) struct FieldRecipient {
+pub(crate) struct FieldUpdateRecipient {
     observer: usize,
     filter: Option<fn(&str, &str) -> bool>,
 }
@@ -99,7 +99,7 @@ where
     pub(crate) observer_masks: Vec<Interests>,
     pub(crate) global_mask: Interests,
     #[cfg(feature = "entity-field-updates")]
-    pub(crate) field_recipients: Vec<FieldRecipient>,
+    pub(crate) field_recipients: Vec<FieldUpdateRecipient>,
 
     #[cfg(feature = "dota")]
     pub(crate) combat_log: VecDeque<CMsgDotaCombatLogEntry>,
