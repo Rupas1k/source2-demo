@@ -116,6 +116,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     let mut full_packet_snapshot = None;
     let mut entity_field_updates = None;
     let mut entity_field_updates_for = None;
+    let mut capture_filters = Vec::new();
     let mut interests_override = None;
     let mut on_game_event_body = quote!();
     let mut on_string_table_body = quote!();
@@ -253,7 +254,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                         }
                         "on_field_update" => {
                             has_entity_field_updates = true;
-                            match observer_field_update_body(attr, method) {
+                            match observer_field_update_body(attr, method, &mut capture_filters) {
                                 Ok(body) => on_entity_field_updates_body.extend(body),
                                 Err(error) => errors.extend(error.to_compile_error()),
                             }
@@ -661,6 +662,28 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
             }
         });
     }
+    if !capture_filters.is_empty() && capture_filters.iter().all(|(class, _)| class.is_some()) {
+        let classes = capture_filters.iter().filter_map(|(class, _)| class.as_ref());
+        let gate = entity_field_updates_for.unwrap_or_else(|| quote!(true));
+        entity_field_updates_for = Some(quote! {
+            (#gate) && {
+                let _class_name = entity.class().name();
+                false #( || (#classes) )*
+            }
+        });
+    }
+    if capture_filters.iter().any(|(_, field)| field.is_some()) && !capture_filters.iter().any(|(class, field)| class.is_none() && field.is_none()) {
+        let filters = capture_filters.iter().map(|(class, field)| {
+            let class = class.clone().unwrap_or_else(|| quote!(true));
+            let field = field.clone().unwrap_or_else(|| quote!(true));
+            quote! { (#class) && (#field) }
+        });
+        obs_body.extend(quote! {
+            fn field_update_filter(&self) -> ::core::option::Option<fn(&str, &str) -> bool> {
+                ::core::option::Option::Some(|_class_name, field_name| false #( || (#filters) )*)
+            }
+        });
+    }
     if let Some(handler) = entity_field_updates_for {
         obs_body.extend(quote! {
             fn wants_entity_field_updates_for(&self, entity: &::source2_demo::Entity) -> bool {
@@ -816,7 +839,13 @@ fn observer_no_args(method: &syn::ImplItemFn, attr_name: &str) -> syn::Result<pr
     Ok(quote! {})
 }
 
-fn observer_field_update_body(attr: &syn::Attribute, method: &syn::ImplItemFn) -> syn::Result<proc_macro2::TokenStream> {
+type CaptureFilter = (Option<proc_macro2::TokenStream>, Option<proc_macro2::TokenStream>);
+
+fn observer_field_update_body(
+    attr: &syn::Attribute,
+    method: &syn::ImplItemFn,
+    capture_filters: &mut Vec<CaptureFilter>,
+) -> syn::Result<proc_macro2::TokenStream> {
     let (class, field) = parse_field_filters(attr)?;
     let mut args = Vec::new();
     let mut per_write = None;
@@ -849,14 +878,24 @@ fn observer_field_update_body(attr: &syn::Attribute, method: &syn::ImplItemFn) -
 
     let method_name = &method.sig.ident;
     let call = quote! { self.#method_name(#(#args),*)?; };
+    capture_filters.push((
+        class.as_ref().map(|expr| string_predicate(&quote!(_class_name), expr)).transpose()?,
+        field.as_ref().map(|expr| string_predicate(&quote!(field_name), expr)).transpose()?,
+    ));
     if per_write != Some(true) {
-        if class.is_some() || field.is_some() {
+        if field.is_some() {
             return Err(syn::Error::new_spanned(
                 attr,
-                "field update filters require an `&EntityFieldUpdate` parameter",
+                "field name filters require an `&EntityFieldUpdate` parameter",
             ));
         }
-        return Ok(call);
+        return match class {
+            Some(class) => {
+                let matches = string_predicate(&quote! { entity.class().name() }, &class)?;
+                Ok(quote! { if #matches { #call } })
+            }
+            None => Ok(call),
+        };
     }
 
     let class_matches = match class {

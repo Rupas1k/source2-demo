@@ -1122,6 +1122,8 @@ fn observer_macro_filters_individual_field_updates() {
         ..Default::default()
     };
     let mut observer = FieldObserver::default();
+    assert!(observer.wants_entity_field_updates_for(&Entity::default()));
+    assert!(observer.field_update_filter().is_none());
     observer
         .on_entity_field_updates(&ctx, &Entity::default(), &writes)
         .unwrap();
@@ -1808,4 +1810,177 @@ fn writer_macro_typed_packet_callback_can_receive_msg_type() {
     .unwrap();
 
     assert_eq!(rewriter.typed_msg_type, NetMessages::NetTick as i32);
+}
+
+#[cfg(feature = "entity-field-updates")]
+mod field_capture {
+    use crate::entity::field::*;
+    use crate::prelude::*;
+    use crate::proto::CDemoFileInfo;
+    use crate::proto::Message;
+    use crate::stream::reader::SliceReader;
+    use crate::writer::write_demo_message;
+    use crate::Class;
+
+    struct Capture(bool, usize);
+    impl Observer for Capture {
+        fn interests(&self) -> Interests {
+            Interests::ENTITY_STATE | Interests::ENTITY_FIELD_UPDATES
+        }
+        fn wants_entity_field_updates_for(&self, _: &Entity) -> bool {
+            self.0
+        }
+        fn on_entity_field_updates(
+            &mut self,
+            _: &crate::Context,
+            _: &Entity,
+            updates: &[EntityFieldUpdate],
+        ) -> ObserverResult {
+            self.1 += updates.len();
+            Ok(())
+        }
+    }
+
+    fn test_parser(replay: &mut Vec<u8>) -> Parser<'_, SliceReader<'_>> {
+        replay.extend_from_slice(b"PBDEMS2\0\x10\0\0\0\0\0\0\0");
+        write_demo_message(
+            &mut *replay,
+            EDemoCommands::DemFileInfo,
+            0,
+            &CDemoFileInfo::default().encode_to_vec(),
+        )
+        .unwrap();
+        let mut parser = Parser::from_slice(replay).unwrap();
+        let mut serializer = Serializer::default();
+        serializer.fields.push(std::rc::Rc::new(Field {
+            var_name: "m_bTest".into(),
+            send_node: None,
+            field_type: std::rc::Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+        parser.context.entities.entities_vec[0].class =
+            std::rc::Rc::new(Class::new(0, "CTest".into(), serializer.into()));
+        parser
+    }
+
+    #[test]
+    fn excluded_capture_still_decodes_and_other_observers_can_capture() {
+        let mut replay = Vec::new();
+        let mut parser = test_parser(&mut replay);
+        let excluded = parser.add_observer(Capture(false, 0));
+        let bytes = [0b1010];
+        parser
+            .read_entity_fields(&mut SliceReader::new(&bytes), 0)
+            .unwrap();
+        assert_eq!(
+            parser.context.entities.entities_vec[0]
+                .get_property("m_bTest")
+                .unwrap(),
+            &FieldValue::Boolean(true)
+        );
+        assert_eq!(excluded.borrow().1, 0);
+        assert!(parser.field_recipients.is_empty());
+
+        let included = parser.add_observer(Capture(true, 0));
+        parser
+            .read_entity_fields(&mut SliceReader::new(&bytes), 0)
+            .unwrap();
+        assert_eq!(excluded.borrow().1, 0);
+        assert_eq!(included.borrow().1, 1);
+    }
+
+    #[test]
+    fn filters_use_pre_write_state_even_when_another_observer_captures() {
+        struct Before(std::cell::Cell<usize>, usize);
+        #[crate::observer]
+        impl Before {
+            #[crate::wants_entity_field_updates_for]
+            fn accept(&self, entity: &Entity) -> bool {
+                self.0.set(self.0.get() + 1);
+                matches!(
+                    entity.get_property("m_bTest"),
+                    Ok(FieldValue::Boolean(true))
+                )
+            }
+
+            #[crate::on_field_update(class = "CTest")]
+            fn batch(&mut self, updates: &[EntityFieldUpdate]) -> ObserverResult {
+                self.1 += updates.len();
+                Ok(())
+            }
+        }
+        let mut replay = Vec::new();
+        let mut parser = test_parser(&mut replay);
+        let before = parser.add_observer(Before(Default::default(), 0));
+        let all = parser.add_observer(Capture(true, 0));
+        parser
+            .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0)
+            .unwrap();
+        assert_eq!(before.borrow().1, 0);
+        parser
+            .read_entity_fields(&mut SliceReader::new(&[0b0010]), 0)
+            .unwrap();
+        assert_eq!(before.borrow().0.get(), 2);
+        assert_eq!(before.borrow().1, 1);
+        assert_eq!(all.borrow().1, 2);
+    }
+
+    #[test]
+    fn rejected_fields_still_update_state_and_other_handlers_can_request_them() {
+        struct Selected(usize);
+        #[crate::observer]
+        impl Selected {
+            #[crate::on_field_update(class = starts_with("CT"), field = not("m_bTest"))]
+            fn other(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+                panic!("wrong field delivered")
+            }
+
+            #[crate::on_field_update(class = "COther", field = "m_bTest")]
+            fn other_class(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+                panic!("wrong class delivered")
+            }
+
+            #[crate::on_field_update(class = "CTest", field = "m_missing")]
+            fn missing(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+                self.0 += 1;
+                Ok(())
+            }
+        }
+        let mut replay = Vec::new();
+        let mut parser = test_parser(&mut replay);
+        let selected = parser.add_observer(Selected(0));
+        assert!(!selected.wants_entity_field_updates_for(&Entity::default()));
+        assert!(selected.wants_entity_field_updates_for(&parser.context.entities.entities_vec[0]));
+        let matches = selected.field_update_filter().unwrap();
+        assert!(!matches("CTest", "m_bTest"));
+        assert!(matches("COther", "m_bTest"));
+        assert!(matches("CTest", "m_missing"));
+        parser
+            .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0)
+            .unwrap();
+        assert_eq!(
+            parser.context.entities.entities_vec[0]
+                .get_property("m_bTest")
+                .unwrap(),
+            &FieldValue::Boolean(true)
+        );
+        struct Matching(usize);
+        #[crate::observer]
+        impl Matching {
+            #[crate::on_field_update(field = any("m_bTest", ends_with("Health")))]
+            fn matched(&mut self, write: &EntityFieldUpdate) -> ObserverResult {
+                assert_eq!(write.before, Some(FieldValue::Boolean(true)));
+                assert_eq!(write.after, FieldValue::Boolean(false));
+                self.0 += 1;
+                Ok(())
+            }
+        }
+        let matching = parser.add_observer(Matching(0));
+        parser
+            .read_entity_fields(&mut SliceReader::new(&[0b0010]), 0)
+            .unwrap();
+        assert_eq!(matching.borrow().0, 1);
+        assert_eq!(selected.borrow().0, 0);
+    }
 }

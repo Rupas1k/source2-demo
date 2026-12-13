@@ -277,129 +277,68 @@ impl<'a, R> Parser<'a, R>
 where
     R: BitsReader + MessageReader,
 {
-    fn read_entity_fields(
+    pub(crate) fn read_entity_fields(
         &mut self,
         reader: &mut SliceReader,
         index: usize,
     ) -> Result<(), ParserError> {
-        let capture = self.anyone_interested(Interests::ENTITY_FIELD_UPDATES)
-            && self
-                .observers
-                .iter()
-                .zip(&self.observer_masks)
-                .any(|(observer, mask)| {
-                    mask.contains(Interests::ENTITY_FIELD_UPDATES)
-                        && observer.wants_entity_field_updates()
-                        && observer.wants_entity_field_updates_for(
-                            &self.context.entities.entities_vec[index],
-                        )
-                });
+        self.field_recipients.clear();
+        if self.anyone_interested(Interests::ENTITY_FIELD_UPDATES) {
+            let entity = &self.context.entities.entities_vec[index];
+            for (i, (observer, mask)) in self.observers.iter().zip(&self.observer_masks).enumerate()
+            {
+                if mask.contains(Interests::ENTITY_FIELD_UPDATES)
+                    && observer.wants_entity_field_updates()
+                    && observer.wants_entity_field_updates_for(entity)
+                {
+                    self.field_recipients.push(crate::parser::FieldRecipient {
+                        observer: i,
+                        filter: observer.field_update_filter(),
+                    });
+                }
+            }
+        }
         let entity = &mut self.context.entities.entities_vec[index];
         let serializer = &entity.class.serializer;
-        if !capture {
+        if self.field_recipients.is_empty() {
             self.field_reader
                 .read_fields(reader, serializer, &mut entity.state);
             return Ok(());
         }
 
+        let class_name = entity.class.name();
+        let capture_all = self.field_recipients.iter().any(|r| r.filter.is_none());
         let mut updates = Vec::new();
         self.field_reader.read_fields_with(
             reader,
             serializer,
             &mut entity.state,
             |path, state, value| {
+                let name = serializer.get_name(path);
+                if !capture_all
+                    && !self
+                        .field_recipients
+                        .iter()
+                        .any(|r| r.filter.is_some_and(|matches| matches(class_name, &name)))
+                {
+                    return;
+                }
                 updates.push(EntityFieldUpdate {
                     path: path.path[..=path.last].to_vec(),
-                    name: serializer.get_name(path).to_string(),
+                    name: name.to_string(),
                     field_type: serializer.get_type(path).to_string(),
                     before: state.get_value(path).cloned(),
                     after: value.clone(),
                 });
             },
         );
-        for (observer, mask) in self.observers.iter_mut().zip(&self.observer_masks) {
-            if mask.contains(Interests::ENTITY_FIELD_UPDATES)
-                && observer.wants_entity_field_updates()
-                && observer
-                    .wants_entity_field_updates_for(&self.context.entities.entities_vec[index])
-            {
-                observer.on_entity_field_updates(
-                    &self.context,
-                    &self.context.entities.entities_vec[index],
-                    &updates,
-                )?;
-            }
+        for recipient in &self.field_recipients {
+            self.observers[recipient.observer].on_entity_field_updates(
+                &self.context,
+                &self.context.entities.entities_vec[index],
+                &updates,
+            )?;
         }
         Ok(())
-    }
-}
-
-#[cfg(all(test, feature = "entity-field-updates"))]
-mod capture_filter_tests {
-    use super::*;
-    use crate::writer::write_demo_message;
-    use crate::{Observer, ObserverResult};
-    use prost::Message;
-
-    struct Capture(bool, usize);
-    impl Observer for Capture {
-        fn interests(&self) -> Interests {
-            Interests::ENTITY_STATE | Interests::ENTITY_FIELD_UPDATES
-        }
-        fn wants_entity_field_updates_for(&self, _: &Entity) -> bool {
-            self.0
-        }
-        fn on_entity_field_updates(
-            &mut self,
-            _: &crate::Context,
-            _: &Entity,
-            updates: &[EntityFieldUpdate],
-        ) -> ObserverResult {
-            self.1 += updates.len();
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn excluded_capture_still_decodes_and_other_observers_can_capture() {
-        let mut replay = b"PBDEMS2\0\x10\0\0\0\0\0\0\0".to_vec();
-        write_demo_message(
-            &mut replay,
-            EDemoCommands::DemFileInfo,
-            0,
-            &CDemoFileInfo::default().encode_to_vec(),
-        )
-        .unwrap();
-        let mut parser = Parser::from_slice(&replay).unwrap();
-        let mut serializer = Serializer::default();
-        serializer.fields.push(std::rc::Rc::new(Field {
-            var_name: "m_bTest".into(),
-            send_node: None,
-            field_type: std::rc::Rc::new(FieldType::new("bool")),
-            model: FieldModel::Value,
-            decoder: FieldDecoder::Boolean,
-        }));
-        parser.context.entities.entities_vec[0].class =
-            std::rc::Rc::new(Class::new(0, "CTest".into(), serializer.into()));
-        let excluded = parser.add_observer(Capture(false, 0));
-        // Huffman PlusOne=0, Finish=10, then boolean=true (LSB first).
-        let bytes = [0b1010];
-        parser
-            .read_entity_fields(&mut SliceReader::new(&bytes), 0)
-            .unwrap();
-        assert_eq!(
-            parser.context.entities.entities_vec[0]
-                .get_property("m_bTest")
-                .unwrap(),
-            &FieldValue::Boolean(true)
-        );
-        assert_eq!(excluded.borrow().1, 0);
-
-        let included = parser.add_observer(Capture(true, 0));
-        parser
-            .read_entity_fields(&mut SliceReader::new(&bytes), 0)
-            .unwrap();
-        assert_eq!(excluded.borrow().1, 0);
-        assert_eq!(included.borrow().1, 1);
     }
 }

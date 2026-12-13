@@ -1034,12 +1034,16 @@ pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Receives decoded entity field writes when `entity-field-updates` is enabled.
 ///
-/// Use `&[EntityFieldUpdate]` for an unfiltered batch or `&EntityFieldUpdate` for one call per write.
+/// Use `&[EntityFieldUpdate]` for a batch or `&EntityFieldUpdate` for one call per write.
 /// Both forms may take `&Context` and `&Entity` and return `ObserverResult`.
 ///
-/// The per-write form accepts `class` and `field` filters with the same string
-/// literals and predicates as [`rewrite_field`]. The filters match the class name
-/// and dotted field name. They apply to callbacks after field writes are captured.
+/// Both forms accept `class`. Individual writes also accept `field` for the dotted
+/// field name. Filters use the same predicates as [`rewrite_field`], for example
+/// `#[on_field_update(class = starts_with("CDOTA_"), field = any("m_iHealth", ends_with("m_lifeState")))]`.
+///
+/// The parser decodes every value but only captures metadata needed by at least
+/// one active handler. A batch handler needs every write for its matching classes.
+/// Explicit capture predicates further restrict all handlers on that observer.
 #[cfg(feature = "entity-field-updates")]
 #[proc_macro_attribute]
 pub fn on_field_update(_attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -1065,8 +1069,8 @@ pub fn wants_entity_field_updates(_attr: TokenStream, item: TokenStream) -> Toke
 /// Per-entity variant of `#[wants_entity_field_updates]`, checked before
 /// capturing writes for `#[on_field_update]`.
 /// Takes `&self` and `&Entity`, returning `bool`. Defaults to true.
-/// Use stable identity such as class name; the predicate is checked before
-/// decoding and before delivery. It does not suppress entity state decoding.
+/// The parser checks the predicate once before decoding and reuses the result
+/// for delivery. It does not suppress entity state decoding.
 #[cfg(feature = "entity-field-updates")]
 #[proc_macro_attribute]
 pub fn wants_entity_field_updates_for(_attr: TokenStream, item: TokenStream) -> TokenStream {

@@ -18,6 +18,12 @@ use crate::try_observers;
 #[cfg(any(feature = "dota", feature = "deadlock"))]
 use std::collections::VecDeque;
 
+#[cfg(feature = "entity-field-updates")]
+pub(crate) struct FieldRecipient {
+    observer: usize,
+    filter: Option<fn(&str, &str) -> bool>,
+}
+
 /// Main parser for Source 2 demo files.
 ///
 /// The parser maintains the replay state and processes demo commands
@@ -92,6 +98,8 @@ where
     pub(crate) observers: Vec<Box<dyn Observer + 'a>>,
     pub(crate) observer_masks: Vec<Interests>,
     pub(crate) global_mask: Interests,
+    #[cfg(feature = "entity-field-updates")]
+    pub(crate) field_recipients: Vec<FieldRecipient>,
 
     #[cfg(feature = "dota")]
     pub(crate) combat_log: VecDeque<CMsgDotaCombatLogEntry>,
@@ -163,6 +171,8 @@ impl<'a> Parser<'a, SliceReader<'a>> {
 
             observers: Vec::default(),
             observer_masks: Vec::default(),
+            #[cfg(feature = "entity-field-updates")]
+            field_recipients: Vec::new(),
             global_mask: Interests::empty(),
 
             #[cfg(feature = "dota")]
@@ -258,6 +268,8 @@ where
             field_reader: FieldReader::default(),
             observers: Vec::default(),
             observer_masks: Vec::default(),
+            #[cfg(feature = "entity-field-updates")]
+            field_recipients: Vec::new(),
             global_mask: Interests::empty(),
 
             #[cfg(feature = "dota")]
