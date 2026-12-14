@@ -91,12 +91,12 @@ where
         if table.name() == DECAL_PRECACHE_TABLE {
             return Ok(false);
         }
-        let table_name = table.name().to_string();
         let rewrite_baselines =
-            table_name == INSTANCE_BASELINE_TABLE && self.rewrites_entity_fields();
+            table.name() == INSTANCE_BASELINE_TABLE && self.rewrites_entity_fields();
         if !self.rewrites_string_table_entries() && !rewrite_baselines {
             return Ok(false);
         }
+        let table_name = table.name().to_string();
         let existing_keys = if rewrite_baselines {
             table
                 .iter()
@@ -105,16 +105,11 @@ where
         } else {
             Vec::new()
         };
-        let state_from_context = PackedStringTableState::from_table(table);
-
-        self.ensure_string_table_rewrite_state(table_id);
-        if self.string_table_rewrite.is_missing(table_id) {
-            self.string_table_rewrite.set(table_id, state_from_context);
-        }
-
-        let Some(mut state) = self.string_table_rewrite.take(table_id) else {
-            return Err(ParserError::MissingStringTableRewriteState { table_id });
-        };
+        self.string_table_rewrite.ensure(table_id);
+        let mut state = self
+            .string_table_rewrite
+            .take(table_id)
+            .unwrap_or_else(|| PackedStringTableState::from_table(table));
 
         let changed = rewrite_update_string_table(msg, &mut state, |entry| {
             if rewrite_baselines {

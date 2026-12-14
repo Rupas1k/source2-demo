@@ -552,6 +552,60 @@ fn compressed_demo_message_round_trips_through_reader() {
 }
 
 #[test]
+fn string_table_updates_seed_key_history_once_and_reuse_it() {
+    use crate::proto::CSvcMsgUpdateStringTable;
+    use crate::writer::StringTableEntryUpdate;
+
+    #[derive(Default)]
+    struct Keys(Vec<String>);
+    impl DemoRewriter for Keys {
+        fn interests(&self) -> RewriteInterests {
+            RewriteInterests::STRING_TABLE_ENTRIES
+        }
+
+        fn rewrite_string_table_entry(
+            &mut self,
+            _: &Context,
+            _: u32,
+            _: &str,
+            entry: &mut StringTableEntryUpdate,
+        ) -> Result<(), ParserError> {
+            self.0.push(entry.key().unwrap().to_owned());
+            Ok(())
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut writer = DemoWriter::from_slice(&replay, Cursor::new(Vec::new())).unwrap();
+    let keys = writer.register_rewriter::<Keys>();
+    let table = StringTable::default();
+    table.keys.borrow_mut().push("a".into());
+    writer.parser.context.string_tables.tables.push(table);
+
+    for (prefix_len, suffix) in [(1, b'b'), (2, b'c')] {
+        let mut data = Vec::new();
+        let mut bits = BitstreamWriter::new(&mut data);
+        bits.write_bits(3, 0b111).unwrap(); // Next row, key present, compressed prefix.
+        bits.write_bits(5, 0).unwrap(); // First history slot.
+        bits.write_bits(5, prefix_len).unwrap();
+        bits.write_bytes(&[suffix, 0]).unwrap();
+        bits.write_bits(1, 0).unwrap(); // No value.
+        bits.flush().unwrap();
+        drop(bits);
+        let mut msg = CSvcMsgUpdateStringTable {
+            table_id: Some(0),
+            num_changed_entries: Some(1),
+            string_data: Some(data),
+            ..Default::default()
+        };
+        assert!(!writer
+            .rewrite_update_string_table_entries(0, &mut msg)
+            .unwrap());
+    }
+    assert_eq!(keys.borrow().0, ["ab", "abc"]);
+}
+
+#[test]
 fn demo_writer_without_rewriters_preserves_demo_bytes() {
     let replay = replay_with_playback_ticks(
         20,

@@ -86,10 +86,6 @@ impl StringTableRewriteState {
         self.tables[table_id] = Some(state);
     }
 
-    fn is_missing(&self, table_id: usize) -> bool {
-        self.tables[table_id].is_none()
-    }
-
     fn take(&mut self, table_id: usize) -> Option<PackedStringTableState> {
         self.tables[table_id].take()
     }
