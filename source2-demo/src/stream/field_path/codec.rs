@@ -1,3 +1,4 @@
+use crate::entity::field::FieldPath;
 use crate::stream::field_path::{FieldOp, FIELD_OPS};
 use crate::stream::reader::{BitsReader, SliceReader};
 use bitter::BitReader;
@@ -27,8 +28,25 @@ impl Default for FieldPathCodec {
 }
 
 impl FieldPathCodec {
+    #[inline(always)]
+    pub(crate) fn read_paths(&self, reader: &mut SliceReader, mut emit: impl FnMut(FieldPath)) {
+        let mut fp = FieldPath::default();
+        // read_op refills the lookahead before decoding each path operation.
+        loop {
+            match self.read_op(reader) {
+                FieldOp::FieldPathEncodeFinish => break,
+                FieldOp::PlusOne => fp.inc_curr(1),
+                FieldOp::PlusTwo => fp.inc_curr(2),
+                FieldOp::PlusThree => fp.inc_curr(3),
+                FieldOp::PlusFour => fp.inc_curr(4),
+                op => op.execute(reader, &mut fp),
+            }
+            emit(fp);
+        }
+    }
+
     #[inline]
-    pub(crate) fn read_op(&self, reader: &mut SliceReader) -> FieldOp {
+    fn read_op(&self, reader: &mut SliceReader) -> FieldOp {
         reader.refill();
         if reader.bit_reader.lookahead_bits() >= DECODE_TABLE_BITS {
             let bits = reader.bit_reader.peek(DECODE_TABLE_BITS) as usize;

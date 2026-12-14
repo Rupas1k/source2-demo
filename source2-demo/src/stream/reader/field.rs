@@ -1,7 +1,7 @@
 #[cfg(feature = "entity-field-updates")]
 use crate::entity::field::FieldValue;
 use crate::entity::field::{Decode, FieldPath, FieldState, Serializer};
-use crate::stream::field_path::{FieldOp, FieldPathCodec};
+use crate::stream::field_path::FieldPathCodec;
 use crate::stream::reader::SliceReader;
 
 const PATHS_CAPACITY: usize = 16384;
@@ -56,20 +56,10 @@ impl FieldReader {
     #[inline(always)]
     pub(crate) fn read_paths(&mut self, reader: &mut SliceReader) -> usize {
         let mut i = 0;
-        let mut fp = FieldPath::default();
-        // read_op refills the lookahead before decoding each path operation.
-        loop {
-            match self.codec.read_op(reader) {
-                FieldOp::FieldPathEncodeFinish => break,
-                FieldOp::PlusOne => fp.inc_curr(1),
-                FieldOp::PlusTwo => fp.inc_curr(2),
-                FieldOp::PlusThree => fp.inc_curr(3),
-                FieldOp::PlusFour => fp.inc_curr(4),
-                op => op.execute(reader, &mut fp),
-            }
+        self.codec.read_paths(reader, |fp| {
             self.paths_buf[i] = fp;
             i += 1;
-        }
+        });
         i
     }
 }
