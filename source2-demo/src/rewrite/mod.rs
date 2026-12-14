@@ -48,6 +48,7 @@ type FieldRewriteFilter = fn(&str, Option<&str>) -> bool;
 
 struct EntityRewriteState {
     filters: Vec<FieldRewriteFilter>,
+    filter_cache: crate::HashMap<i32, entity::ClassFilterCache>,
     field_path_codec: FieldPathCodec,
     rewrite_paths: Vec<FieldPath>,
     decoded_fields: Vec<DecodedEntityField>,
@@ -58,6 +59,7 @@ impl EntityRewriteState {
     fn new() -> Self {
         Self {
             filters: Vec::new(),
+            filter_cache: Default::default(),
             field_path_codec: FieldPathCodec::default(),
             rewrite_paths: Vec::new(),
             decoded_fields: Vec::new(),
@@ -146,6 +148,7 @@ where
     {
         let interests = rewriter.interests();
         if interests.contains(RewriteInterests::ENTITY_FIELDS) {
+            self.entity_rewrite.filter_cache.clear();
             self.entity_rewrite
                 .filters
                 .push(rewriter.field_rewrite_filter());

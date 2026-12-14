@@ -1,14 +1,68 @@
-use super::{DecodedEntityField, DemoWriter, EntityRewriteState, FieldReplacement};
-use crate::entity::field::{Decode, Encode, FieldState, Serializer, Skip};
+use super::{
+    DecodedEntityField, DemoWriter, EntityRewriteState, FieldReplacement, FieldRewriteFilter,
+};
+use crate::entity::field::{Decode, Encode, FieldPath, FieldState, Serializer, Skip};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
 use crate::proto::{CSvcMsgPacketEntities, Message};
 use crate::stream::copy::{bit_position, copy_original_bits};
 use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::stream::writer::{BitsWriter, BitstreamWriter};
+use crate::{Class, HashMap};
 use std::io::{Seek, Write};
+use std::rc::Rc;
+
+// Cache only static filters. A match still runs the actual callbacks.
+pub(super) struct ClassFilterCache {
+    class: Rc<Class>,
+    // Root fields are dense. The outer Option marks a populated slot,
+    // and a missing name in that slot means no filter matched.
+    roots: Vec<Option<Option<Rc<str>>>>,
+    nested: HashMap<FieldPath, Option<Rc<str>>>,
+}
+
+impl ClassFilterCache {
+    fn new(class: &Rc<Class>) -> Self {
+        Self {
+            class: class.clone(),
+            roots: vec![None; class.serializer.fields.len()],
+            nested: HashMap::default(),
+        }
+    }
+
+    fn matching_name(&mut self, filters: &[FieldRewriteFilter], fp: &FieldPath) -> Option<Rc<str>> {
+        let class = &self.class;
+        let resolve = || {
+            let name = class.serializer.get_name(fp);
+            filters
+                .iter()
+                .any(|filter| filter(class.name(), Some(&name)))
+                .then_some(name)
+        };
+        if fp.last == 0 {
+            self.roots[fp.path[0] as usize]
+                .get_or_insert_with(resolve)
+                .clone()
+        } else {
+            self.nested.entry(*fp).or_insert_with(resolve).clone()
+        }
+    }
+}
 
 impl EntityRewriteState {
+    fn class_cache<'c>(
+        caches: &'c mut HashMap<i32, ClassFilterCache>,
+        class: &Rc<Class>,
+    ) -> &'c mut ClassFilterCache {
+        let cache = caches
+            .entry(class.id())
+            .or_insert_with(|| ClassFilterCache::new(class));
+        if !Rc::ptr_eq(&cache.class, class) {
+            *cache = ClassFilterCache::new(class);
+        }
+        cache
+    }
+
     pub(super) fn read_paths(&mut self, reader: &mut SliceReader) {
         self.rewrite_paths.clear();
         self.field_path_codec
@@ -18,16 +72,12 @@ impl EntityRewriteState {
     pub(super) fn decode_tracked_fields(&mut self, reader: &mut SliceReader, entity: &mut Entity) {
         let class = &entity.class;
         self.decoded_fields.clear();
+        let cache = Self::class_cache(&mut self.filter_cache, class);
         entity.state.set_fields(&self.rewrite_paths, |fp| {
             let decoder = class.serializer.get_decoder(fp);
             let value_start = bit_position(reader);
             let value = decoder.decode(reader);
-            let name = class.serializer.get_name(fp);
-            if self
-                .filters
-                .iter()
-                .any(|filter| filter(class.name(), Some(&name)))
-            {
+            if let Some(name) = cache.matching_name(&self.filters, fp) {
                 self.decoded_fields.push(DecodedEntityField {
                     fp: *fp,
                     name,
@@ -197,12 +247,15 @@ where
         if !track {
             for i in 0..self.entity_rewrite.rewrite_paths.len() {
                 let fp = self.entity_rewrite.rewrite_paths[i];
-                let name = entity.class.serializer.get_name(&fp);
                 let decoder = entity.class.serializer.get_decoder(&fp);
-                if !self.matches_field(entity.class.name(), Some(&name)) {
+                let cache = EntityRewriteState::class_cache(
+                    &mut self.entity_rewrite.filter_cache,
+                    &entity.class,
+                );
+                let Some(name) = cache.matching_name(&self.entity_rewrite.filters, &fp) else {
                     decoder.skip(reader);
                     continue;
-                }
+                };
                 let value_start = bit_position(reader);
                 let value = decoder.decode(reader);
                 let value_end = bit_position(reader);

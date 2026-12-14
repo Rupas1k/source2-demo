@@ -2467,6 +2467,20 @@ mod field_rewrite {
     const INPUT: u8 = 0b1010_1000;
     const EDITED: u8 = INPUT | (1 << 6);
 
+    fn test_class(fields: [&str; 3]) -> Rc<Class> {
+        let mut serializer = Serializer::default();
+        for name in fields {
+            serializer.fields.push(Rc::new(Field {
+                var_name: name.into(),
+                send_node: None,
+                field_type: Rc::new(FieldType::new("bool")),
+                model: FieldModel::Value,
+                decoder: FieldDecoder::Boolean,
+            }));
+        }
+        Rc::new(Class::new(0, "CTest".into(), serializer.into()))
+    }
+
     fn fixture(replay: &mut Vec<u8>) -> DemoWriter<'_, SliceReader<'_>, Cursor<Vec<u8>>> {
         replay.extend_from_slice(b"PBDEMS2\0\x10\0\0\0\0\0\0\0");
         write_demo_message(
@@ -2477,17 +2491,7 @@ mod field_rewrite {
         )
         .unwrap();
         let mut writer = DemoWriter::from_slice(replay, Cursor::new(Vec::new())).unwrap();
-        let mut serializer = Serializer::default();
-        for name in ["first", "target", "last"] {
-            serializer.fields.push(Rc::new(Field {
-                var_name: name.into(),
-                send_node: None,
-                field_type: Rc::new(FieldType::new("bool")),
-                model: FieldModel::Value,
-                decoder: FieldDecoder::Boolean,
-            }));
-        }
-        let class = Rc::new(Class::new(0, "CTest".into(), serializer.into()));
+        let class = test_class(["first", "target", "last"]);
         writer
             .parser
             .context
@@ -2543,6 +2547,52 @@ mod field_rewrite {
                 .unwrap(),
             Some(vec![EDITED, 0x5a])
         );
+    }
+
+    #[test]
+    fn reused_class_ids_do_not_inherit_field_filter_decisions() {
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(Edit(true));
+        assert_eq!(
+            writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
+            Some(vec![EDITED])
+        );
+
+        // The same class ID now has the target at path 0 instead of path 1.
+        writer.parser.context.classes.classes_vec[0] = test_class(["target", "first", "last"]);
+        assert_eq!(
+            writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
+            Some(vec![INPUT ^ (1 << 5)])
+        );
+    }
+
+    #[test]
+    fn new_rewriters_can_match_previously_rejected_fields() {
+        struct First;
+        #[rewriter]
+        impl First {
+            #[rewrite_field(field = "first")]
+            fn flip(&mut self, value: bool) -> bool {
+                !value
+            }
+        }
+
+        for track in [true, false] {
+            let mut replay = Vec::new();
+            let mut writer = fixture(&mut replay);
+            writer.add_rewriter(Edit(track));
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                [0, EDITED]
+            );
+            writer.add_rewriter(First);
+            // The first value follows three PlusOne codes and Finish.
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                [0, EDITED ^ (1 << 5)]
+            );
+        }
     }
 
     #[test]
