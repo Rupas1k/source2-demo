@@ -1062,6 +1062,17 @@ pub fn wants_entity_field_updates(_attr: TokenStream, item: TokenStream) -> Toke
     item
 }
 
+/// Per-entity variant of `#[wants_entity_field_updates]`, checked before
+/// capturing writes for `#[on_field_update]`.
+/// Takes `&self` and `&Entity`, returning `bool`. Defaults to true.
+/// Use stable identity such as class name; the predicate is checked before
+/// decoding and before delivery. It does not suppress entity state decoding.
+#[cfg(feature = "entity-field-updates")]
+#[proc_macro_attribute]
+pub fn wants_entity_field_updates_for(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    item
+}
+
 /// Supplies the observer's complete interest mask from a method taking `&self`
 /// and returning `Interests`. This replaces the mask inferred by `#[observer]`.
 /// The parser reads the mask when the observer is added.
