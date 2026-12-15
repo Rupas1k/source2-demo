@@ -52,6 +52,14 @@ impl CitadelCombatObserver {
 }
 
 #[cfg(feature = "deadlock")]
+fn citadel_server_info() -> Vec<u8> {
+    let mut server_info = CSvcMsgServerInfo::default();
+    server_info.max_classes = Some(128);
+    server_info.game_dir = Some("/opt/srcds/deadlock/citadel_v7777/citadel".to_string());
+    server_info.encode_to_vec()
+}
+
+#[cfg(feature = "deadlock")]
 #[test]
 fn citadel_combat_log_waits_for_name_table() {
     let entry = crate::proto::CMsgCitadelCombatLogEntry {
@@ -61,16 +69,20 @@ fn citadel_combat_log_waits_for_name_table() {
     };
 
     let payload = entry.encode_to_vec();
+    let server_info = citadel_server_info();
     let replay = replay_with_playback_ticks(
         20,
         &[
             (
                 EDemoCommands::DemPacket,
                 1,
-                demo_packet_payload(&[(
-                    CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
-                    &payload,
-                )]),
+                demo_packet_payload(&[
+                    (SvcMessages::SvcServerInfo as i32, &server_info),
+                    (
+                        CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
+                        &payload,
+                    ),
+                ]),
             ),
             (EDemoCommands::DemSyncTick, 2, sync_payload()),
             (EDemoCommands::DemSyncTick, 3, sync_payload()),
@@ -93,16 +105,20 @@ fn citadel_combat_log_dispatches_at_tick_end_with_names() {
         ..Default::default()
     };
     let payload = entry.encode_to_vec();
+    let server_info = citadel_server_info();
     let replay = replay_with_playback_ticks(
         20,
         &[
             (
                 EDemoCommands::DemPacket,
                 1,
-                demo_packet_payload(&[(
-                    CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
-                    &payload,
-                )]),
+                demo_packet_payload(&[
+                    (SvcMessages::SvcServerInfo as i32, &server_info),
+                    (
+                        CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
+                        &payload,
+                    ),
+                ]),
             ),
             (EDemoCommands::DemSyncTick, 2, sync_payload()),
             (EDemoCommands::DemSyncTick, 3, sync_payload()),
@@ -836,7 +852,12 @@ impl Observer for PacketDispatchObserver {
     ) -> ObserverResult {
         self.svc_messages.push(msg_type);
         if msg_type == SvcMessages::SvcServerInfo {
-            assert_eq!(ctx.game_build(), 7777);
+            let expected_build = if cfg!(any(feature = "dota", feature = "deadlock")) {
+                7777
+            } else {
+                0
+            };
+            assert_eq!(ctx.game_build(), expected_build);
         }
         Ok(())
     }
@@ -866,9 +887,9 @@ impl Observer for PacketDispatchObserver {
 #[test]
 fn parser_dispatches_packet_net_svc_base_and_dota_messages() {
     let game_dir = if cfg!(feature = "dota") {
-        "dota_v7777/game"
+        "/opt/srcds/dota/dota_v7777/dota"
     } else if cfg!(feature = "deadlock") {
-        "citadel_v7777/game"
+        "/opt/srcds/deadlock/citadel_v7777/citadel"
     } else {
         "unknown7777/game"
     };

@@ -1,6 +1,7 @@
 use crate::entity::field::*;
 use crate::entity::*;
 use crate::error::ParserError;
+use crate::game::Game;
 #[cfg(feature = "entity-field-updates")]
 use crate::metadata::EntityFieldUpdate;
 use crate::proto::*;
@@ -46,13 +47,10 @@ where
             (f64::log2(server_info.max_classes() as f64) + 1.0) as u32;
 
         let game_dir = server_info.game_dir();
+        self.context.game = Game::from_game_dir(game_dir);
 
-        let game_prefix = if cfg!(feature = "dota") {
-            "dota_v"
-        } else if cfg!(feature = "deadlock") {
-            "citadel_v"
-        } else {
-            "unknown"
+        let Some(game_prefix) = self.context.game.and_then(Game::build_prefix) else {
+            return Ok(());
         };
 
         if let Some(start) = game_dir.find(game_prefix) {

@@ -7,6 +7,7 @@
 use crate::entity::field::*;
 use crate::entity::*;
 use crate::event::*;
+use crate::game::Game;
 use crate::metadata::inspect_fields;
 use crate::string_table::*;
 use crate::HashMap;
@@ -79,6 +80,7 @@ pub struct Context {
     pub(crate) net_tick: u32,
 
     pub(crate) game_build: u32,
+    pub(crate) game: Option<Game>,
     pub(crate) replay_info: CDemoFileInfo,
 
     pub(crate) baselines: BaselineContainer,
@@ -97,6 +99,7 @@ impl Default for Context {
             previous_tick: u32::MAX,
             net_tick: u32::MAX,
             game_build: 0,
+            game: None,
             replay_info: CDemoFileInfo::default(),
             baselines: BaselineContainer::default(),
             serializers: HashMap::default(),
@@ -116,6 +119,7 @@ impl Context {
             previous_tick: u32::MAX,
             net_tick: u32::MAX,
             game_build: 0,
+            game: None,
             replay_info,
             baselines: BaselineContainer::default(),
             serializers: HashMap::default(),
@@ -202,6 +206,13 @@ impl Context {
     /// Identifies the specific version of the game that created this replay.
     pub fn game_build(&self) -> u32 {
         self.game_build
+    }
+
+    /// Returns the game that recorded the replay.
+    ///
+    /// Known once `CSVCMsg_ServerInfo` has been processed during sign-on.
+    pub fn game(&self) -> Option<Game> {
+        self.game
     }
 
     /// Returns replay file metadata.
