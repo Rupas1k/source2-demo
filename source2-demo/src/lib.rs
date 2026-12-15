@@ -28,8 +28,8 @@ mod tests;
 /// need to store a concrete parser type.
 pub mod reader {
     pub use crate::stream::reader::{
-        commands, packet_data, packet_messages, Command, PacketMessage as RawPacketMessage,
-        SeekableReader, SliceReader,
+        commands, commands_from_reader, packet_data, packet_message_ids, packet_messages, Command,
+        PacketMessage as RawPacketMessage, SeekableReader, SliceReader,
     };
 }
 

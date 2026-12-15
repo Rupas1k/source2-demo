@@ -99,15 +99,12 @@ export default function DemoTimeline() {
   const [previousOccurrence, nextOccurrence] = useMemo(() => {
     if (activity?.occurrence)
       return [activity.occurrence.previous, activity.occurrence.next];
-    let previous: number | undefined;
-    let next: number | undefined;
-    for (const { tick: candidate } of activity?.points ?? []) {
-      if (candidate < tick && (previous === undefined || candidate > previous))
-        previous = candidate;
-      if (candidate > tick && (next === undefined || candidate < next))
-        next = candidate;
-    }
-    return [previous, next];
+    if (!activity) return [undefined, undefined];
+    const { ticks } = activity.index;
+    return [
+      adjacentRecordedTick(ticks, tick, false),
+      adjacentRecordedTick(ticks, tick, true),
+    ];
   }, [activity, tick]);
 
   useEffect(() => {
@@ -340,7 +337,7 @@ export default function DemoTimeline() {
         </div>
       </div>
       <div className="timeline-tracks" ref={tracks}>
-        {parser && !!activity?.points.length && (
+        {parser && !!activity?.index.ticks.length && (
           <ActivityStrip
             activity={activity}
             tick={tick}

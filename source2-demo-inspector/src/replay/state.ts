@@ -1,3 +1,4 @@
+import type { ActivityIndex } from "./activityIndex";
 import { seekReplay } from "./seekReplay";
 import type { StringTableRow } from "./readStringTable";
 import { useInspectorPreferences } from "../app/preferences";
@@ -39,16 +40,9 @@ export interface FieldSourceTarget {
 
 export type ActivityView = InspectionView;
 
-export interface ActivityPoint {
-  tick: number;
-  count: number;
-  created?: number;
-  deleted?: number;
-}
-
 export interface TimelineActivity {
   label: string;
-  points: ActivityPoint[];
+  index: ActivityIndex;
   jump?: (tick: number) => void;
   occurrence?: {
     previous?: number;

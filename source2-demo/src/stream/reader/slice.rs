@@ -29,6 +29,14 @@ impl<'a> SliceReader<'a> {
         &mut self,
         payload: &mut Vec<u8>,
     ) -> Result<Option<u32>, ParserError> {
+        let Some((id, size)) = self.packet_header()? else {
+            return Ok(None);
+        };
+        self.read_bytes_into(size, payload);
+        Ok(Some(id))
+    }
+
+    pub(super) fn packet_header(&mut self) -> Result<Option<(u32, u32)>, ParserError> {
         if self.remaining_bytes() == 0 {
             return Ok(None);
         }
@@ -38,8 +46,21 @@ impl<'a> SliceReader<'a> {
         if size as usize > self.remaining_bytes() {
             return Err(ParserError::InvalidFrame("truncated packet message"));
         }
-        self.read_bytes_into(size, payload);
-        Ok(Some(id))
+        Ok(Some((id, size)))
+    }
+
+    pub(super) fn skip_payload(&mut self, size: u32) {
+        if size == 0 {
+            return;
+        }
+        let trailing = self.bit_reader.lookahead_bits() % 8;
+        let offset = self.position() + size as usize;
+        if trailing == 0 {
+            self.seek(offset);
+        } else {
+            self.seek(offset - 1);
+            self.skip_bits(8 - trailing);
+        }
     }
 
     #[inline]

@@ -20,11 +20,16 @@ impl FieldState {
 
     #[inline]
     pub(crate) fn get_state(&self, fp: &FieldPath) -> Option<&FieldState> {
-        let mut current_state = self;
-        for i in 0..=fp.last_index() {
-            current_state = current_state.children().get(fp.path[i] as usize)?;
+        self.state_at(fp.as_slice())
+    }
+
+    #[inline]
+    pub(crate) fn state_at(&self, path: &[u16]) -> Option<&FieldState> {
+        let mut state = self;
+        for &index in path {
+            state = state.children().get(index as usize)?;
         }
-        Some(current_state)
+        Some(state)
     }
 
     #[inline]

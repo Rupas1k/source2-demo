@@ -3,7 +3,7 @@ import type {
   ActivityQuery,
   ReplayActivityQuery,
 } from "./activityQuery";
-import type { ActivityPoint } from "./state";
+import { activityIndex } from "./activityIndex";
 import { workerClient } from "../shared/workerClient";
 
 const clients = new WeakMap<
@@ -11,17 +11,9 @@ const clients = new WeakMap<
   ReturnType<typeof workerClient<ActivityApi>>
 >();
 
-export async function requestReplayActivity(
-  file: File,
-  query: ActivityQuery,
-): Promise<ActivityPoint[]> {
+export async function requestReplayActivity(file: File, query: ActivityQuery) {
   const raw = await requestActivity(file, query);
-  const points: ActivityPoint[] = [];
-  for (let i = 0; i < raw.length; i += 4) {
-    const [tick, count, created, deleted] = raw.subarray(i, i + 4);
-    points.push({ tick, count, created, deleted });
-  }
-  return points;
+  return activityIndex(raw, 4);
 }
 
 export function requestEntityOccurrences(file: File, handle: number) {

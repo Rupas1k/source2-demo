@@ -46,7 +46,14 @@ impl<R: Read + Seek> MessageReader for SeekableReader<R> {
     }
 
     fn seek_command(&mut self, offset: usize) -> Result<(), ParserError> {
-        self.input.seek(SeekFrom::Start(offset as u64))?;
+        if let Some(skip) = offset
+            .checked_sub(self.position)
+            .filter(|&n| n <= self.input.buffer().len())
+        {
+            self.input.consume(skip);
+        } else {
+            self.input.seek(SeekFrom::Start(offset as u64))?;
+        }
         self.position = offset;
         Ok(())
     }

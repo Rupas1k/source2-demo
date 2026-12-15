@@ -1,3 +1,4 @@
+import { activityIndex } from "../../replay/activityIndex";
 import { useEffect, useRef, useState } from "react";
 import type { MessageInspector } from "../../generated/wasm/inspector";
 import {
@@ -5,7 +6,7 @@ import {
   requestStringTableOccurrences,
 } from "../../replay/replayActivity";
 import { useReplayStore, type MessageLocation } from "../../replay/state";
-import { activityPoints, type Entry } from "./messageIndex";
+import type { Entry } from "./messageIndex";
 import { decodeOccurrences, occurrenceNeighbors } from "./messageOccurrences";
 import type { useMessageIndex } from "./useMessageIndex";
 
@@ -122,7 +123,7 @@ export function useMessageActivity({
           eventName ??
           tableName ??
           (entityFocus ? (entityName ?? "Entity updates") : activityName!),
-        points: selectedTrack.points,
+        index: selectedTrack.index,
         jump: (target) => {
           const occurrence = selectedTrack.locations.find(
             (location) => location.tick === target,
@@ -144,7 +145,7 @@ export function useMessageActivity({
       if (results) {
         setActivity("messages", {
           label: `Messages matching “${term}”`,
-          points: activityPoints(results.activity),
+          index: activityIndex(results.activity, 2),
           jump: (target) => activityJump.current?.(target),
         });
       }
@@ -152,7 +153,7 @@ export function useMessageActivity({
     }
     setActivity("messages", {
       label: "Demo commands",
-      points: activityPoints(inspector.commandActivity()),
+      index: activityIndex(inspector.commandActivity(), 2),
     });
   }, [
     activityName,

@@ -45,20 +45,7 @@ export function ActivityStrip({
   const span = Math.max(1, end - start);
   const showTicks = (span + 1) * 8 <= width;
   const count = Math.max(1, Math.min(400, Math.floor(width / 4)));
-  // Index totals once so changes to the zoom range only visit the visible bins.
-  const index = useMemo(() => {
-    const points = [...activity.points].sort((a, b) => a.tick - b.tick);
-    const ticks = Int32Array.from(points, (point) => point.tick);
-    const matches = new Float64Array(points.length + 1);
-    const created = new Float64Array(points.length + 1);
-    const deleted = new Float64Array(points.length + 1);
-    points.forEach((point, i) => {
-      matches[i + 1] = matches[i] + point.count;
-      created[i + 1] = created[i] + (point.created ?? 0);
-      deleted[i + 1] = deleted[i] + (point.deleted ?? 0);
-    });
-    return { ticks, matches, created, deleted };
-  }, [activity.points]);
+  const { index } = activity;
 
   const bins = useMemo(() => {
     const binCount = showTicks ? end - start + 1 : count;
@@ -77,8 +64,12 @@ export function ActivityStrip({
           first,
           after,
           matches: index.matches[after] - index.matches[first],
-          created: index.created[after] - index.created[first],
-          deleted: index.deleted[after] - index.deleted[first],
+          created: index.created
+            ? index.created[after] - index.created[first]
+            : 0,
+          deleted: index.deleted
+            ? index.deleted[after] - index.deleted[first]
+            : 0,
         });
       }
       first = after;

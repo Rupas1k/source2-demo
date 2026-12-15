@@ -1,3 +1,4 @@
+import { activityIndex } from "../../replay/activityIndex";
 import { sortRows, useTableSort } from "../../workbench/tableSort";
 import { FilterToggle, SearchBar } from "../../workbench/PaneControls";
 import { useEffect, useMemo, useState } from "react";
@@ -116,7 +117,10 @@ export default function GameEventsPanel() {
       label: scope
         ? `Events matching “${scope}”`
         : (activityName ?? "Fired events"),
-      points: occurrences.map((entry) => ({ tick: entry.tick, count: 1 })),
+      index: activityIndex(
+        Uint32Array.from(occurrences, (entry) => entry.tick),
+        1,
+      ),
       jump:
         definitions || (!scope && activityId === undefined)
           ? undefined
