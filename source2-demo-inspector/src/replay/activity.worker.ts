@@ -1,18 +1,24 @@
+import { replaySource } from "./replaySource";
 import { readReplayInput } from "./readReplayInput";
 import { expose, transfer } from "comlink";
 import initInspector, {
-  type ReplayActivityIndex,
+  ReplayActivityIndex,
 } from "../generated/wasm/inspector";
 import type { ActivityApi } from "./activityQuery";
+
+async function buildIndex(file: File) {
+  await initInspector();
+  const source = replaySource(file);
+  return source
+    ? ReplayActivityIndex.fromReader(file.size, source)
+    : (await readReplayInput(file)).intoActivity();
+}
 
 let index: Promise<ReplayActivityIndex> | undefined;
 
 const api: ActivityApi = {
   async read(file, query) {
-    index ??= (async () => {
-      await initInspector();
-      return (await readReplayInput(file)).intoActivity();
-    })();
+    index ??= buildIndex(file);
     const activity = await index;
     const points =
       query.view === "entityOccurrences"
