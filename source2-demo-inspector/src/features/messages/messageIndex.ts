@@ -80,10 +80,3 @@ export type MessageIndexApi = {
     input: MessageIndexCalls[K]["input"],
   ) => MessageIndexCalls[K]["output"] | Promise<MessageIndexCalls[K]["output"]>;
 };
-
-export function activityPoints(data: Uint32Array) {
-  const points = [];
-  for (let i = 0; i < data.length; i += 2)
-    points.push({ tick: data[i], count: data[i + 1] });
-  return points;
-}

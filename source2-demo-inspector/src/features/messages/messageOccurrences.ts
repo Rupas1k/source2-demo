@@ -1,21 +1,20 @@
-import type { ActivityPoint, MessageLocation } from "../../replay/state";
+import { activityIndex } from "../../replay/activityIndex";
+import type { MessageLocation } from "../../replay/state";
 
 export function decodeOccurrences(data: Uint32Array) {
   const locations: MessageLocation[] = [];
-  const byTick = new Map<number, ActivityPoint>();
+  const ticks = new Uint32Array(data.length / 3);
   for (let i = 0; i < data.length; i += 3) {
     const tick = data[i];
+    ticks[i / 3] = tick;
     const child = data[i + 2];
     locations.push({
       tick,
       command: data[i + 1],
       child: child === 0xffffffff ? null : child,
     });
-    const point = byTick.get(tick);
-    if (point) point.count++;
-    else byTick.set(tick, { tick, count: 1 });
   }
-  return { locations, points: [...byTick.values()] };
+  return { locations, index: activityIndex(ticks, 1) };
 }
 
 export function occurrenceNeighbors(
