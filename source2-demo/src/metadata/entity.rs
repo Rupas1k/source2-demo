@@ -40,7 +40,7 @@ pub(crate) fn inspect_fields<'a>(
         .map(|fp| {
             let value = state.get_value(&fp);
             EntityField {
-                path: (0..=fp.last).map(|idx| fp.path[idx]).collect(),
+                path: fp.as_slice().to_vec(),
                 name: serializer.get_name(&fp).to_string(),
                 field_type: serializer.get_type(&fp).to_string(),
                 decoded_type: value.map(FieldValue::type_name),

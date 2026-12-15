@@ -16,6 +16,11 @@ impl Default for FieldPath {
 
 impl FieldPath {
     #[inline]
+    pub(crate) fn as_slice(&self) -> &[u16] {
+        &self.path[..=self.last]
+    }
+
+    #[inline]
     pub(crate) fn push(&mut self, val: u16) {
         self.last += 1;
         self.path[self.last] = val;

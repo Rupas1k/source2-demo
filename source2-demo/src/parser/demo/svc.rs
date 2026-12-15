@@ -325,7 +325,7 @@ where
                     return;
                 }
                 updates.push(EntityFieldUpdate {
-                    path: path.path[..=path.last].to_vec(),
+                    path: path.as_slice().to_vec(),
                     name: name.to_string(),
                     field_type: serializer.get_type(path).to_string(),
                     before: state.get_value(path).cloned(),
