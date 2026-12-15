@@ -387,6 +387,44 @@ fn indexes_unknown_and_compressed_commands_without_decoding() {
     assert_eq!(records[1].range, 23..24);
     assert!(records[1].payload(&file).is_err());
     assert!(commands(&file[..23]).is_err());
+
+    let mut input = Cursor::new(&file);
+    let indexed = crate::reader::commands_from_reader(&mut input).unwrap();
+    assert_eq!(indexed.len(), records.len());
+    for (actual, expected) in indexed.iter().zip(&records) {
+        assert_eq!(actual.range, expected.range);
+        assert_eq!(actual.id, expected.id);
+        assert_eq!(actual.tick, expected.tick);
+        assert_eq!(actual.compressed, expected.compressed);
+    }
+    assert!(indexed[1].read_payload(&mut input).is_err());
+    assert_eq!(indexed[0].read_payload(&mut input).unwrap(), [42]);
+    assert!(crate::reader::commands_from_reader(Cursor::new(&file[..23])).is_err());
+}
+
+#[test]
+fn seekable_index_skips_large_payloads_and_reads_compressed_commands_out_of_order() {
+    let mut file = b"PBDEMS2\0\0\0\0\0\0\0\0\0".to_vec();
+    let large = vec![7; 70000];
+    write_demo_message_with_compression(
+        &mut file,
+        EDemoCommands::DemPacket,
+        u32::MAX,
+        &large,
+        false,
+    )
+    .unwrap();
+    write_demo_message_with_compression(&mut file, EDemoCommands::DemPacket, 300, &[9; 1024], true)
+        .unwrap();
+    let mut input = Cursor::new(file);
+    input.set_position(10);
+    let commands = crate::reader::commands_from_reader(&mut input).unwrap();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(commands[0].tick, -1);
+    assert_eq!(commands[1].tick, 300);
+    assert!(commands[1].compressed);
+    assert_eq!(commands[1].read_payload(&mut input).unwrap(), [9; 1024]);
+    assert_eq!(commands[0].read_payload(&mut input).unwrap(), large);
 }
 
 #[test]

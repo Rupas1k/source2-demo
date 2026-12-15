@@ -1,7 +1,8 @@
-use super::SliceReader;
+use super::{SeekableReader, SliceReader};
 use crate::error::ParserError;
 use crate::proto::{CDemoFullPacket, CDemoPacket, EDemoCommands, Message};
 use crate::stream::bits::BitsReader;
+use std::io::{Read, Seek, SeekFrom};
 use std::{borrow::Cow, ops::Range};
 
 /// Location of one outer command in the original replay.
@@ -26,6 +27,17 @@ impl Command {
                 | EDemoCommands::DemSignonPacket
                 | EDemoCommands::DemFullPacket)
         )
+    }
+
+    /// Fetch this command from a seekable replay, decompressing it if needed.
+    pub fn read_payload(&self, mut reader: impl Read + Seek) -> Result<Vec<u8>, ParserError> {
+        reader.seek(SeekFrom::Start(self.range.start as u64))?;
+        let mut bytes = vec![0; self.range.len()];
+        reader.read_exact(&mut bytes)?;
+        if self.compressed {
+            return Ok(snap::raw::Decoder::new().decompress_vec(&bytes)?);
+        }
+        Ok(bytes)
     }
 
     /// Read this command from the replay used to build the index.
@@ -64,21 +76,32 @@ impl CommandHeader {
     }
 }
 
+/// Index the commands of a correctly encoded seekable replay.
+pub fn commands_from_reader(mut stream: impl Read + Seek) -> Result<Vec<Command>, ParserError> {
+    let len = usize::try_from(stream.seek(SeekFrom::End(0))?)
+        .map_err(|_| ParserError::InvalidFrame("replay exceeds addressable size"))?;
+    stream.rewind()?;
+    index_commands(SeekableReader::new(stream)?, len)
+}
+
 /// Index command headers in file order without decompressing their payloads.
 /// Command headers are assumed to be correctly encoded.
 pub fn commands(file: &[u8]) -> Result<Vec<Command>, ParserError> {
-    if file.len() < 16 || !file.starts_with(b"PBDEMS2\0") {
+    index_commands(SliceReader::new(file), file.len())
+}
+
+fn index_commands(mut reader: impl BitsReader, len: usize) -> Result<Vec<Command>, ParserError> {
+    if len < 16 || reader.read_u64_le().to_le_bytes() != *b"PBDEMS2\0" {
         return Err(ParserError::WrongMagic);
     }
-    let mut reader = SliceReader::new(file);
     reader.seek(16);
     let mut result = Vec::new();
-    while reader.remaining_bytes() != 0 {
+    while reader.position() < len {
         let header = CommandHeader::read(&mut reader);
-        let pos = file.len() - reader.remaining_bytes();
+        let pos = reader.position();
         let end = pos
             .checked_add(header.size as usize)
-            .filter(|end| *end <= file.len())
+            .filter(|end| *end <= len)
             .ok_or(ParserError::InvalidFrame("truncated demo command"))?;
         result.push(Command {
             tick: header.tick as i32,

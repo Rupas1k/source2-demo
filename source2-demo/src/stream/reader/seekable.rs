@@ -405,22 +405,23 @@ impl<R: Read + Seek> BitsReader for SeekableReader<R> {
 
     #[inline]
     fn seek(&mut self, offset: usize) {
-        if self
-            .underlying_stream
-            .seek(SeekFrom::Start(offset as u64))
-            .is_ok()
-        {
+        let buffer_start = self.bytes_read_total - self.read_position;
+        if (buffer_start..=buffer_start + self.bytes_in_buffer).contains(&offset) {
+            self.read_position = offset - buffer_start;
+        } else {
+            if self
+                .underlying_stream
+                .seek(SeekFrom::Start(offset as u64))
+                .is_err()
+            {
+                return;
+            }
             self.read_position = 0;
             self.bytes_in_buffer = 0;
-            self.bytes_read_total = offset;
-            self.lookahead_buffer = 0;
-            self.lookahead_bit_count = 0;
-
-            if let Ok(bytes_read) = self.underlying_stream.read(&mut self.read_buffer) {
-                self.bytes_in_buffer = bytes_read;
-            }
-
-            self.refill();
         }
+        self.bytes_read_total = offset;
+        self.lookahead_buffer = 0;
+        self.lookahead_bit_count = 0;
+        self.refill();
     }
 }
