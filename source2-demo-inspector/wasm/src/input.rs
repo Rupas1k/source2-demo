@@ -1,20 +1,40 @@
 use crate::{MessageInspector, ReplayActivityIndex, ReplaySession};
+use source2_demo::reader::Command;
+use std::cell::OnceCell;
 use std::ops::Deref;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 #[derive(Clone)]
-pub(crate) struct ReplayBytes(Rc<Vec<u8>>);
+pub(crate) struct ReplayBytes(Rc<ReplayData>);
+
+struct ReplayData {
+    bytes: Vec<u8>,
+    commands: OnceCell<Rc<Vec<Command>>>,
+}
+
+impl ReplayBytes {
+    pub(crate) fn commands(&self) -> Result<&Rc<Vec<Command>>, source2_demo::error::ParserError> {
+        if let Some(commands) = self.0.commands.get() {
+            return Ok(commands);
+        }
+        let commands = source2_demo::reader::commands(self)?;
+        Ok(self.0.commands.get_or_init(|| Rc::new(commands)))
+    }
+}
 
 impl From<Vec<u8>> for ReplayBytes {
     fn from(bytes: Vec<u8>) -> Self {
-        Self(Rc::new(bytes))
+        Self(Rc::new(ReplayData {
+            bytes,
+            commands: OnceCell::new(),
+        }))
     }
 }
 
 impl AsRef<[u8]> for ReplayBytes {
     fn as_ref(&self) -> &[u8] {
-        self.0.as_slice()
+        self.0.bytes.as_slice()
     }
 }
 

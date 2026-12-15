@@ -97,17 +97,12 @@ impl FieldTrace {
                 self.source = if let Some(value) = write {
                     Some((Origin::Creation(self.command, self.child - 1), value))
                 } else {
-                    entity
-                        .fields()
-                        .into_iter()
-                        .find(|field| field.path == self.path)
-                        .and_then(|field| field.value)
-                        .map(|value| {
-                            (
-                                Origin::Baseline(entity.class().id(), self.command),
-                                value.clone(),
-                            )
-                        })
+                    entity.field_value(&self.path).map(|value| {
+                        (
+                            Origin::Baseline(entity.class().id(), self.command),
+                            value.clone(),
+                        )
+                    })
                 };
             }
             EntityEvents::Updated => {
@@ -130,8 +125,8 @@ pub fn find(
     expected: &FieldValue,
 ) -> Result<Option<FieldSource>, String> {
     let Some(stop_command) = commands
-        .iter()
-        .rposition(|command| command.range.end <= position)
+        .partition_point(|command| command.range.end <= position)
+        .checked_sub(1)
     else {
         return Ok(None);
     };

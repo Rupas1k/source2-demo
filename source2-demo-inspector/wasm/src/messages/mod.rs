@@ -9,8 +9,9 @@ use prost_reflect::DynamicMessage;
 use serde::Serialize;
 use source2_demo::metadata::{MessageFamily, MessageSchema};
 use source2_demo::proto::CDemoFileHeader;
-use source2_demo::reader::{commands, packet_data, packet_messages, Command, RawPacketMessage};
+use source2_demo::reader::{packet_data, packet_messages, Command, RawPacketMessage};
 use std::collections::HashMap;
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 #[derive(Serialize)]
@@ -42,7 +43,7 @@ impl SearchIndex {
 #[wasm_bindgen]
 pub struct MessageInspector {
     file: ReplayFile,
-    commands: Vec<Command>,
+    commands: Rc<Vec<Command>>,
     by_tick: std::collections::BTreeMap<i32, Vec<usize>>,
     schema: MessageSchema,
     packets: HashMap<usize, Vec<RawPacketMessage>>,
@@ -58,8 +59,10 @@ impl MessageInspector {
 
     fn open(file: ReplayFile) -> Result<Self, String> {
         let commands = match &file {
-            ReplayFile::Bytes(bytes) => commands(bytes),
-            ReplayFile::Worker { .. } => source2_demo::reader::commands_from_reader(file.reader()),
+            ReplayFile::Bytes(bytes) => bytes.commands().cloned(),
+            ReplayFile::Worker { .. } => {
+                source2_demo::reader::commands_from_reader(file.reader()).map(Rc::new)
+            }
         }
         .map_err(|e| e.to_string())?;
         let header = commands

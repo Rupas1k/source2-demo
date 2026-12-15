@@ -51,18 +51,12 @@ impl ReplaySession {
             .entities()
             .get_by_index(index)
             .map_err(to_js_error)?;
-        let fields = entity.fields();
-        let Some(value) = fields
-            .iter()
-            .find(|field| field.path == path)
-            .and_then(|field| field.value)
-        else {
+        let Some(value) = entity.field_value(&path) else {
             return Ok("null".into());
         };
-        let commands = source2_demo::reader::commands(&self.file)?;
         let source = crate::messages::field_source::find(
             &self.file,
-            &commands,
+            self.file.commands()?,
             self.parser.replay_position(),
             entity.handle(),
             path,
@@ -74,8 +68,10 @@ impl ReplaySession {
 
     #[wasm_bindgen(js_name = "recordedTicks")]
     pub fn recorded_ticks(&self) -> Result<Vec<i32>, JsError> {
-        let mut ticks: Vec<_> = source2_demo::reader::commands(&self.file)?
-            .into_iter()
+        let mut ticks: Vec<_> = self
+            .file
+            .commands()?
+            .iter()
             .map(|command| command.tick.max(0))
             .collect();
         ticks.sort_unstable();

@@ -245,6 +245,15 @@ impl Entity {
         inspect_fields(&self.class.serializer, &self.state)
     }
 
+    /// Look up a value using the numeric path returned by [`Entity::fields`].
+    pub fn field_value(&self, path: &[u16]) -> Option<&FieldValue> {
+        let mut state = &self.state;
+        for &index in path {
+            state = state.children().get(index as usize)?;
+        }
+        state.value.as_ref()
+    }
+
     /// Returns a reference to the entity's class.
     ///
     /// The class defines what type of entity this is (e.g.,
