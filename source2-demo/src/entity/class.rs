@@ -48,8 +48,10 @@ pub struct Classes {
 }
 
 impl Classes {
-    pub(crate) fn get_by_id_rc(&self, id: usize) -> &Rc<Class> {
-        &self.classes_vec[id]
+    pub(crate) fn get_by_id_rc(&self, id: usize) -> Result<&Rc<Class>, ClassError> {
+        self.classes_vec
+            .get(id)
+            .ok_or(ClassError::ClassNotFoundById(id as i32))
     }
 
     /// Returns an iterator over all classes.

@@ -116,7 +116,7 @@ where
             .parser
             .context
             .classes
-            .get_by_id_rc(class_id as usize)
+            .get_by_id_rc(class_id as usize)?
             .clone();
 
         let state = self.entity_baseline_state(class_id, &class.serializer);
