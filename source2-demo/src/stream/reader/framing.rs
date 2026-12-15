@@ -135,6 +135,27 @@ pub fn packet_data(id: u32, payload: &[u8]) -> Result<Option<Vec<u8>>, ParserErr
     Ok(packet.map(|p| p.data.unwrap_or_default()))
 }
 
+/// Iterate over packet IDs in wire order without copying message payloads.
+pub fn packet_message_ids(data: &[u8]) -> impl Iterator<Item = Result<u32, ParserError>> + '_ {
+    let mut reader = SliceReader::new(data);
+    let mut finished = false;
+    std::iter::from_fn(move || {
+        if finished {
+            return None;
+        }
+        match reader.packet_header() {
+            Ok(Some((id, size))) => {
+                reader.skip_payload(size);
+                Some(Ok(id))
+            }
+            result => {
+                finished = true;
+                result.err().map(Err)
+            }
+        }
+    })
+}
+
 /// Iterate over framed packet messages in wire order.
 /// Message headers are assumed to be correctly encoded. A short payload terminates the iterator.
 pub fn packet_messages(

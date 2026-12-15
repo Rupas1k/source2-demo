@@ -273,14 +273,7 @@ const api: MessageIndexApi = {
   },
   async typeOccurrences({ id, child }) {
     await opening;
-    const entries = inspector.search(String(id));
-    const locations = [];
-    for (let offset = 0; offset < entries.length; offset += matchWidth) {
-      const entryChild = entries[offset + 1];
-      if (entries[offset + 2] === id && (entryChild !== noChild) === child)
-        locations.push(entries[offset + 3], entries[offset], entryChild);
-    }
-    const result = Uint32Array.from(locations);
+    const result = inspector.typeOccurrences(id, child);
     return transfer(result, [result.buffer]);
   },
 };

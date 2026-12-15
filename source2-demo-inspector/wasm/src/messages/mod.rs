@@ -28,6 +28,17 @@ struct SearchIndex {
     packet_ends: Vec<usize>,
 }
 
+impl SearchIndex {
+    fn packets(&self) -> impl Iterator<Item = &[u32]> {
+        let mut start = 0;
+        self.packet_ends.iter().map(move |&end| {
+            let ids = &self.packet_ids[start..end];
+            start = end;
+            ids
+        })
+    }
+}
+
 #[wasm_bindgen]
 pub struct MessageInspector {
     file: ReplayFile,
@@ -159,21 +170,57 @@ impl MessageInspector {
         self.commands.iter().map(|c| c.id).collect()
     }
 
-    pub fn search(&mut self, query: &str) -> Result<Vec<u32>, JsError> {
+    fn ensure_search_index(&mut self) -> Result<(), JsError> {
         if self.search_index.is_none() {
             let mut index = SearchIndex::default();
-            for command in &self.commands {
+            for command in self.commands.iter() {
                 if command.is_packet() {
                     let payload = self.file.payload(command)?;
                     let data = packet_data(command.id, &payload)?.unwrap_or_default();
-                    for message in packet_messages(&data) {
-                        index.packet_ids.push(message?.id);
+                    for id in source2_demo::reader::packet_message_ids(&data) {
+                        index.packet_ids.push(id?);
                     }
                 }
                 index.packet_ends.push(index.packet_ids.len());
             }
             self.search_index = Some(index);
         }
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = "typeOccurrences")]
+    pub fn type_occurrences(&mut self, id: u32, packet: bool) -> Result<Vec<u32>, JsError> {
+        let mut result = Vec::new();
+        if packet {
+            self.ensure_search_index()?;
+            let index = self.search_index.as_ref().unwrap();
+            for (ordinal, ids) in index.packets().enumerate() {
+                for (child, &wire_id) in ids.iter().enumerate() {
+                    if wire_id == id {
+                        result.extend_from_slice(&[
+                            self.commands[ordinal].tick.max(0) as u32,
+                            ordinal as u32,
+                            child as u32,
+                        ]);
+                    }
+                }
+            }
+        } else {
+            for (ordinal, command) in self.commands.iter().enumerate() {
+                if command.id == id {
+                    result.extend_from_slice(&[
+                        command.tick.max(0) as u32,
+                        ordinal as u32,
+                        u32::MAX,
+                    ]);
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn search(&mut self, query: &str) -> Result<Vec<u32>, JsError> {
+        self.ensure_search_index()?;
         let index = self.search_index.as_ref().unwrap();
         let query = query.to_lowercase();
         let id = query.parse::<u32>().ok();
@@ -183,8 +230,7 @@ impl MessageInspector {
         } else {
             Vec::new()
         };
-        let mut start = 0;
-        for (ordinal, (command, &end)) in self.commands.iter().zip(&index.packet_ends).enumerate() {
+        for (ordinal, (command, ids)) in self.commands.iter().zip(index.packets()).enumerate() {
             let mut emit = |child: u32, wire_id: u32| {
                 let packet = child != u32::MAX;
                 if query.is_empty()
@@ -205,10 +251,9 @@ impl MessageInspector {
                 }
             };
             emit(u32::MAX, command.id);
-            for (child, &wire_id) in index.packet_ids[start..end].iter().enumerate() {
+            for (child, &wire_id) in ids.iter().enumerate() {
                 emit(child as u32, wire_id);
             }
-            start = end;
         }
         Ok(results)
     }
