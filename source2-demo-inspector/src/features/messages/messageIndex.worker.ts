@@ -1,10 +1,11 @@
+import { replaySource } from "../../replay/replaySource";
 import { readReplayInput } from "../../replay/readReplayInput";
 import { expose, transfer } from "comlink";
 import { gameEventDefinitions } from "./packetGameEvents";
 import type { FiredEvent } from "../../replay/readGameEvents";
 import { packetTableRecords, snapshotTables } from "./packetStringTables";
 import initInspector, {
-  type MessageInspector,
+  MessageInspector,
 } from "../../generated/wasm/inspector";
 import { sortRows } from "../../workbench/tableSort";
 import type {
@@ -21,18 +22,20 @@ const noChild = 0xffffffff;
 const parentRow = 0x80000000;
 
 interface PacketGroup {
-  parent: Entry;
+  command: number;
+  tick: number;
+  id: number;
   childStart: number;
   childEnd: number;
 }
 
 let inspector: MessageInspector;
 let opening: Promise<void>;
-let commands: Entry[] | undefined;
+let commandIds: Uint32Array | undefined;
 let lastTerm: string | undefined;
 let matches: Uint32Array = new Uint32Array();
 let rows = new Uint32Array();
-let groups: Map<number, PacketGroup> | undefined;
+let groups: PacketGroup[] | undefined;
 let parents: PacketGroup[] = [];
 let firstAtTick = new Map<number, number>();
 let points = new Uint32Array();
@@ -83,27 +86,34 @@ function indexMatches(term: string) {
     if (!firstAtTick.has(tick)) firstAtTick.set(tick, offset);
     if (term) counts.set(tick, (counts.get(tick) ?? 0) + 1);
   }
-  points = Uint32Array.from(Array.from(counts).flat());
+  points = new Uint32Array(counts.size * 2);
+  let position = 0;
+  for (const [tick, count] of counts) {
+    points[position++] = tick;
+    points[position++] = count;
+  }
   lastTerm = term;
   groups = undefined;
 }
 
 function groupMatches() {
-  const result = new Map<number, PacketGroup>();
+  const result: PacketGroup[] = [];
+  let group: PacketGroup | undefined;
   for (let offset = 0; offset < matches.length; offset += matchWidth) {
     const command = matches[offset];
     const isParent = matches[offset + 1] === noChild;
-    let group = result.get(command);
-    if (!group) {
-      if (!isParent)
-        commands ??= JSON.parse(inspector.commandEntries()) as Entry[];
+    if (group?.command !== command) {
       const start = isParent ? offset + matchWidth : offset;
       group = {
-        parent: isParent ? matchEntry(offset) : commands![command],
+        command,
+        tick: matches[offset + 3],
+        id: isParent
+          ? matches[offset + 2]
+          : (commandIds ??= inspector.commandIds())[command],
         childStart: start,
         childEnd: start,
       };
-      result.set(command, group);
+      result.push(group);
     }
     if (!isParent) group.childEnd = offset + matchWidth;
   }
@@ -117,15 +127,12 @@ function query({ term, wide, sort, packetExpansion, revealedPacket }: Query) {
   if (wide) {
     groups ??= groupMatches();
     const order = sort?.column === "id" ? undefined : sort;
-    parents = sortRows(
-      [...groups.values()],
-      order,
-      (group, column) => group.parent[column],
+    parents = sortRows(groups, order, (group, column) =>
+      column === "name" ? messageName(false, group.id) : group[column],
     );
     const isOpen = (group: PacketGroup) =>
-      group.parent.command === revealedPacket ||
-      (packetExpansion.get(group.parent.command) ??
-        revealsChildren(group, term));
+      group.command === revealedPacket ||
+      (packetExpansion.get(group.command) ?? revealsChildren(group, term));
     const count = parents.reduce(
       (total, group) =>
         total +
@@ -171,7 +178,11 @@ function rowEntry(row: number): IndexedEntry {
   if (row >= parentRow) {
     const group = parents[row - parentRow];
     return {
-      ...group.parent,
+      command: group.command,
+      tick: group.tick,
+      id: group.id,
+      child: null,
+      name: messageName(false, group.id),
       hasChildren: group.childStart < group.childEnd,
       ...(revealsChildren(group, lastTerm)
         ? { revealChildren: true }
@@ -185,7 +196,10 @@ const api: MessageIndexApi = {
   open(file) {
     opening = (async () => {
       await initInspector();
-      inspector = (await readReplayInput(file)).intoMessages();
+      const source = replaySource(file);
+      inspector = source
+        ? MessageInspector.fromReader(file.size, source)
+        : (await readReplayInput(file)).intoMessages();
     })();
     return opening;
   },
@@ -204,8 +218,7 @@ const api: MessageIndexApi = {
     return request === revision
       ? rows.findIndex((row) =>
           row >= parentRow
-            ? child === null &&
-              parents[row - parentRow].parent.command === command
+            ? child === null && parents[row - parentRow].command === command
             : child !== null &&
               matches[row] === command &&
               matches[row + 1] === child,

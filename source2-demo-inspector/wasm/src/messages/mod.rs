@@ -3,7 +3,7 @@ mod events;
 pub(crate) mod field_source;
 mod fields;
 
-use crate::input::ReplayBytes;
+use crate::input::{ReplayBytes, ReplayFile, ReplaySource};
 use prost::Message;
 use prost_reflect::DynamicMessage;
 use serde::Serialize;
@@ -22,25 +22,39 @@ struct Entry<'a> {
     name: &'a str,
 }
 
+#[derive(Default)]
+struct SearchIndex {
+    packet_ids: Vec<u32>,
+    packet_ends: Vec<usize>,
+}
+
 #[wasm_bindgen]
 pub struct MessageInspector {
-    file: ReplayBytes,
+    file: ReplayFile,
     commands: Vec<Command>,
     by_tick: std::collections::BTreeMap<i32, Vec<usize>>,
     schema: MessageSchema,
     packets: HashMap<usize, Vec<RawPacketMessage>>,
     payload_size: usize,
     fired_events: Option<Vec<events::FiredEvent>>,
-    search_index: Option<Vec<[u32; 3]>>,
+    search_index: Option<SearchIndex>,
 }
 
 impl MessageInspector {
     pub(crate) fn new(file: ReplayBytes) -> Result<Self, String> {
-        let commands = commands(&file).map_err(|e| e.to_string())?;
+        Self::open(ReplayFile::Bytes(file))
+    }
+
+    fn open(file: ReplayFile) -> Result<Self, String> {
+        let commands = match &file {
+            ReplayFile::Bytes(bytes) => commands(bytes),
+            ReplayFile::Worker { .. } => source2_demo::reader::commands_from_reader(file.reader()),
+        }
+        .map_err(|e| e.to_string())?;
         let header = commands
             .first()
             .filter(|c| c.id == 1)
-            .and_then(|c| CDemoFileHeader::decode(c.payload(&file).ok()?.as_ref()).ok());
+            .and_then(|c| CDemoFileHeader::decode(file.payload(c).ok()?.as_ref()).ok());
         let schema = MessageSchema::new(header.as_ref().map_or("", |h| h.game_directory()))
             .map_err(|e| e.to_string())?;
         let mut by_tick = std::collections::BTreeMap::<i32, Vec<usize>>::new();
@@ -65,6 +79,11 @@ impl MessageInspector {
 
 #[wasm_bindgen]
 impl MessageInspector {
+    #[wasm_bindgen(js_name = "fromReader")]
+    pub fn from_reader(size: usize, source: ReplaySource) -> Result<Self, JsError> {
+        Self::open(ReplayFile::Worker { source, size }).map_err(|error| JsError::new(&error))
+    }
+
     #[wasm_bindgen(js_name = "fromBytes")]
     pub fn from_bytes(bytes: Vec<u8>) -> Result<MessageInspector, JsError> {
         Self::new(bytes.into()).map_err(|error| JsError::new(&error))
@@ -110,7 +129,7 @@ impl MessageInspector {
             if !c.is_packet() {
                 continue;
             }
-            let payload = c.payload(&self.file)?;
+            let payload = self.file.payload(c)?;
             let data = packet_data(c.id, &payload)?.unwrap_or_default();
             let messages = packet_messages(&data).collect::<Result<Vec<_>, _>>()?;
             for (child, m) in messages.iter().enumerate() {
@@ -135,51 +154,61 @@ impl MessageInspector {
         Ok(serde_json::to_string(&self.fired_events)?)
     }
 
+    #[wasm_bindgen(js_name = "commandIds")]
+    pub fn command_ids(&self) -> Vec<u32> {
+        self.commands.iter().map(|c| c.id).collect()
+    }
+
     pub fn search(&mut self, query: &str) -> Result<Vec<u32>, JsError> {
         if self.search_index.is_none() {
-            let mut index = Vec::new();
-            for (ordinal, command) in self.commands.iter().enumerate() {
-                index.push([ordinal as u32, u32::MAX, command.id]);
+            let mut index = SearchIndex::default();
+            for command in &self.commands {
                 if command.is_packet() {
-                    let payload = command.payload(&self.file)?;
+                    let payload = self.file.payload(command)?;
                     let data = packet_data(command.id, &payload)?.unwrap_or_default();
-                    for (child, message) in packet_messages(&data).enumerate() {
-                        index.push([ordinal as u32, child as u32, message?.id]);
+                    for message in packet_messages(&data) {
+                        index.packet_ids.push(message?.id);
                     }
                 }
+                index.packet_ends.push(index.packet_ids.len());
             }
             self.search_index = Some(index);
         }
+        let index = self.search_index.as_ref().unwrap();
         let query = query.to_lowercase();
         let id = query.parse::<u32>().ok();
         let mut matches = HashMap::new();
-        let mut results = Vec::new();
-        for &[command, child, wire_id] in self.search_index.iter().flatten() {
-            let packet = child != u32::MAX;
-            let matched = *matches.entry((packet, wire_id)).or_insert_with(|| {
-                id == Some(wire_id)
-                    || query.is_empty()
-                    || self
-                        .schema
-                        .name(
-                            if packet {
-                                MessageFamily::Packet
-                            } else {
-                                MessageFamily::Command
-                            },
-                            wire_id,
-                        )
-                        .to_lowercase()
-                        .contains(&query)
-            });
-            if matched {
-                results.extend_from_slice(&[
-                    command,
-                    child,
-                    wire_id,
-                    self.commands[command as usize].tick.max(0) as u32,
-                ]);
+        let mut results = if query.is_empty() {
+            Vec::with_capacity(4 * (self.commands.len() + index.packet_ids.len()))
+        } else {
+            Vec::new()
+        };
+        let mut start = 0;
+        for (ordinal, (command, &end)) in self.commands.iter().zip(&index.packet_ends).enumerate() {
+            let mut emit = |child: u32, wire_id: u32| {
+                let packet = child != u32::MAX;
+                if query.is_empty()
+                    || *matches.entry((packet, wire_id)).or_insert_with(|| {
+                        id == Some(wire_id)
+                            || self
+                                .message_name(packet, wire_id)
+                                .to_lowercase()
+                                .contains(&query)
+                    })
+                {
+                    results.extend_from_slice(&[
+                        ordinal as u32,
+                        child,
+                        wire_id,
+                        command.tick.max(0) as u32,
+                    ]);
+                }
+            };
+            emit(u32::MAX, command.id);
+            for (child, &wire_id) in index.packet_ids[start..end].iter().enumerate() {
+                emit(child as u32, wire_id);
             }
+            start = end;
         }
         Ok(results)
     }
@@ -265,7 +294,7 @@ impl MessageInspector {
                 .ok_or_else(|| JsError::new("Invalid packet message"))?;
             (m.id, std::borrow::Cow::Borrowed(m.payload.as_slice()))
         } else {
-            (c.id, c.payload(&self.file)?)
+            (c.id, self.file.payload(c)?)
         };
         self.payload_size = payload.len();
         let rows = match self.schema.descriptor(
