@@ -67,6 +67,11 @@ impl FieldTrace {
         self.collecting
     }
 
+    #[should_capture_entity_fields]
+    fn captures_target(&self, entity: &Entity) -> bool {
+        entity.handle() == self.handle
+    }
+
     #[on_field_update]
     fn track_field_updates(
         &mut self,
