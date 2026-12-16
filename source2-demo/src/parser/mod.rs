@@ -108,6 +108,8 @@ where
 
     pub(crate) prologue_completed: bool,
     pub(crate) skip_deltas: bool,
+    /// Tick of each full packet, recorded on the first jump.
+    pub(crate) full_packet_ticks: Option<Vec<u32>>,
 
     pub(crate) replay_info: CDemoFileInfo,
     pub(crate) last_tick: u32,
@@ -182,6 +184,7 @@ impl<'a> Parser<'a, SliceReader<'a>> {
 
             prologue_completed: false,
             skip_deltas: false,
+            full_packet_ticks: None,
 
             context: Context::new(replay_info.clone()),
 
@@ -279,6 +282,7 @@ where
 
             prologue_completed: false,
             skip_deltas: false,
+            full_packet_ticks: None,
 
             context: Context::new(replay_info.clone()),
 

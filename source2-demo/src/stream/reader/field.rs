@@ -32,9 +32,10 @@ impl FieldReader {
         state: &mut FieldState,
     ) {
         let count = self.read_paths(reader);
-        self.paths_buf[..count]
-            .iter_mut()
-            .for_each(|fp| state.set(fp, serializer.get_decoder(fp).decode(reader)));
+        self.paths_buf[..count].iter_mut().for_each(|fp| {
+            let (decoder, vector_length) = serializer.get_decoder(fp);
+            state.set(fp, decoder.decode(reader), vector_length);
+        });
     }
 
     #[cfg(feature = "entity-field-updates")]
@@ -47,9 +48,10 @@ impl FieldReader {
     ) {
         let count = self.read_paths(reader);
         for path in &self.paths_buf[..count] {
-            let value = serializer.get_decoder(path).decode(reader);
+            let (decoder, vector_length) = serializer.get_decoder(path);
+            let value = decoder.decode(reader);
             on_write(path, state, &value);
-            state.set(path, value);
+            state.set(path, value, vector_length);
         }
     }
 

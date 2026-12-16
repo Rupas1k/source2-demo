@@ -189,6 +189,10 @@ pub enum StringTableError {
     /// String table row not found at the given index
     #[error("String table entry not found for the given index {0} ({1})")]
     RowNotFoundByIndex(i32, String),
+
+    /// Instance baseline row has no value
+    #[error("Instance baseline has no value for the given key {0}")]
+    BaselineValueMissing(String),
 }
 
 /// Errors related to combat log operations (Dota 2 only).

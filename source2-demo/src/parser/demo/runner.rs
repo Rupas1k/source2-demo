@@ -149,13 +149,34 @@ where
     }
 
     fn jump_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
-        let fp_delta = if cfg!(feature = "deadlock") {
-            3600
-        } else {
-            1800
-        };
-
         let target_tick = min(target_tick, self.last_tick);
+
+        // Records the tick of every full packet on the first jump, reading
+        // command headers without decompressing payloads.
+        if self.full_packet_ticks.is_none() {
+            let position = self.reader.position();
+            self.reader.seek(16);
+            let mut full_packet_ticks = Vec::new();
+            while let Some(command) = read_raw_command(&mut self.reader)? {
+                if command.msg_type == EDemoCommands::DemStop {
+                    break;
+                }
+                if command.msg_type == EDemoCommands::DemFullPacket {
+                    full_packet_ticks.push(command.tick);
+                }
+            }
+            self.reader.seek(position);
+            self.full_packet_ticks = Some(full_packet_ticks);
+        }
+
+        // The last full packet at or before the target.
+        let target_full_packet_tick = self
+            .full_packet_ticks
+            .iter()
+            .flatten()
+            .copied()
+            .rev()
+            .find(|tick| *tick <= target_tick);
 
         if target_tick < self.context.tick {
             self.context.last_full_packet_tick = u32::MAX;
@@ -201,7 +222,8 @@ where
         let mut first_fp_checked = self.context.last_full_packet_tick != u32::MAX;
         let mut last_fp_checked = first_fp_checked
             && self.context.last_full_packet_tick < target_tick
-            && (target_tick - self.context.last_full_packet_tick) <= fp_delta;
+            && target_full_packet_tick
+                .is_none_or(|tick| tick <= self.context.last_full_packet_tick);
 
         while let Some(mut message) = self.reader.read_next_message()? {
             self.context.previous_tick = self.context.tick;
@@ -213,7 +235,8 @@ where
 
             let next_fp = self.context.last_full_packet_tick == u32::MAX
                 || self.context.last_full_packet_tick < target_tick
-                    && (target_tick - self.context.last_full_packet_tick) > fp_delta;
+                    && target_full_packet_tick
+                        .is_some_and(|tick| tick > self.context.last_full_packet_tick);
 
             if message.msg_type == EDemoCommands::DemFullPacket {
                 if next_fp && first_fp_checked {

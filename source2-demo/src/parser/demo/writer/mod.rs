@@ -37,6 +37,7 @@ struct FieldReplacement {
 
 struct DecodedEntityField {
     fp: FieldPath,
+    vector_length: bool,
     name: Rc<str>,
     value_start: usize,
     value_end: usize,
