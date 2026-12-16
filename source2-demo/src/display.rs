@@ -185,17 +185,17 @@ impl Display for GameEventList {
 
 impl Display for FieldType {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        let mut x = self.base.to_string();
+        f.write_str(&self.base)?;
         if let Some(generic) = &self.generic {
-            x = x + "< " + &generic.to_string() + " >";
+            write!(f, "< {generic} >")?;
         }
         if self.pointer {
-            x += "*";
+            f.write_str("*")?;
         }
         if self.count > 0 {
-            x = x + "[" + &self.count.to_string() + "]";
+            write!(f, "[{}]", self.count)?;
         }
-        write!(f, "{}", x)
+        Ok(())
     }
 }
 

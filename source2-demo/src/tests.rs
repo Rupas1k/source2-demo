@@ -363,6 +363,18 @@ fn normal_sign_bit_matches_reader_encoding() {
 }
 
 #[test]
+fn field_type_display_preserves_generic_pointer_and_array_syntax() {
+    use crate::entity::field::FieldType;
+
+    let ty = FieldType::new("CUtlVector<CHandle<CUnit>>[4]");
+    assert_eq!(ty.to_string(), "CUtlVector< CHandle< CUnit > >[4]");
+    assert_eq!(
+        FieldType::new("CBodyComponent").to_string(),
+        "CBodyComponent*"
+    );
+}
+
+#[test]
 fn quantized_scalar_and_vector_reuse_component_settings() {
     use crate::entity::field::{Decode, Encode, FieldDecoder, FieldProperties, FieldType, Skip};
 
