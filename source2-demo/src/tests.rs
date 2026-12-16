@@ -2610,6 +2610,20 @@ mod field_rewrite {
     }
 
     #[test]
+    fn missing_field_lookups_are_local_to_each_serializer() {
+        let a = test_class(["first", "target", "last"]);
+        let b = test_class(["other", "target", "last"]);
+        for name in ["other", "other", "missing", "other"] {
+            assert!(matches!(
+                a.serializer.get_path(name),
+                Err(crate::error::SerializerError::NoFieldPath(missing)) if missing == name
+            ));
+            assert_eq!(a.serializer.get_path("first").unwrap().as_slice(), &[0]);
+        }
+        assert_eq!(b.serializer.get_path("other").unwrap().as_slice(), &[0]);
+    }
+
+    #[test]
     fn filters_are_additive_and_preserve_unmatched_baseline_bits() {
         let mut replay = Vec::new();
         let mut writer = fixture(&mut replay);

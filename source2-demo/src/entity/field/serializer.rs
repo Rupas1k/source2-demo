@@ -1,7 +1,7 @@
 use crate::entity::field::*;
 use crate::error::SerializerError;
 use crate::HashMap;
-use std::cell::UnsafeCell;
+use std::cell::{RefCell, UnsafeCell};
 use std::rc::Rc;
 
 struct CacheCell<T>(UnsafeCell<T>);
@@ -20,6 +20,7 @@ impl<T> CacheCell<T> {
 #[derive(Clone)]
 pub(crate) struct Serializer {
     pub(crate) fields: Vec<Rc<Field>>,
+    last_miss: Rc<RefCell<Option<Box<str>>>>,
     fp_cache: Rc<CacheCell<HashMap<Box<str>, FieldPath>>>,
     name_cache: Rc<CacheCell<HashMap<FieldPath, Rc<str>>>>,
 }
@@ -28,6 +29,7 @@ impl Default for Serializer {
     fn default() -> Self {
         Self {
             fields: Vec::new(),
+            last_miss: Rc::default(),
             fp_cache: Rc::new(CacheCell::new(HashMap::default())),
             name_cache: Rc::new(CacheCell::new(HashMap::default())),
         }
@@ -151,6 +153,9 @@ impl Serializer {
             return Ok(fp);
         }
 
+        if self.last_miss.borrow().as_deref() == Some(name) {
+            return Err(SerializerError::NoFieldPath(name.to_string()));
+        }
         let mut current_serializer = self;
         let mut fp = FieldPath::default();
         let mut offset = 0;
@@ -190,6 +195,7 @@ impl Serializer {
                     }
                 }
             }
+            self.last_miss.replace(Some(name.into()));
             return Err(SerializerError::NoFieldPath(name.to_string()));
         }
 
