@@ -12,6 +12,7 @@ use source2_demo::proto::CDemoFileHeader;
 use source2_demo::reader::{packet_data, packet_messages, Command, RawPacketMessage};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::OnceLock;
 use wasm_bindgen::prelude::*;
 
 #[derive(Serialize)]
@@ -166,6 +167,26 @@ impl MessageInspector {
             self.fired_events = Some(events::index(&self.file, &self.commands)?);
         }
         Ok(serde_json::to_string(&self.fired_events)?)
+    }
+
+    fn message_payload(
+        &self,
+        command: usize,
+        child: Option<usize>,
+    ) -> Result<(u32, std::borrow::Cow<'_, [u8]>), JsError> {
+        let c = self
+            .commands
+            .get(command)
+            .ok_or_else(|| JsError::new("Invalid demo command"))?;
+        if let Some(i) = child {
+            let m = self
+                .packets
+                .get(&command)
+                .and_then(|p| p.get(i))
+                .ok_or_else(|| JsError::new("Invalid packet message"))?;
+            return Ok((m.id, std::borrow::Cow::Borrowed(m.payload.as_slice())));
+        }
+        Ok((c.id, self.file.payload(c)?))
     }
 
     #[wasm_bindgen(js_name = "commandIds")]
@@ -328,37 +349,104 @@ impl MessageInspector {
         self.payload_size
     }
 
-    pub fn inspect(&mut self, command: usize, child: Option<usize>) -> Result<String, JsError> {
-        self.payload_size = 0;
-        let c = self
+    /// Decompressed command payload, or the stored Snappy bytes when `stored` is set.
+    /// Packet messages ignore `stored`: they are already the inner protobuf bytes.
+    #[wasm_bindgen(js_name = "payloadBytes")]
+    pub fn payload_bytes(
+        &self,
+        command: usize,
+        child: Option<usize>,
+        stored: bool,
+    ) -> Result<Vec<u8>, JsError> {
+        if stored && child.is_none() {
+            let info = self
+                .commands
+                .get(command)
+                .cloned()
+                .ok_or_else(|| JsError::new("Invalid demo command"))?;
+            if info.compressed {
+                return Ok(self.file.stored(&info)?);
+            }
+        }
+        Ok(self.message_payload(command, child)?.1.into_owned())
+    }
+
+    /// Where the shown payload lives in the replay.
+    /// Packet messages omit the file range: it belongs to the outer command.
+    #[wasm_bindgen(js_name = "payloadInfo")]
+    pub fn payload_info(&self, command: usize, child: Option<usize>) -> Result<String, JsError> {
+        if child.is_some() {
+            let len = self.message_payload(command, child)?.1.len();
+            return Ok(serde_json::to_string(&PayloadInfo {
+                compressed: false,
+                file_offset: None,
+                stored_length: None,
+                decompressed_length: len,
+            })?);
+        }
+        let info = self
             .commands
             .get(command)
+            .cloned()
             .ok_or_else(|| JsError::new("Invalid demo command"))?;
-        let (id, payload) = if let Some(i) = child {
-            let m = self
-                .packets
-                .get(&command)
-                .and_then(|p| p.get(i))
-                .ok_or_else(|| JsError::new("Invalid packet message"))?;
-            (m.id, std::borrow::Cow::Borrowed(m.payload.as_slice()))
+        let decompressed_length = if info.compressed {
+            self.file.payload(&info)?.len()
         } else {
-            (c.id, self.file.payload(c)?)
+            info.range.len()
         };
-        self.payload_size = payload.len();
-        let rows = match self.schema.descriptor(
-            if child.is_none() {
-                MessageFamily::Command
-            } else {
-                MessageFamily::Packet
-            },
-            id,
-        ) {
-            Some(desc) => match DynamicMessage::decode(desc, payload.as_ref()) {
-                Ok(message) => fields::fields(&message),
-                Err(_) => vec![fields::Field::bytes("Undecoded payload", payload.len())],
-            },
-            None => vec![fields::Field::bytes("Payload", payload.len())],
+        Ok(serde_json::to_string(&PayloadInfo {
+            compressed: info.compressed,
+            file_offset: Some(info.range.start),
+            stored_length: Some(info.range.len()),
+            decompressed_length,
+        })?)
+    }
+
+    pub fn inspect(&mut self, command: usize, child: Option<usize>) -> Result<String, JsError> {
+        let (rows, len) = {
+            let (id, payload) = self.message_payload(command, child)?;
+            let rows = match self.schema.descriptor(
+                if child.is_none() {
+                    MessageFamily::Command
+                } else {
+                    MessageFamily::Packet
+                },
+                id,
+            ) {
+                Some(desc) => match DynamicMessage::decode(desc, payload.as_ref()) {
+                    Ok(message) => fields::fields_in(&message, payload.as_ref()),
+                    Err(_) => {
+                        vec![fields::Field::bytes("Undecoded payload", payload.len())
+                            .at(0, payload.len())]
+                    }
+                },
+                None => vec![fields::Field::bytes("Payload", payload.len()).at(0, payload.len())],
+            };
+            (rows, payload.len())
         };
+        self.payload_size = len;
         Ok(serde_json::to_string(&rows)?)
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PayloadInfo {
+    compressed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_offset: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stored_length: Option<usize>,
+    decompressed_length: usize,
+}
+
+pub(crate) fn userinfo_fields(bytes: &[u8]) -> Option<Vec<fields::Field>> {
+    let descriptor = common_schema().message("CMsgPlayerInfo")?;
+    let message = DynamicMessage::decode(descriptor, bytes).ok()?;
+    Some(fields::fields_in(&message, bytes))
+}
+
+fn common_schema() -> &'static MessageSchema {
+    static SCHEMA: OnceLock<MessageSchema> = OnceLock::new();
+    SCHEMA.get_or_init(|| MessageSchema::new("").expect("embedded common protobuf descriptors"))
 }

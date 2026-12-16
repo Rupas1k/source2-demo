@@ -134,6 +134,29 @@ impl ReplayFile {
                 .map(std::borrow::Cow::Owned),
         }
     }
+
+    /// Payload bytes as stored in the replay, without Snappy decompression.
+    pub(crate) fn stored(
+        &self,
+        command: &source2_demo::reader::Command,
+    ) -> Result<Vec<u8>, source2_demo::error::ParserError> {
+        match self {
+            Self::Bytes(bytes) => bytes
+                .get(command.range.clone())
+                .map(|data| data.to_vec())
+                .ok_or(source2_demo::error::ParserError::InvalidFrame(
+                    "command range outside replay",
+                )),
+            Self::Worker { .. } => {
+                use std::io::{Read, Seek, SeekFrom};
+                let mut reader = self.reader();
+                reader.seek(SeekFrom::Start(command.range.start as u64))?;
+                let mut data = vec![0; command.range.len()];
+                reader.read_exact(&mut data)?;
+                Ok(data)
+            }
+        }
+    }
 }
 
 pub(crate) struct ReplayReader<'a> {

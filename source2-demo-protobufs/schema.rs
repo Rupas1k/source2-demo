@@ -101,4 +101,9 @@ impl MessageSchema {
         };
         self.pool.get_message_by_name(name)
     }
+
+    /// Descriptor for a message name in this game's pool, such as `CMsgPlayerInfo`.
+    pub fn message(&self, name: &str) -> Option<MessageDescriptor> {
+        self.pool.get_message_by_name(name)
+    }
 }

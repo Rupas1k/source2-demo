@@ -6,8 +6,35 @@ export interface Field {
   name: string;
   kind: string;
   value: string;
+  offset?: number;
+  length?: number;
   children?: Field[];
   openByDefault?: boolean;
+}
+
+export interface ByteSpan {
+  offset: number;
+  length: number;
+}
+
+export function fieldPathAt(fields: Field[], offset: number) {
+  let found: string | undefined;
+  const visit = (list: Field[], parent?: string) => {
+    for (const field of list) {
+      const path = fieldPath(field.name, parent);
+      if (
+        field.offset !== undefined &&
+        field.length !== undefined &&
+        offset >= field.offset &&
+        offset < field.offset + field.length
+      ) {
+        found = path;
+        if (field.children) visit(field.children, path);
+      }
+    }
+  };
+  visit(fields);
+  return found;
 }
 
 function fieldPath(name: string, parent?: string) {
@@ -80,11 +107,13 @@ function FieldRow({
   depth,
   path,
   expansion,
+  onShowBytes,
 }: {
   field: Field;
   depth: number;
   path: string;
   expansion: FieldExpansion;
+  onShowBytes?: (span?: ByteSpan) => void;
 }) {
   const [filterOverride, setFilterOverride] = useState<boolean>();
   const open =
@@ -132,7 +161,29 @@ function FieldRow({
           {field.kind}
         </span>
         <span className="field-value" title={field.value || undefined}>
-          {field.value}
+          {field.value &&
+          onShowBytes &&
+          (field.offset !== undefined || field.kind === "bytes") ? (
+            <button
+              type="button"
+              title={
+                field.offset !== undefined
+                  ? "Show this field in the payload"
+                  : "Show payload bytes"
+              }
+              onClick={() =>
+                onShowBytes(
+                  field.offset !== undefined && field.length !== undefined
+                    ? { offset: field.offset, length: field.length }
+                    : undefined,
+                )
+              }
+            >
+              {field.value}
+            </button>
+          ) : (
+            field.value
+          )}
         </span>
       </div>
       {open && field.children && (
@@ -141,6 +192,7 @@ function FieldRow({
           depth={depth + 1}
           parentPath={path}
           expansion={expansion}
+          onShowBytes={onShowBytes}
         />
       )}
     </>
@@ -152,11 +204,13 @@ export function FieldRows({
   depth = 0,
   parentPath,
   expansion,
+  onShowBytes,
 }: {
   fields: Field[];
   depth?: number;
   parentPath?: string;
   expansion: FieldExpansion;
+  onShowBytes?: (span?: ByteSpan) => void;
 }) {
   const [limit, setLimit] = useState(128);
   return (
@@ -170,6 +224,7 @@ export function FieldRows({
             depth={depth}
             expansion={expansion}
             path={path}
+            onShowBytes={onShowBytes}
           />
         );
       })}
