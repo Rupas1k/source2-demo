@@ -22,7 +22,10 @@ struct EventField {
     value: String,
 }
 
-pub fn index(file: &[u8], commands: &[Command]) -> Result<Vec<FiredEvent>, ParserError> {
+pub fn index(
+    file: &crate::input::ReplayFile,
+    commands: &[Command],
+) -> Result<Vec<FiredEvent>, ParserError> {
     let mut definitions = HashMap::new();
     let mut events = Vec::new();
     for (ordinal, command) in commands
@@ -30,7 +33,7 @@ pub fn index(file: &[u8], commands: &[Command]) -> Result<Vec<FiredEvent>, Parse
         .enumerate()
         .filter(|(_, command)| command.is_packet())
     {
-        let payload = command.payload(file)?;
+        let payload = file.payload(command)?;
         let Some(data) = packet_data(command.id, &payload)? else {
             continue;
         };

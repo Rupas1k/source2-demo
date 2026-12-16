@@ -25,8 +25,8 @@ export function useReplayActivity(query: ActivityQuery, label: string) {
           ? ({ view, classId } as const)
           : ({ view, table, row } as const);
     void requestReplayActivity(file, request)
-      .then((points) => {
-        if (!cancelled) setActivity(view, { label, points });
+      .then((index) => {
+        if (!cancelled) setActivity(view, { label, index });
       })
       .catch(() => {
         // Leave the standard timeline available if activity indexing fails.

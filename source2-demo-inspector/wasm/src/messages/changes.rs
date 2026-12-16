@@ -194,7 +194,11 @@ impl StringTableChanges {
     }
 }
 
-pub fn changes(file: &[u8], command: usize, child: usize) -> Result<Vec<EntityChange>, String> {
+pub fn changes(
+    file: &crate::input::ReplayFile,
+    command: usize,
+    child: usize,
+) -> Result<Vec<EntityChange>, String> {
     let state = inspect(
         file,
         EntityChanges {
@@ -207,7 +211,11 @@ pub fn changes(file: &[u8], command: usize, child: usize) -> Result<Vec<EntityCh
     Ok(state.changes)
 }
 
-pub fn table_changes(file: &[u8], command: usize, child: usize) -> Result<TableChange, String> {
+pub fn table_changes(
+    file: &crate::input::ReplayFile,
+    command: usize,
+    child: usize,
+) -> Result<TableChange, String> {
     let state = inspect(
         file,
         StringTableChanges {
@@ -223,12 +231,12 @@ pub fn table_changes(file: &[u8], command: usize, child: usize) -> Result<TableC
 }
 
 fn inspect<T: Observer + Default>(
-    file: &[u8],
+    file: &crate::input::ReplayFile,
     observer: T,
     packet: impl FnOnce(&T) -> &PacketTarget,
     unavailable: &str,
 ) -> Result<T, String> {
-    let mut parser = Parser::from_slice(file).map_err(|error| error.to_string())?;
+    let mut parser = Parser::from_reader(file.reader()).map_err(|error| error.to_string())?;
     let observer = parser.add_observer(observer);
     let result = parser.run_to_end();
     let mut state = observer.borrow_mut();

@@ -118,6 +118,10 @@ pub enum ClassError {
     /// Class not found for the given name
     #[error("Class not found for the given name {0}")]
     ClassNotFoundByName(String),
+
+    /// No serializer was received for the given class name
+    #[error("Serializer not found for the given class name {0}")]
+    SerializerNotFound(String),
 }
 
 /// Errors related to entity operations.
