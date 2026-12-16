@@ -805,6 +805,25 @@ impl Observer for DemoLifecycleObserver {
 }
 
 #[test]
+fn failed_jump_restores_observers_and_delta_processing() {
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemFullPacket, 5, vec![0xff]),
+            (EDemoCommands::DemStop, 20, Vec::new()),
+        ],
+    );
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.register_observer::<DemoLifecycleObserver>();
+
+    assert!(parser.jump_to_tick(10).is_err());
+    assert!(!parser.skip_deltas);
+    parser.run_to_end().unwrap();
+    assert_eq!(observer.borrow().stops, 1);
+}
+
+#[test]
 fn parser_jump_to_zero_keeps_first_gameplay_tick_available() {
     let replay = replay_with_playback_ticks(
         20,

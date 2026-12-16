@@ -166,27 +166,31 @@ where
 
         self.prologue()?;
 
+        let observers = mem::take(&mut self.observers);
+        let result = self.seek_to_tick(target_tick);
+        self.skip_deltas = false;
+        self.observers = observers;
+        result
+    }
+}
+
+impl<R: BitsReader + MessageReader> Parser<'_, R> {
+    fn seek_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
         if target_tick == 0 {
-            // The header and sign-on commands can precede the first gameplay tick.
             self.context.tick = 0;
             self.context.previous_tick = 0;
-            let observers = mem::take(&mut self.observers);
-            let result = (|| {
-                loop {
-                    let position = self.reader.position();
-                    let Some(message) = self.reader.read_next_message()? else {
-                        break;
-                    };
-                    if (message.tick as i32) > 0 {
-                        self.reader.seek(position);
-                        break;
-                    }
-                    self.on_demo_command(message.msg_type, message.buf.as_slice())?;
+            loop {
+                let position = self.reader.position();
+                let Some(message) = self.reader.read_next_message()? else {
+                    break;
+                };
+                if (message.tick as i32) > 0 {
+                    self.reader.seek(position);
+                    break;
                 }
-                Ok(())
-            })();
-            self.observers = observers;
-            return result;
+                self.on_demo_command(message.msg_type, message.buf.as_slice())?;
+            }
+            return Ok(());
         }
 
         let target_full_packet_tick = self
@@ -194,7 +198,6 @@ where
             .at_or_before(&mut self.reader, target_tick);
 
         self.skip_deltas = true;
-        let observers = mem::take(&mut self.observers);
 
         let mut first_fp_checked = self.context.last_full_packet_tick != u32::MAX;
         let mut last_fp_checked = first_fp_checked
@@ -244,9 +247,6 @@ where
                 break;
             }
         }
-
-        self.skip_deltas = false;
-        self.observers = observers;
 
         Ok(())
     }
