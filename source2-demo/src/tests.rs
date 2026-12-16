@@ -52,6 +52,14 @@ impl CitadelCombatObserver {
 }
 
 #[cfg(feature = "deadlock")]
+fn citadel_server_info() -> Vec<u8> {
+    let mut server_info = CSvcMsgServerInfo::default();
+    server_info.max_classes = Some(128);
+    server_info.game_dir = Some("/opt/srcds/deadlock/citadel_v7777/citadel".to_string());
+    server_info.encode_to_vec()
+}
+
+#[cfg(feature = "deadlock")]
 #[test]
 fn citadel_combat_log_waits_for_name_table() {
     let entry = crate::proto::CMsgCitadelCombatLogEntry {
@@ -61,16 +69,20 @@ fn citadel_combat_log_waits_for_name_table() {
     };
 
     let payload = entry.encode_to_vec();
+    let server_info = citadel_server_info();
     let replay = replay_with_playback_ticks(
         20,
         &[
             (
                 EDemoCommands::DemPacket,
                 1,
-                demo_packet_payload(&[(
-                    CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
-                    &payload,
-                )]),
+                demo_packet_payload(&[
+                    (SvcMessages::SvcServerInfo as i32, &server_info),
+                    (
+                        CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
+                        &payload,
+                    ),
+                ]),
             ),
             (EDemoCommands::DemSyncTick, 2, sync_payload()),
             (EDemoCommands::DemSyncTick, 3, sync_payload()),
@@ -93,16 +105,20 @@ fn citadel_combat_log_dispatches_at_tick_end_with_names() {
         ..Default::default()
     };
     let payload = entry.encode_to_vec();
+    let server_info = citadel_server_info();
     let replay = replay_with_playback_ticks(
         20,
         &[
             (
                 EDemoCommands::DemPacket,
                 1,
-                demo_packet_payload(&[(
-                    CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
-                    &payload,
-                )]),
+                demo_packet_payload(&[
+                    (SvcMessages::SvcServerInfo as i32, &server_info),
+                    (
+                        CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
+                        &payload,
+                    ),
+                ]),
             ),
             (EDemoCommands::DemSyncTick, 2, sync_payload()),
             (EDemoCommands::DemSyncTick, 3, sync_payload()),
@@ -496,6 +512,48 @@ fn indexes_unknown_and_compressed_commands_without_decoding() {
     assert!(indexed[1].read_payload(&mut input).is_err());
     assert_eq!(indexed[0].read_payload(&mut input).unwrap(), [42]);
     assert!(crate::reader::commands_from_reader(Cursor::new(&file[..23])).is_err());
+}
+
+#[test]
+fn full_packet_index_skips_payloads_and_restores_reader_position() {
+    fn check(mut reader: impl crate::stream::reader::MessageReader, offsets: &[usize]) {
+        reader.seek_command(16).unwrap();
+        let mut index = crate::stream::reader::FullPacketIndex::default();
+        for (target, expected) in [(2, 0..0), (3, 0..1), (3842, 0..1), (6000, 0..2), (3, 0..1)] {
+            assert_eq!(index.before(&mut reader, target).unwrap(), expected);
+            assert_eq!(reader.command_position(), 16);
+        }
+        assert_eq!(index.offset(0), offsets[0]);
+        assert_eq!(index.offset(1), offsets[1]);
+        reader.seek_command(offsets[1]).unwrap();
+        assert_eq!(index.before(&mut reader, 4000).unwrap(), 1..2);
+        assert_eq!(reader.command_position(), offsets[1]);
+        assert_eq!(
+            reader.next_header().unwrap().unwrap().id,
+            EDemoCommands::DemFullPacket as u32
+        );
+    }
+
+    let mut offsets = Vec::new();
+    let mut file = vec![0; 16];
+    for (kind, tick, size, compressed) in [
+        (EDemoCommands::DemPacket, 0, 70000, false),
+        (EDemoCommands::DemFullPacket, 2, 1024, true),
+        (EDemoCommands::DemFullPacket, 3842, 1, false),
+        (EDemoCommands::DemStop, 4000, 0, false),
+        (EDemoCommands::DemFullPacket, 5000, 1, false),
+    ] {
+        if kind == EDemoCommands::DemFullPacket {
+            offsets.push(file.len());
+        }
+        write_demo_message_with_compression(&mut file, kind, tick, &vec![7; size], compressed)
+            .unwrap();
+    }
+    check(SliceReader::new(&file), &offsets);
+    check(
+        crate::reader::SeekableReader::new(Cursor::new(file)).unwrap(),
+        &offsets,
+    );
 }
 
 #[test]
@@ -906,6 +964,76 @@ impl Observer for DemoLifecycleObserver {
 }
 
 #[test]
+fn failed_jump_restores_observers_and_delta_processing() {
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemFullPacket, 5, vec![0xff]),
+            (EDemoCommands::DemStop, 20, Vec::new()),
+        ],
+    );
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.register_observer::<DemoLifecycleObserver>();
+
+    assert!(parser.jump_to_tick(10).is_err());
+    assert!(!parser.skip_deltas);
+    parser.run_to_end().unwrap();
+    assert_eq!(observer.borrow().stops, 1);
+}
+
+#[test]
+fn jump_processes_the_regular_packet_before_a_same_tick_snapshot() {
+    let packet = |tick| {
+        let tick = CNetMsgTick {
+            tick: Some(tick),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        CDemoPacket {
+            data: Some(packet_data(&[(NetMessages::NetTick as i32, &tick)])),
+        }
+    };
+    let snapshot = |tick| {
+        crate::proto::CDemoFullPacket {
+            string_table: None,
+            packet: Some(packet(tick)),
+        }
+        .encode_to_vec()
+    };
+    let replay = replay_with_playback_ticks(
+        30,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemFullPacket, 2, snapshot(102)),
+            (EDemoCommands::DemPacket, 5, packet(105).encode_to_vec()),
+            (EDemoCommands::DemPacket, 10, packet(110).encode_to_vec()),
+            (EDemoCommands::DemFullPacket, 10, snapshot(110)),
+            (EDemoCommands::DemPacket, 15, packet(115).encode_to_vec()),
+            (EDemoCommands::DemStop, 30, Vec::new()),
+        ],
+    );
+    let mut linear = Parser::from_reader(Cursor::new(&replay)).unwrap();
+    linear.run_to_tick(10).unwrap();
+    assert_eq!(linear.context().net_tick(), 110);
+
+    for start in [None, Some(5), Some(15)] {
+        let mut parser = Parser::from_reader(Cursor::new(&replay)).unwrap();
+        if let Some(tick) = start {
+            parser.jump_to_tick(tick).unwrap();
+            assert_eq!(parser.context().net_tick(), tick + 100);
+        }
+        parser.jump_to_tick(10).unwrap();
+        assert_eq!(parser.context().net_tick(), linear.context().net_tick());
+        assert_eq!(parser.replay_position(), linear.replay_position());
+        parser.jump_to_tick(10).unwrap();
+        assert_eq!(parser.replay_position(), linear.replay_position());
+        parser.run_to_tick(15).unwrap();
+        assert_eq!(parser.context().net_tick(), 115);
+    }
+}
+
+#[test]
 fn parser_jump_to_zero_keeps_first_gameplay_tick_available() {
     let replay = replay_with_playback_ticks(
         20,
@@ -1024,7 +1152,12 @@ impl Observer for PacketDispatchObserver {
     ) -> ObserverResult {
         self.svc_messages.push(msg_type);
         if msg_type == SvcMessages::SvcServerInfo {
-            assert_eq!(ctx.game_build(), 7777);
+            let expected_build = if cfg!(any(feature = "dota", feature = "deadlock")) {
+                7777
+            } else {
+                0
+            };
+            assert_eq!(ctx.game_build(), expected_build);
         }
         Ok(())
     }
@@ -1054,9 +1187,9 @@ impl Observer for PacketDispatchObserver {
 #[test]
 fn parser_dispatches_packet_net_svc_base_and_dota_messages() {
     let game_dir = if cfg!(feature = "dota") {
-        "dota_v7777/game"
+        "/opt/srcds/dota/dota_v7777/dota"
     } else if cfg!(feature = "deadlock") {
-        "citadel_v7777/game"
+        "/opt/srcds/deadlock/citadel_v7777/citadel"
     } else {
         "unknown7777/game"
     };
@@ -2242,14 +2375,14 @@ fn batched_field_writes_preserve_baseline_and_apply_in_order() {
     let mut nested = child;
     nested.push(7);
     let mut baseline = FieldState::default();
-    baseline.set(&root, FieldValue::Boolean(true));
-    baseline.set(&child, FieldValue::String("original".into()));
+    baseline.set(&root, FieldValue::Boolean(true), false);
+    baseline.set(&child, FieldValue::String("original".into()), false);
     let mut entity = baseline.clone();
     let mut n = 0;
     entity.set_fields(&[], |_| unreachable!());
     entity.set_fields(&[child, nested, root, child], |_| {
         n += 1;
-        FieldValue::Signed32(n)
+        (FieldValue::Signed32(n), false)
     });
     assert_eq!(entity.get_value(&root), Some(&FieldValue::Signed32(3)));
     assert_eq!(entity.get_value(&child), Some(&FieldValue::Signed32(4)));
@@ -2269,13 +2402,13 @@ fn captured_writes_observe_each_previous_value_without_changing_the_baseline() {
     path.inc_curr(1);
     path.push(3);
     let mut baseline = FieldState::default();
-    baseline.set(&path, FieldValue::String("original".into()));
+    baseline.set(&path, FieldValue::String("original".into()), false);
     let mut entity = baseline.clone();
     let mut writes = Vec::new();
     let mut values = ["first", "second"].into_iter();
     entity.set_fields_with(
         &[path, path],
-        |_| FieldValue::String(values.next().unwrap().into()),
+        |_| (FieldValue::String(values.next().unwrap().into()), false),
         |_, previous, value| writes.push((previous.take(), value.clone())),
     );
     assert_eq!(writes[0].0.as_ref(), baseline.get_value(&path));
@@ -2320,38 +2453,38 @@ fn field_decoder_distinguishes_container_and_element_paths() {
     path.inc_curr(1);
     assert!(matches!(
         serializer.get_decoder(&path),
-        FieldDecoder::Boolean
+        (&FieldDecoder::Boolean, false)
     ));
     path.push(0);
     assert!(matches!(
         serializer.get_decoder(&path),
-        FieldDecoder::Unsigned32
+        (&FieldDecoder::Unsigned32, true)
     ));
     path.push(2);
     assert!(matches!(
         serializer.get_decoder(&path),
-        FieldDecoder::Signed32
+        (&FieldDecoder::Signed32, false)
     ));
     path.pop(2);
     path.inc_curr(1);
     assert!(matches!(
         serializer.get_decoder(&path),
-        FieldDecoder::Signed16
+        (&FieldDecoder::Signed16, true)
     ));
     path.push(12);
     assert!(matches!(
         serializer.get_decoder(&path),
-        FieldDecoder::Signed16
+        (&FieldDecoder::Signed16, false)
     ));
     path.push(0);
     assert!(matches!(
         serializer.get_decoder(&path),
-        FieldDecoder::Unsigned32
+        (&FieldDecoder::Unsigned32, true)
     ));
     path.push(3);
     assert!(matches!(
         serializer.get_decoder(&path),
-        FieldDecoder::Signed32
+        (&FieldDecoder::Signed32, false)
     ));
 }
 

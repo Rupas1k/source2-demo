@@ -32,16 +32,23 @@ impl FieldState {
         Some(state)
     }
 
+    /// Sets the value at the path. Writing the length of a vector also drops
+    /// the elements past the new length.
     #[inline]
-    pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue) {
-        *Self::slot(self.children.make_mut(), fp) = Some(v);
+    pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue, vector_length: bool) {
+        let length = vector_length.then(|| v.u32() as usize);
+        let node = Self::node(self.children.make_mut(), fp);
+        node.value = Some(v);
+        if let Some(length) = length {
+            node.children.truncate(length);
+        }
     }
 
     #[inline]
     pub(crate) fn set_fields(
         &mut self,
         paths: &[FieldPath],
-        decode: impl FnMut(&FieldPath) -> FieldValue,
+        decode: impl FnMut(&FieldPath) -> (FieldValue, bool),
     ) {
         self.set_fields_with(paths, decode, |_, _, _| {});
     }
@@ -50,7 +57,7 @@ impl FieldState {
     pub(crate) fn set_fields_with(
         &mut self,
         paths: &[FieldPath],
-        mut decode: impl FnMut(&FieldPath) -> FieldValue,
+        mut decode: impl FnMut(&FieldPath) -> (FieldValue, bool),
         mut on_write: impl FnMut(&FieldPath, &mut Option<FieldValue>, &FieldValue),
     ) {
         if paths.is_empty() {
@@ -59,20 +66,24 @@ impl FieldState {
         // Detach a shared baseline only once for the entire update.
         let children = self.children.make_mut();
         for fp in paths {
-            let value = decode(fp);
-            let slot = Self::slot(children, fp);
-            on_write(fp, slot, &value);
-            *slot = Some(value);
+            let (value, vector_length) = decode(fp);
+            let node = Self::node(children, fp);
+            on_write(fp, &mut node.value, &value);
+            let length = vector_length.then(|| value.u32() as usize);
+            node.value = Some(value);
+            if let Some(length) = length {
+                node.children.truncate(length);
+            }
         }
     }
 
     #[inline]
-    fn slot<'a>(children: &'a mut Vec<Self>, fp: &FieldPath) -> &'a mut Option<FieldValue> {
+    fn node<'a>(children: &'a mut Vec<Self>, fp: &FieldPath) -> &'a mut Self {
         let mut node = Self::child_mut(children, fp.path[0] as usize);
         for i in 1..=fp.last_index() {
             node = Self::child_mut(node.children.make_mut(), fp.path[i] as usize);
         }
-        &mut node.value
+        node
     }
 
     #[inline]
@@ -101,5 +112,20 @@ impl FieldChildren {
     #[inline]
     fn make_mut(&mut self) -> &mut Vec<FieldState> {
         Rc::make_mut(self.shared.get_or_insert_with(|| Rc::new(Vec::new())))
+    }
+
+    #[inline]
+    fn truncate(&mut self, length: usize) {
+        if length >= self.as_slice().len() {
+            return;
+        }
+
+        // Dropping the reference avoids copying children shared with a baseline.
+        if length == 0 {
+            self.shared = None;
+            return;
+        }
+
+        self.make_mut().truncate(length);
     }
 }

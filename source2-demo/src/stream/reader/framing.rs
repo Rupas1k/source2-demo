@@ -83,6 +83,85 @@ impl CommandHeader {
     }
 }
 
+struct FullPacket {
+    tick: u32,
+    offset: usize,
+}
+
+pub(crate) struct FullPacketIndex {
+    packets: Vec<FullPacket>,
+    next_offset: Option<usize>,
+}
+
+impl Default for FullPacketIndex {
+    fn default() -> Self {
+        Self {
+            packets: Vec::new(),
+            next_offset: Some(16),
+        }
+    }
+}
+
+impl FullPacketIndex {
+    pub(crate) fn offset(&self, index: usize) -> usize {
+        self.packets[index].offset
+    }
+
+    pub(crate) fn before(
+        &mut self,
+        reader: &mut impl MessageReader,
+        target: u32,
+    ) -> Result<Range<usize>, ParserError> {
+        let position = reader.command_position();
+        if self
+            .packets
+            .last()
+            .is_none_or(|packet| packet.tick < target)
+        {
+            if let Some(offset) = self.next_offset.take() {
+                reader.seek_command(offset)?;
+                self.scan_until(reader, target)?;
+                reader.seek_command(position)?;
+            }
+        }
+        let end = self.packets.partition_point(|packet| packet.tick < target);
+        let start = self.packets[..end].partition_point(|packet| packet.offset < position);
+        Ok(start..end)
+    }
+
+    fn scan_until(
+        &mut self,
+        reader: &mut impl MessageReader,
+        target: u32,
+    ) -> Result<(), ParserError> {
+        loop {
+            let offset = reader.command_position();
+            let Some(header) = reader.next_header()? else {
+                break;
+            };
+            if header.id == EDemoCommands::DemStop as u32 {
+                break;
+            }
+            let end = reader
+                .command_position()
+                .checked_add(header.size as usize)
+                .ok_or(ParserError::InvalidFrame("truncated demo command"))?;
+            if header.id == EDemoCommands::DemFullPacket as u32 {
+                self.packets.push(FullPacket {
+                    tick: header.tick,
+                    offset,
+                });
+                if header.tick >= target {
+                    self.next_offset = Some(end);
+                    break;
+                }
+            }
+            reader.seek_command(end)?;
+        }
+        Ok(())
+    }
+}
+
 /// Index the commands of a correctly encoded seekable replay.
 pub fn commands_from_reader(mut stream: impl Read + Seek) -> Result<Vec<Command>, ParserError> {
     let len = usize::try_from(stream.seek(SeekFrom::End(0))?)

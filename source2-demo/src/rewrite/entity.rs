@@ -74,18 +74,19 @@ impl EntityRewriteState {
         self.decoded_fields.clear();
         let cache = Self::class_cache(&mut self.filter_cache, class);
         entity.state.set_fields(&self.rewrite_paths, |fp| {
-            let decoder = class.serializer.get_decoder(fp);
+            let (decoder, vector_length) = class.serializer.get_decoder(fp);
             let value_start = bit_position(reader);
             let value = decoder.decode(reader);
             if let Some(name) = cache.matching_name(&self.filters, fp) {
                 self.decoded_fields.push(DecodedEntityField {
                     fp: *fp,
+                    vector_length,
                     name,
                     value_start,
                     value_end: bit_position(reader),
                 });
             }
-            value
+            (value, vector_length)
         });
     }
 }
@@ -130,13 +131,9 @@ where
 
             let cmd = reader.read_bits(2);
 
-            if cmd == 1 {
-                continue;
-            }
-
             match EntityEvents::from_cmd(cmd) {
                 EntityEvents::Created => {
-                    self.rewrite_entity_created(&mut reader, index);
+                    self.rewrite_entity_created(&mut reader, index)?;
                 }
                 EntityEvents::Updated => {
                     self.rewrite_entity_updated(&mut reader, index);
@@ -162,10 +159,8 @@ where
                 replacement.value_start - copy_start,
                 &mut writer,
             )?;
-            replacement
-                .serializer
-                .get_decoder(&replacement.fp)
-                .encode(&mut writer, &replacement.value)?;
+            let (decoder, _) = replacement.serializer.get_decoder(&replacement.fp);
+            decoder.encode(&mut writer, &replacement.value)?;
             copy_start = replacement.value_end;
         }
         self.entity_rewrite.replacements = replacements;
@@ -180,7 +175,11 @@ where
         Ok((out, true))
     }
 
-    fn rewrite_entity_created(&mut self, reader: &mut SliceReader<'_>, index: usize) {
+    fn rewrite_entity_created(
+        &mut self,
+        reader: &mut SliceReader<'_>,
+        index: usize,
+    ) -> Result<(), ParserError> {
         let class_id = reader.read_bits(self.parser.context.classes.class_id_size) as i32;
 
         let serial = reader.read_bits(17);
@@ -191,7 +190,7 @@ where
             .parser
             .context
             .classes
-            .get_by_id_rc(class_id as usize)
+            .get_by_id_rc(class_id as usize)?
             .clone();
 
         let state = self.entity_baseline_state(class_id, &class.serializer);
@@ -199,6 +198,7 @@ where
 
         self.rewrite_fields(reader, EntityEvents::Created, &mut entity);
         self.parser.context.entities.entities_vec[index] = entity;
+        Ok(())
     }
 
     fn rewrite_entity_updated(&mut self, reader: &mut SliceReader<'_>, index: usize) {
@@ -232,12 +232,14 @@ where
             let paths = &self.entity_rewrite.rewrite_paths;
             let serializer = &entity.class.serializer;
             if track {
-                entity
-                    .state
-                    .set_fields(paths, |fp| serializer.get_decoder(fp).decode(reader));
+                entity.state.set_fields(paths, |fp| {
+                    let (decoder, vector_length) = serializer.get_decoder(fp);
+                    (decoder.decode(reader), vector_length)
+                });
             } else {
                 for fp in paths {
-                    serializer.get_decoder(fp).skip(reader);
+                    let (decoder, _) = serializer.get_decoder(fp);
+                    decoder.skip(reader);
                 }
                 entity.state = FieldState::default();
             }
@@ -247,7 +249,7 @@ where
         if !track {
             for i in 0..self.entity_rewrite.rewrite_paths.len() {
                 let fp = self.entity_rewrite.rewrite_paths[i];
-                let decoder = entity.class.serializer.get_decoder(&fp);
+                let (decoder, vector_length) = entity.class.serializer.get_decoder(&fp);
                 let cache = EntityRewriteState::class_cache(
                     &mut self.entity_rewrite.filter_cache,
                     &entity.class,
@@ -261,7 +263,7 @@ where
                 let value_end = bit_position(reader);
 
                 if let Some(next_value) = self.replace_entity_field(event, entity, &name, &value) {
-                    entity.state.set(&fp, next_value.clone());
+                    entity.state.set(&fp, next_value.clone(), vector_length);
                     self.entity_rewrite.replacements.push(FieldReplacement {
                         serializer: entity.class.serializer.clone(),
                         fp,
@@ -284,7 +286,9 @@ where
             let replacement = self.replace_entity_field(event, entity, &field.name, value);
 
             if let Some(next_value) = replacement {
-                entity.state.set(&field.fp, next_value.clone());
+                entity
+                    .state
+                    .set(&field.fp, next_value.clone(), field.vector_length);
                 self.entity_rewrite.replacements.push(FieldReplacement {
                     serializer: entity.class.serializer.clone(),
                     fp: field.fp,

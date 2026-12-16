@@ -89,7 +89,7 @@ where
         let mut writer = BitstreamWriter::new(&mut out);
         let mut copy_start = 0;
         for field in decoded_fields.drain(..) {
-            let decoder = entity.class.serializer.get_decoder(&field.fp);
+            let (decoder, _) = entity.class.serializer.get_decoder(&field.fp);
             let replacement = self.replace_entity_field(
                 EntityEvents::Created,
                 &entity,
@@ -108,7 +108,7 @@ where
                     &mut writer,
                 )?;
                 decoder.encode(&mut writer, &next_value)?;
-                entity.state.set(&field.fp, next_value);
+                entity.state.set(&field.fp, next_value, field.vector_length);
                 copy_start = field.value_end;
             }
         }

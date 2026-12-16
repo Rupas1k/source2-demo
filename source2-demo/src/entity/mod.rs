@@ -105,7 +105,7 @@ pub enum EntityEvents {
     Created,
     /// Entity properties were updated
     Updated,
-    /// Entity was removed
+    /// Entity was removed or left the PVS
     Deleted,
 }
 
@@ -115,7 +115,9 @@ impl EntityEvents {
         match cmd {
             0 => EntityEvents::Updated,
             2 => EntityEvents::Created,
-            3 => EntityEvents::Deleted,
+            // Leaving the PVS without a delete still removes the entity, it is sent
+            // as created with its full state if it enters again.
+            1 | 3 => EntityEvents::Deleted,
             _ => unreachable!(),
         }
     }

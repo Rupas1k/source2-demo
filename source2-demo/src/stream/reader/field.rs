@@ -33,7 +33,8 @@ impl FieldReader {
     ) {
         let count = self.read_paths(reader);
         state.set_fields(&self.paths_buf[..count], |fp| {
-            serializer.get_decoder(fp).decode(reader)
+            let (decoder, vector_length) = serializer.get_decoder(fp);
+            (decoder.decode(reader), vector_length)
         });
     }
 
@@ -48,7 +49,10 @@ impl FieldReader {
         let count = self.read_paths(reader);
         state.set_fields_with(
             &self.paths_buf[..count],
-            |fp| serializer.get_decoder(fp).decode(reader),
+            |fp| {
+                let (decoder, vector_length) = serializer.get_decoder(fp);
+                (decoder.decode(reader), vector_length)
+            },
             on_write,
         );
     }

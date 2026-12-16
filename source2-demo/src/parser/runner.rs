@@ -4,7 +4,8 @@
 //! controlling replay parsing execution.
 
 use crate::error::ParserError;
-use crate::parser::DemoMessages;
+use crate::parser::messages::DemoMessages;
+use crate::parser::DemoCommands;
 use crate::parser::Parser;
 use crate::proto::*;
 use crate::stream::reader::{MessageReader, OuterMessage};
@@ -151,13 +152,11 @@ where
     }
 
     fn jump_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
-        let fp_delta = if cfg!(feature = "deadlock") {
-            3600
-        } else {
-            1800
-        };
-
         let target_tick = min(target_tick, self.last_tick);
+
+        if target_tick == self.context.tick {
+            return Ok(());
+        }
 
         if target_tick < self.context.tick {
             self.context.last_full_packet_tick = u32::MAX;
@@ -174,83 +173,66 @@ where
 
         self.prologue()?;
 
+        let observers = mem::take(&mut self.observers);
+        let result = self.seek_to_tick(target_tick);
+        self.skip_deltas = false;
+        self.observers = observers;
+        result
+    }
+}
+
+impl<R: MessageReader> Parser<'_, R> {
+    fn seek_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
         if target_tick == 0 {
-            // The header and sign-on commands can precede the first gameplay tick.
             self.context.tick = 0;
             self.context.previous_tick = 0;
-            let observers = mem::take(&mut self.observers);
-            let result = (|| {
-                let mut message = OuterMessage::default();
-                loop {
-                    let position = self.reader.command_position();
-                    if !self.reader.read_next_into(&mut message)? {
-                        break;
-                    }
-                    if (message.tick as i32) > 0 {
-                        self.reader.seek_command(position)?;
-                        break;
-                    }
-                    self.on_demo_command(message.msg_type, message.buf.as_slice())?;
+            let mut message = OuterMessage::default();
+            loop {
+                let position = self.reader.command_position();
+                if !self.reader.read_next_into(&mut message)? {
+                    break;
                 }
-                Ok(())
-            })();
-            self.observers = observers;
-            return result;
+                if (message.tick as i32) > 0 {
+                    self.reader.seek_command(position)?;
+                    break;
+                }
+                self.on_demo_command(message.msg_type, message.buf.as_slice())?;
+            }
+            return Ok(());
         }
 
-        self.skip_deltas = true;
-        let observers = mem::take(&mut self.observers);
-
-        let mut first_fp_checked = self.context.last_full_packet_tick != u32::MAX;
-        let mut last_fp_checked = first_fp_checked
-            && self.context.last_full_packet_tick < target_tick
-            && (target_tick - self.context.last_full_packet_tick) <= fp_delta;
-
+        // A regular packet can precede a full packet at the same tick.
+        // Replay that tick in command order, just as run_to_tick does.
+        let mut packets = self.full_packets.before(&mut self.reader, target_tick)?;
+        self.skip_deltas = !packets.is_empty();
         let mut message = OuterMessage::default();
-        while self.reader.read_next_into(&mut message)? {
+        loop {
+            if let Some(index) = packets.next() {
+                self.reader.seek_command(self.full_packets.offset(index))?;
+            }
+            if !self.reader.read_next_into(&mut message)? {
+                break;
+            }
             self.context.previous_tick = self.context.tick;
             self.context.tick = message.tick;
 
-            if message.msg_type == EDemoCommands::DemFullPacket {
-                self.context.last_full_packet_tick = self.context.tick;
-            }
-
-            let next_fp = self.context.last_full_packet_tick == u32::MAX
-                || self.context.last_full_packet_tick < target_tick
-                    && (target_tick - self.context.last_full_packet_tick) > fp_delta;
-
-            if message.msg_type == EDemoCommands::DemFullPacket {
-                if next_fp && first_fp_checked {
-                    message.msg_type = EDemoCommands::DemStringTables;
-                    message.buf = CDemoFullPacket::decode(message.buf.as_slice())?
-                        .string_table
-                        .unwrap()
-                        .encode_to_vec();
+            if self.skip_deltas
+                && self.context.last_full_packet_tick != u32::MAX
+                && !packets.is_empty()
+            {
+                if let Some(tables) = CDemoFullPacket::decode(message.buf.as_slice())?.string_table
+                {
+                    self.dem_string_tables(tables)?;
                 }
-
-                self.on_demo_command(message.msg_type, message.buf.as_slice())?;
+                continue;
             }
 
-            if last_fp_checked {
-                self.on_demo_command(message.msg_type, message.buf.as_slice())?;
-            }
-
-            if message.msg_type == EDemoCommands::DemFullPacket && !first_fp_checked {
-                first_fp_checked = true;
-            }
-
-            if message.msg_type == EDemoCommands::DemFullPacket && !next_fp {
-                last_fp_checked = true;
-                self.skip_deltas = false;
-            }
-
-            if self.context.tick >= target_tick && first_fp_checked {
+            self.on_demo_command(message.msg_type, message.buf.as_slice())?;
+            self.skip_deltas = !packets.is_empty();
+            if self.context.tick >= target_tick {
                 break;
             }
         }
-
-        self.skip_deltas = false;
-        self.observers = observers;
 
         Ok(())
     }

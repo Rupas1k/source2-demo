@@ -15,7 +15,8 @@ pub use runner::DemoRunner;
 use crate::error::*;
 use crate::proto::*;
 use crate::stream::reader::{
-    packet_payload, FieldReader, MessageReader, OuterMessage, SeekableReader, SliceReader,
+    packet_payload, FieldReader, FullPacketIndex, MessageReader, OuterMessage, SeekableReader,
+    SliceReader,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -119,6 +120,7 @@ where
 
     pub(crate) prologue_completed: bool,
     pub(crate) skip_deltas: bool,
+    full_packets: FullPacketIndex,
 
     pub(crate) last_tick: u32,
     pub(crate) context: Context,
@@ -269,6 +271,7 @@ where
 
             prologue_completed: false,
             skip_deltas: false,
+            full_packets: FullPacketIndex::default(),
 
             context: Context::new(replay_info),
             last_tick,

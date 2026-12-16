@@ -127,24 +127,37 @@ impl Serializer {
         }
     }
 
+    /// Returns the decoder for the field at the path, and whether the path ends
+    /// at the length of a vector.
     #[inline]
-    pub(crate) fn get_decoder(&self, fp: &FieldPath) -> &FieldDecoder {
+    pub(crate) fn get_decoder(&self, fp: &FieldPath) -> (&FieldDecoder, bool) {
         let mut field = &self.fields[fp.path[0] as usize];
         let mut i = 0;
-        while i < fp.last_index() {
+        loop {
             i += 1;
-            let serializer = match &field.model {
-                FieldModel::Pointer(serializer) => serializer,
-                FieldModel::Vector(serializer) if i < fp.last_index() => {
-                    i += 1;
-                    serializer
+            match &field.model {
+                FieldModel::Value | FieldModel::Array => return (&field.decoder, false),
+                FieldModel::ValueVector(decoder) => {
+                    if i == fp.last_index() {
+                        return (decoder, false);
+                    }
+                    return (&field.decoder, true);
                 }
-                FieldModel::ValueVector(decoder) if i == fp.last_index() => return decoder,
-                _ => break,
-            };
-            field = &serializer.fields[fp.path[i] as usize];
+                FieldModel::Vector(serializer) => {
+                    if i >= fp.last_index() {
+                        return (&field.decoder, i > fp.last_index());
+                    }
+                    i += 1;
+                    field = &serializer.fields[fp.path[i] as usize];
+                }
+                FieldModel::Pointer(serializer) => {
+                    if i > fp.last_index() {
+                        return (&field.decoder, false);
+                    }
+                    field = &serializer.fields[fp.path[i] as usize];
+                }
+            }
         }
-        &field.decoder
     }
 
     #[inline]

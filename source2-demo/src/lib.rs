@@ -11,6 +11,7 @@ mod display;
 mod entity;
 pub mod error;
 mod event;
+mod game;
 mod macros;
 pub mod metadata;
 mod parser;
@@ -99,6 +100,7 @@ pub mod prelude {
     pub use crate::entity::{Entity, EntityEvents, EntityField};
     pub use crate::error::ParserError;
     pub use crate::event::{EventValue, GameEvent, GameEventList};
+    pub use crate::game::Game;
     #[cfg(feature = "entity-field-updates")]
     pub use crate::metadata::EntityFieldUpdate;
     pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};

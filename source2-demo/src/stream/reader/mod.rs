@@ -15,9 +15,9 @@ pub use slice::SliceReader;
 
 pub(crate) use field::*;
 
-pub(crate) use framing::packet_payload;
 pub use framing::{
     commands, commands_from_reader, packet_data, packet_message_ids, packet_messages, Command,
     PacketMessage,
 };
+pub(crate) use framing::{packet_payload, FullPacketIndex};
 pub(crate) use message::{read_raw_command, RawDemoMessage};
