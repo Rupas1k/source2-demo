@@ -419,6 +419,39 @@ fn indexes_unknown_and_compressed_commands_without_decoding() {
 }
 
 #[test]
+fn full_packet_index_skips_payloads_and_restores_reader_position() {
+    fn check(mut reader: impl BitsReader) {
+        reader.seek(16);
+        let mut index = crate::stream::reader::FullPacketIndex::default();
+        for (target, expected) in [
+            (1, None),
+            (2, Some(2)),
+            (3841, Some(2)),
+            (6000, Some(3842)),
+            (3, Some(2)),
+        ] {
+            assert_eq!(index.at_or_before(&mut reader, target), expected);
+            assert_eq!(reader.position(), 16);
+        }
+        assert_eq!(reader.read_var_u32(), EDemoCommands::DemPacket as u32);
+    }
+
+    let mut file = vec![0; 16];
+    for (kind, tick, size, compressed) in [
+        (EDemoCommands::DemPacket, 0, 70000, false),
+        (EDemoCommands::DemFullPacket, 2, 1024, true),
+        (EDemoCommands::DemFullPacket, 3842, 1, false),
+        (EDemoCommands::DemStop, 4000, 0, false),
+        (EDemoCommands::DemFullPacket, 5000, 1, false),
+    ] {
+        write_demo_message_with_compression(&mut file, kind, tick, &vec![7; size], compressed)
+            .unwrap();
+    }
+    check(SliceReader::new(&file));
+    check(crate::reader::SeekableReader::new(Cursor::new(file)).unwrap());
+}
+
+#[test]
 fn seekable_index_skips_large_payloads_and_reads_compressed_commands_out_of_order() {
     let mut file = b"PBDEMS2\0\0\0\0\0\0\0\0\0".to_vec();
     let large = vec![7; 70000];

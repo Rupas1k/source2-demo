@@ -151,33 +151,6 @@ where
     fn jump_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
         let target_tick = min(target_tick, self.last_tick);
 
-        // Records the tick of every full packet on the first jump, reading
-        // command headers without decompressing payloads.
-        if self.full_packet_ticks.is_none() {
-            let position = self.reader.position();
-            self.reader.seek(16);
-            let mut full_packet_ticks = Vec::new();
-            while let Some(command) = read_raw_command(&mut self.reader)? {
-                if command.msg_type == EDemoCommands::DemStop {
-                    break;
-                }
-                if command.msg_type == EDemoCommands::DemFullPacket {
-                    full_packet_ticks.push(command.tick);
-                }
-            }
-            self.reader.seek(position);
-            self.full_packet_ticks = Some(full_packet_ticks);
-        }
-
-        // The last full packet at or before the target.
-        let target_full_packet_tick = self
-            .full_packet_ticks
-            .iter()
-            .flatten()
-            .copied()
-            .rev()
-            .find(|tick| *tick <= target_tick);
-
         if target_tick < self.context.tick {
             self.context.last_full_packet_tick = u32::MAX;
             self.context.tick = u32::MAX;
@@ -215,6 +188,10 @@ where
             self.observers = observers;
             return result;
         }
+
+        let target_full_packet_tick = self
+            .full_packets
+            .at_or_before(&mut self.reader, target_tick);
 
         self.skip_deltas = true;
         let observers = mem::take(&mut self.observers);

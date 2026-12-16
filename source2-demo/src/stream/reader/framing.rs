@@ -76,6 +76,53 @@ impl CommandHeader {
     }
 }
 
+pub(crate) struct FullPacketIndex {
+    ticks: Vec<u32>,
+    next_offset: Option<usize>,
+}
+
+impl Default for FullPacketIndex {
+    fn default() -> Self {
+        Self {
+            ticks: Vec::new(),
+            next_offset: Some(16),
+        }
+    }
+}
+
+impl FullPacketIndex {
+    pub(crate) fn at_or_before(
+        &mut self,
+        reader: &mut impl BitsReader,
+        target: u32,
+    ) -> Option<u32> {
+        if self.ticks.last().is_none_or(|&tick| tick <= target) {
+            if let Some(offset) = self.next_offset.take() {
+                let position = reader.position();
+                reader.seek(offset);
+                while reader.remaining_bytes() != 0 {
+                    let header = CommandHeader::read(reader);
+                    if header.id == EDemoCommands::DemStop as u32 {
+                        break;
+                    }
+                    let end = reader.position() + header.size as usize;
+                    if header.id == EDemoCommands::DemFullPacket as u32 {
+                        self.ticks.push(header.tick);
+                        if header.tick > target {
+                            self.next_offset = Some(end);
+                            break;
+                        }
+                    }
+                    reader.seek(end);
+                }
+                reader.seek(position);
+            }
+        }
+        let count = self.ticks.partition_point(|&tick| tick <= target);
+        self.ticks[..count].last().copied()
+    }
+}
+
 /// Index the commands of a correctly encoded seekable replay.
 pub fn commands_from_reader(mut stream: impl Read + Seek) -> Result<Vec<Command>, ParserError> {
     let len = usize::try_from(stream.seek(SeekFrom::End(0))?)
