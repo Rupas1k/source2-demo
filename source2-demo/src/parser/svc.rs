@@ -309,12 +309,12 @@ where
 
         let class_name = entity.class.name();
         let capture_all = self.field_recipients.iter().any(|r| r.filter.is_none());
-        let mut updates = Vec::new();
+        let mut updates = std::mem::take(&mut self.field_updates);
         self.field_reader.read_fields_with(
             reader,
             serializer,
             &mut entity.state,
-            |path, state, value| {
+            |path, previous, value| {
                 let name = serializer.get_name(path);
                 if !capture_all
                     && !self
@@ -328,7 +328,7 @@ where
                     path: path.as_slice().to_vec(),
                     name: name.to_string(),
                     field_type: serializer.get_type(path).to_string(),
-                    before: state.get_value(path).cloned(),
+                    before: previous.take(),
                     after: value.clone(),
                 });
             },
@@ -340,6 +340,8 @@ where
                 &updates,
             )?;
         }
+        updates.clear();
+        self.field_updates = updates;
         Ok(())
     }
 }

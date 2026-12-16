@@ -43,14 +43,14 @@ impl FieldReader {
         reader: &mut SliceReader,
         serializer: &Serializer,
         state: &mut FieldState,
-        mut on_write: impl FnMut(&FieldPath, &FieldState, &FieldValue),
+        on_write: impl FnMut(&FieldPath, &mut Option<FieldValue>, &FieldValue),
     ) {
         let count = self.read_paths(reader);
-        for path in &self.paths_buf[..count] {
-            let value = serializer.get_decoder(path).decode(reader);
-            on_write(path, state, &value);
-            state.set(path, value);
-        }
+        state.set_fields_with(
+            &self.paths_buf[..count],
+            |fp| serializer.get_decoder(fp).decode(reader),
+            on_write,
+        );
     }
 
     #[inline(always)]

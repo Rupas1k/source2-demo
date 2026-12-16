@@ -109,6 +109,8 @@ where
     pub(crate) global_mask: Interests,
     #[cfg(feature = "entity-field-updates")]
     pub(crate) field_recipients: Vec<FieldUpdateRecipient>,
+    #[cfg(feature = "entity-field-updates")]
+    field_updates: Vec<crate::metadata::EntityFieldUpdate>,
 
     #[cfg(feature = "dota")]
     pub(crate) combat_log: VecDeque<CMsgDotaCombatLogEntry>,
@@ -256,6 +258,8 @@ where
             observer_masks: Vec::default(),
             #[cfg(feature = "entity-field-updates")]
             field_recipients: Vec::new(),
+            #[cfg(feature = "entity-field-updates")]
+            field_updates: Vec::new(),
             global_mask: Interests::empty(),
 
             #[cfg(feature = "dota")]

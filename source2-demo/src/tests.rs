@@ -2263,6 +2263,33 @@ fn batched_field_writes_preserve_baseline_and_apply_in_order() {
 }
 
 #[test]
+fn captured_writes_observe_each_previous_value_without_changing_the_baseline() {
+    use crate::entity::field::{FieldPath, FieldState};
+    let mut path = FieldPath::default();
+    path.inc_curr(1);
+    path.push(3);
+    let mut baseline = FieldState::default();
+    baseline.set(&path, FieldValue::String("original".into()));
+    let mut entity = baseline.clone();
+    let mut writes = Vec::new();
+    let mut values = ["first", "second"].into_iter();
+    entity.set_fields_with(
+        &[path, path],
+        |_| FieldValue::String(values.next().unwrap().into()),
+        |_, previous, value| writes.push((previous.take(), value.clone())),
+    );
+    assert_eq!(writes[0].0.as_ref(), baseline.get_value(&path));
+    assert_eq!(writes[0].1, FieldValue::String("first".into()));
+    assert_eq!(writes[1].0.as_ref(), Some(&writes[0].1));
+    assert_eq!(writes[1].1, FieldValue::String("second".into()));
+    assert_eq!(entity.get_value(&path), Some(&writes[1].1));
+    assert_eq!(
+        baseline.get_value(&path),
+        Some(&FieldValue::String("original".into()))
+    );
+}
+
+#[test]
 fn field_decoder_distinguishes_container_and_element_paths() {
     use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldPath, FieldType, Serializer};
     use std::rc::Rc;
