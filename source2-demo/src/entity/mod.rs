@@ -245,6 +245,34 @@ impl Entity {
         inspect_fields(&self.class.serializer, &self.state)
     }
 
+    /// Fields that currently store `target` in a `CHandle`.
+    ///
+    /// `target` is the full entity handle, `(serial << 14) | index`. A stale
+    /// handle that only shares the index does not match.
+    pub fn handle_fields(&self, target: u32) -> Vec<EntityField<'_>> {
+        let serializer = &self.class.serializer;
+        serializer
+            .get_paths(&mut FieldPath::default(), &self.state)
+            .into_iter()
+            .filter_map(|path| {
+                let value = self.state.get_value(&path)?;
+                let &FieldValue::Unsigned32(handle) = value else {
+                    return None;
+                };
+                if handle != target || !is_handle_type(serializer.get_type(&path)) {
+                    return None;
+                }
+                Some(EntityField {
+                    path: path.as_slice().to_vec(),
+                    name: serializer.get_name(&path).to_string(),
+                    field_type: serializer.get_type(&path).to_string(),
+                    decoded_type: Some(value.type_name()),
+                    value: Some(value),
+                })
+            })
+            .collect()
+    }
+
     /// Look up a value using the numeric path returned by [`Entity::fields`].
     pub fn field_value(&self, path: &[u16]) -> Option<&FieldValue> {
         self.state.state_at(path)?.value.as_ref()
@@ -469,5 +497,25 @@ impl Entity {
                 format!("{}", fp),
             )
         })
+    }
+}
+
+fn is_handle_type(field_type: &field::FieldType) -> bool {
+    field_type.base.as_ref() == "CHandle"
+        || field_type.generic.as_deref().is_some_and(is_handle_type)
+}
+
+#[cfg(test)]
+mod handle_type_tests {
+    use super::field::FieldType;
+    use super::is_handle_type;
+
+    #[test]
+    fn a_chandle_points_at_an_entity() {
+        assert!(is_handle_type(&FieldType::new("CHandle<CBaseEntity>")));
+        assert!(is_handle_type(&FieldType::new(
+            "CNetworkUtlVectorBase<CHandle<CBaseEntity>>"
+        )));
+        assert!(!is_handle_type(&FieldType::new("uint32")));
     }
 }

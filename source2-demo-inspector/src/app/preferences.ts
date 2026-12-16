@@ -5,6 +5,7 @@ import { views } from "./views";
 type ViewTab = (typeof views)[number]["id"];
 type TableId =
   | "entity-fields"
+  | "entity-references"
   | "event-definitions"
   | "event-values"
   | "message-fields"

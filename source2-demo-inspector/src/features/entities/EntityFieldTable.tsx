@@ -203,6 +203,7 @@ export function EntityFieldTable({
   onFollow,
   onSource,
   partial = false,
+  references,
 }: {
   table: ReturnType<typeof useEntityFieldTable>;
   actions?: ReactNode;
@@ -210,6 +211,7 @@ export function EntityFieldTable({
   onFollow: (index: number, handle: number) => void;
   onSource?: (path: Uint16Array, name: string) => void;
   partial?: boolean;
+  references?: ReactNode;
 }) {
   const {
     query,
@@ -233,88 +235,95 @@ export function EntityFieldTable({
   } = table;
   return (
     <div className="sheet">
-      <SearchBar label="Filter fields" value={query} onChange={setQuery}>
+      <SearchBar
+        label={references ? "Filter references" : "Filter fields"}
+        value={query}
+        onChange={setQuery}
+      >
         {actions}
       </SearchBar>
-      <SheetTable
-        tableId="entity-fields"
-        columns={fieldColumns}
-        className="entity-fields"
-        tree
-        leadingControl={
-          expandablePaths.length > 0 && !term && !comparing ? (
-            <TreeToggle
-              expanded={allExpanded}
-              onToggle={() =>
-                setExpandedFieldGroups(
-                  new Set(allExpanded ? [] : expandablePaths),
-                )
-              }
-            />
-          ) : undefined
-        }
-        sizes={fieldColumns.map((column) => columnSizes[column])}
-        viewportRef={viewportRef}
-        sort={sort}
-        onSort={(column) => {
-          setSort((active) =>
-            active?.column !== column
-              ? { column, direction: "ascending" }
-              : active.direction === "ascending"
-                ? { column, direction: "descending" }
-                : undefined,
-          );
-          viewportRef.current?.scrollTo({ top: 0 });
-        }}
-      >
-        {error && (
-          <p className="notice" role="alert">
-            {error}
-          </p>
-        )}
-        <VirtualRows
-          viewport={viewportRef}
-          count={filteredEntityFieldList.length}
-          list={virtualizer}
-          renderRow={(index) => {
-            const row = filteredEntityFieldList[index];
-            if (!row) return null;
-            const write = row.inner.write;
-            const expanded =
-              expandedFieldGroups.has(row.joinedNamedPath) ||
-              visibleFieldGroups.has(row.joinedNamedPath);
-            return (
-              <div
-                data-stripe={index % 2 === 1 || undefined}
-                className={
-                  "sheet-grid sheet-row" +
-                  (row.expandableKind ? "" : " scalar-field-row")
+      {references ?? (
+        <SheetTable
+          tableId="entity-fields"
+          columns={fieldColumns}
+          className="entity-fields"
+          tree
+          leadingControl={
+            expandablePaths.length > 0 && !term && !comparing ? (
+              <TreeToggle
+                expanded={allExpanded}
+                onToggle={() =>
+                  setExpandedFieldGroups(
+                    new Set(allExpanded ? [] : expandablePaths),
+                  )
                 }
-              >
-                <FieldCells
-                  row={row}
-                  expanded={expanded}
-                  comparing={comparing || !!write?.showTransition}
-                  previousValue={
-                    write?.before ?? prior.get(row.joinedNamedPath)?.inner.value
-                  }
-                  partial={partial}
-                  removed={!current.has(row.joinedNamedPath)}
-                  onToggle={handleFieldGroupToggle}
-                  onFollow={onFollow}
-                  onSource={
-                    onSource &&
-                    !row.expandableKind &&
-                    current.has(row.joinedNamedPath)
-                      ? () => onSource(row.inner.path, row.joinedNamedPath)
-                      : undefined
-                  }
-                />
-              </div>
+              />
+            ) : undefined
+          }
+          sizes={fieldColumns.map((column) => columnSizes[column])}
+          viewportRef={viewportRef}
+          sort={sort}
+          onSort={(column) => {
+            setSort((active) =>
+              active?.column !== column
+                ? { column, direction: "ascending" }
+                : active.direction === "ascending"
+                  ? { column, direction: "descending" }
+                  : undefined,
             );
+            viewportRef.current?.scrollTo({ top: 0 });
           }}
-        />
-      </SheetTable>
+        >
+          {error && (
+            <p className="notice" role="alert">
+              {error}
+            </p>
+          )}
+          <VirtualRows
+            viewport={viewportRef}
+            count={filteredEntityFieldList.length}
+            list={virtualizer}
+            renderRow={(index) => {
+              const row = filteredEntityFieldList[index];
+              if (!row) return null;
+              const write = row.inner.write;
+              const expanded =
+                expandedFieldGroups.has(row.joinedNamedPath) ||
+                visibleFieldGroups.has(row.joinedNamedPath);
+              return (
+                <div
+                  data-stripe={index % 2 === 1 || undefined}
+                  className={
+                    "sheet-grid sheet-row" +
+                    (row.expandableKind ? "" : " scalar-field-row")
+                  }
+                >
+                  <FieldCells
+                    row={row}
+                    expanded={expanded}
+                    comparing={comparing || !!write?.showTransition}
+                    previousValue={
+                      write?.before ??
+                      prior.get(row.joinedNamedPath)?.inner.value
+                    }
+                    partial={partial}
+                    removed={!current.has(row.joinedNamedPath)}
+                    onToggle={handleFieldGroupToggle}
+                    onFollow={onFollow}
+                    onSource={
+                      onSource &&
+                      !row.expandableKind &&
+                      current.has(row.joinedNamedPath)
+                        ? () => onSource(row.inner.path, row.joinedNamedPath)
+                        : undefined
+                    }
+                  />
+                </div>
+              );
+            }}
+          />
+        </SheetTable>
+      )}
     </div>
   );
 }
