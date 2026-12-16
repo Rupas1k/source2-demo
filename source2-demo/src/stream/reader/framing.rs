@@ -76,50 +76,68 @@ impl CommandHeader {
     }
 }
 
+struct FullPacket {
+    tick: u32,
+    offset: usize,
+}
+
 pub(crate) struct FullPacketIndex {
-    ticks: Vec<u32>,
+    packets: Vec<FullPacket>,
     next_offset: Option<usize>,
 }
 
 impl Default for FullPacketIndex {
     fn default() -> Self {
         Self {
-            ticks: Vec::new(),
+            packets: Vec::new(),
             next_offset: Some(16),
         }
     }
 }
 
 impl FullPacketIndex {
-    pub(crate) fn at_or_before(
-        &mut self,
-        reader: &mut impl BitsReader,
-        target: u32,
-    ) -> Option<u32> {
-        if self.ticks.last().is_none_or(|&tick| tick <= target) {
+    pub(crate) fn offset(&self, index: usize) -> usize {
+        self.packets[index].offset
+    }
+
+    pub(crate) fn before(&mut self, reader: &mut impl BitsReader, target: u32) -> Range<usize> {
+        let position = reader.position();
+        if self
+            .packets
+            .last()
+            .is_none_or(|packet| packet.tick < target)
+        {
             if let Some(offset) = self.next_offset.take() {
-                let position = reader.position();
                 reader.seek(offset);
-                while reader.remaining_bytes() != 0 {
-                    let header = CommandHeader::read(reader);
-                    if header.id == EDemoCommands::DemStop as u32 {
-                        break;
-                    }
-                    let end = reader.position() + header.size as usize;
-                    if header.id == EDemoCommands::DemFullPacket as u32 {
-                        self.ticks.push(header.tick);
-                        if header.tick > target {
-                            self.next_offset = Some(end);
-                            break;
-                        }
-                    }
-                    reader.seek(end);
-                }
+                self.scan_until(reader, target);
                 reader.seek(position);
             }
         }
-        let count = self.ticks.partition_point(|&tick| tick <= target);
-        self.ticks[..count].last().copied()
+        let end = self.packets.partition_point(|packet| packet.tick < target);
+        let start = self.packets[..end].partition_point(|packet| packet.offset < position);
+        start..end
+    }
+
+    fn scan_until(&mut self, reader: &mut impl BitsReader, target: u32) {
+        while reader.remaining_bytes() != 0 {
+            let offset = reader.position();
+            let header = CommandHeader::read(reader);
+            if header.id == EDemoCommands::DemStop as u32 {
+                break;
+            }
+            let end = reader.position() + header.size as usize;
+            if header.id == EDemoCommands::DemFullPacket as u32 {
+                self.packets.push(FullPacket {
+                    tick: header.tick,
+                    offset,
+                });
+                if header.tick >= target {
+                    self.next_offset = Some(end);
+                    break;
+                }
+            }
+            reader.seek(end);
+        }
     }
 }
 

@@ -420,22 +420,22 @@ fn indexes_unknown_and_compressed_commands_without_decoding() {
 
 #[test]
 fn full_packet_index_skips_payloads_and_restores_reader_position() {
-    fn check(mut reader: impl BitsReader) {
+    fn check(mut reader: impl BitsReader, offsets: &[usize]) {
         reader.seek(16);
         let mut index = crate::stream::reader::FullPacketIndex::default();
-        for (target, expected) in [
-            (1, None),
-            (2, Some(2)),
-            (3841, Some(2)),
-            (6000, Some(3842)),
-            (3, Some(2)),
-        ] {
-            assert_eq!(index.at_or_before(&mut reader, target), expected);
+        for (target, expected) in [(2, 0..0), (3, 0..1), (3842, 0..1), (6000, 0..2), (3, 0..1)] {
+            assert_eq!(index.before(&mut reader, target), expected);
             assert_eq!(reader.position(), 16);
         }
-        assert_eq!(reader.read_var_u32(), EDemoCommands::DemPacket as u32);
+        assert_eq!(index.offset(0), offsets[0]);
+        assert_eq!(index.offset(1), offsets[1]);
+        reader.seek(offsets[1]);
+        assert_eq!(index.before(&mut reader, 4000), 1..2);
+        assert_eq!(reader.position(), offsets[1]);
+        assert_eq!(reader.read_var_u32(), EDemoCommands::DemFullPacket as u32);
     }
 
+    let mut offsets = Vec::new();
     let mut file = vec![0; 16];
     for (kind, tick, size, compressed) in [
         (EDemoCommands::DemPacket, 0, 70000, false),
@@ -444,11 +444,17 @@ fn full_packet_index_skips_payloads_and_restores_reader_position() {
         (EDemoCommands::DemStop, 4000, 0, false),
         (EDemoCommands::DemFullPacket, 5000, 1, false),
     ] {
+        if kind == EDemoCommands::DemFullPacket {
+            offsets.push(file.len());
+        }
         write_demo_message_with_compression(&mut file, kind, tick, &vec![7; size], compressed)
             .unwrap();
     }
-    check(SliceReader::new(&file));
-    check(crate::reader::SeekableReader::new(Cursor::new(file)).unwrap());
+    check(SliceReader::new(&file), &offsets);
+    check(
+        crate::reader::SeekableReader::new(Cursor::new(file)).unwrap(),
+        &offsets,
+    );
 }
 
 #[test]

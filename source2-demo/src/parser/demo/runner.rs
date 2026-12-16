@@ -199,37 +199,31 @@ impl<R: BitsReader + MessageReader> Parser<'_, R> {
 
         // A regular packet can precede a full packet at the same tick.
         // Replay that tick in command order, just as run_to_tick does.
-        let snapshot = self
-            .full_packets
-            .at_or_before(&mut self.reader, target_tick - 1);
-        self.skip_deltas = snapshot.is_some_and(|tick| {
-            self.context.last_full_packet_tick == u32::MAX
-                || self.context.last_full_packet_tick < tick
-        });
-
-        while let Some(message) = self.reader.read_next_message()? {
+        let mut packets = self.full_packets.before(&mut self.reader, target_tick);
+        self.skip_deltas = !packets.is_empty();
+        loop {
+            if let Some(index) = packets.next() {
+                self.reader.seek(self.full_packets.offset(index));
+            }
+            let Some(message) = self.reader.read_next_message()? else {
+                break;
+            };
             self.context.previous_tick = self.context.tick;
             self.context.tick = message.tick;
 
-            if self.skip_deltas {
-                if message.msg_type != EDemoCommands::DemFullPacket {
-                    continue;
-                }
-                if self.context.last_full_packet_tick != u32::MAX && Some(message.tick) != snapshot
+            if self.skip_deltas
+                && self.context.last_full_packet_tick != u32::MAX
+                && !packets.is_empty()
+            {
+                if let Some(tables) = CDemoFullPacket::decode(message.buf.as_slice())?.string_table
                 {
-                    if let Some(tables) =
-                        CDemoFullPacket::decode(message.buf.as_slice())?.string_table
-                    {
-                        self.dem_string_tables(tables)?;
-                    }
-                    continue;
+                    self.dem_string_tables(tables)?;
                 }
+                continue;
             }
 
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
-            if Some(message.tick) == snapshot {
-                self.skip_deltas = false;
-            }
+            self.skip_deltas = !packets.is_empty();
             if self.context.tick >= target_tick {
                 break;
             }
