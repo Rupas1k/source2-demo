@@ -2,7 +2,7 @@ use crate::entity::field::*;
 use crate::entity::Class;
 #[cfg(any(feature = "dota", feature = "deadlock", feature = "cs2"))]
 use crate::game::Game;
-use crate::error::{ClassError, ParserError};
+use crate::error::{ClassError, ParserError, StringTableError};
 use crate::parser::demo::DemoMessages;
 use crate::parser::Parser;
 use crate::proto::*;
@@ -234,7 +234,7 @@ where
                     mask.contains(Interests::FULL_PACKET_SNAPSHOTS)
                         && observer.wants_full_packet_snapshot(&self.context)
                 });
-        if inspect_snapshot {
+        if inspect_snapshot || self.skip_deltas {
             self.context.entities = Default::default();
             self.context.baselines.states.clear();
         }
@@ -264,12 +264,14 @@ where
             for (i, item) in table.items.iter().enumerate() {
                 x.items[i].index = i as i32;
                 x.items[i].key = item.str().to_string();
-                x.items[i].value = Rc::new(item.data().to_vec()).into();
+                x.items[i].value = item.data.clone().map(Rc::new);
                 if table.table_name() == "instancebaseline" {
-                    self.context.baselines.add_baseline(
-                        item.str().parse().unwrap_or(-1),
-                        x.items[i].value.as_ref().unwrap().clone(),
-                    );
+                    let baseline = x.items[i].value.clone().ok_or_else(|| {
+                        StringTableError::BaselineValueMissing(item.str().to_string())
+                    })?;
+                    self.context
+                        .baselines
+                        .add_baseline(item.str().parse().unwrap_or(-1), baseline);
                 }
             }
         }

@@ -96,16 +96,17 @@ where
         let mut decoded_fields = Vec::with_capacity(paths.len());
         for fp in paths {
             let name = entity.class.serializer.get_name(&fp);
-            let decoder = entity.class.serializer.get_decoder(&fp);
+            let (decoder, vector_length) = entity.class.serializer.get_decoder(&fp);
             let value_start = bit_position(&reader);
             let value = decoder.decode(&mut reader);
             let value_end = bit_position(&reader);
-            entity.state.set(&fp, value);
+            entity.state.set(&fp, value, vector_length);
             if !self.matches_field(entity.class.name(), Some(&name)) {
                 continue;
             }
             decoded_fields.push(DecodedEntityField {
                 fp,
+                vector_length,
                 name,
                 value_start,
                 value_end,
@@ -116,7 +117,7 @@ where
         let mut writer = BitstreamWriter::new(&mut out);
         let mut copy_start = 0;
         for field in decoded_fields {
-            let decoder = entity.class.serializer.get_decoder(&field.fp);
+            let (decoder, _) = entity.class.serializer.get_decoder(&field.fp);
             let replacement = self.replace_entity_field(
                 EntityEvents::Created,
                 &entity,
@@ -135,7 +136,7 @@ where
                     &mut writer,
                 )?;
                 decoder.encode(&mut writer, &next_value)?;
-                entity.state.set(&field.fp, next_value);
+                entity.state.set(&field.fp, next_value, field.vector_length);
                 copy_start = field.value_end;
             }
         }

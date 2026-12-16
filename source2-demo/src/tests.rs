@@ -419,6 +419,45 @@ fn indexes_unknown_and_compressed_commands_without_decoding() {
 }
 
 #[test]
+fn full_packet_index_skips_payloads_and_restores_reader_position() {
+    fn check(mut reader: impl BitsReader, offsets: &[usize]) {
+        reader.seek(16);
+        let mut index = crate::stream::reader::FullPacketIndex::default();
+        for (target, expected) in [(2, 0..0), (3, 0..1), (3842, 0..1), (6000, 0..2), (3, 0..1)] {
+            assert_eq!(index.before(&mut reader, target), expected);
+            assert_eq!(reader.position(), 16);
+        }
+        assert_eq!(index.offset(0), offsets[0]);
+        assert_eq!(index.offset(1), offsets[1]);
+        reader.seek(offsets[1]);
+        assert_eq!(index.before(&mut reader, 4000), 1..2);
+        assert_eq!(reader.position(), offsets[1]);
+        assert_eq!(reader.read_var_u32(), EDemoCommands::DemFullPacket as u32);
+    }
+
+    let mut offsets = Vec::new();
+    let mut file = vec![0; 16];
+    for (kind, tick, size, compressed) in [
+        (EDemoCommands::DemPacket, 0, 70000, false),
+        (EDemoCommands::DemFullPacket, 2, 1024, true),
+        (EDemoCommands::DemFullPacket, 3842, 1, false),
+        (EDemoCommands::DemStop, 4000, 0, false),
+        (EDemoCommands::DemFullPacket, 5000, 1, false),
+    ] {
+        if kind == EDemoCommands::DemFullPacket {
+            offsets.push(file.len());
+        }
+        write_demo_message_with_compression(&mut file, kind, tick, &vec![7; size], compressed)
+            .unwrap();
+    }
+    check(SliceReader::new(&file), &offsets);
+    check(
+        crate::reader::SeekableReader::new(Cursor::new(file)).unwrap(),
+        &offsets,
+    );
+}
+
+#[test]
 fn seekable_index_skips_large_payloads_and_reads_compressed_commands_out_of_order() {
     let mut file = b"PBDEMS2\0\0\0\0\0\0\0\0\0".to_vec();
     let large = vec![7; 70000];
@@ -768,6 +807,76 @@ impl Observer for DemoLifecycleObserver {
     fn on_stop(&mut self, _ctx: &Context) -> ObserverResult {
         self.stops += 1;
         Ok(())
+    }
+}
+
+#[test]
+fn failed_jump_restores_observers_and_delta_processing() {
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemFullPacket, 5, vec![0xff]),
+            (EDemoCommands::DemStop, 20, Vec::new()),
+        ],
+    );
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.register_observer::<DemoLifecycleObserver>();
+
+    assert!(parser.jump_to_tick(10).is_err());
+    assert!(!parser.skip_deltas);
+    parser.run_to_end().unwrap();
+    assert_eq!(observer.borrow().stops, 1);
+}
+
+#[test]
+fn jump_processes_the_regular_packet_before_a_same_tick_snapshot() {
+    let packet = |tick| {
+        let tick = CNetMsgTick {
+            tick: Some(tick),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        CDemoPacket {
+            data: Some(packet_data(&[(NetMessages::NetTick as i32, &tick)])),
+        }
+    };
+    let snapshot = |tick| {
+        crate::proto::CDemoFullPacket {
+            string_table: None,
+            packet: Some(packet(tick)),
+        }
+        .encode_to_vec()
+    };
+    let replay = replay_with_playback_ticks(
+        30,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemFullPacket, 2, snapshot(102)),
+            (EDemoCommands::DemPacket, 5, packet(105).encode_to_vec()),
+            (EDemoCommands::DemPacket, 10, packet(110).encode_to_vec()),
+            (EDemoCommands::DemFullPacket, 10, snapshot(110)),
+            (EDemoCommands::DemPacket, 15, packet(115).encode_to_vec()),
+            (EDemoCommands::DemStop, 30, Vec::new()),
+        ],
+    );
+    let mut linear = Parser::from_reader(Cursor::new(&replay)).unwrap();
+    linear.run_to_tick(10).unwrap();
+    assert_eq!(linear.context().net_tick(), 110);
+
+    for start in [None, Some(5), Some(15)] {
+        let mut parser = Parser::from_reader(Cursor::new(&replay)).unwrap();
+        if let Some(tick) = start {
+            parser.jump_to_tick(tick).unwrap();
+            assert_eq!(parser.context().net_tick(), tick + 100);
+        }
+        parser.jump_to_tick(10).unwrap();
+        assert_eq!(parser.context().net_tick(), linear.context().net_tick());
+        assert_eq!(parser.replay_position(), linear.replay_position());
+        parser.jump_to_tick(10).unwrap();
+        assert_eq!(parser.replay_position(), linear.replay_position());
+        parser.run_to_tick(15).unwrap();
+        assert_eq!(parser.context().net_tick(), 115);
     }
 }
 

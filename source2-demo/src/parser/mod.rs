@@ -10,6 +10,7 @@ pub use observer::*;
 use crate::error::*;
 use crate::proto::*;
 use crate::reader::*;
+use crate::stream::reader::FullPacketIndex;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -108,6 +109,7 @@ where
 
     pub(crate) prologue_completed: bool,
     pub(crate) skip_deltas: bool,
+    full_packets: FullPacketIndex,
 
     pub(crate) replay_info: CDemoFileInfo,
     pub(crate) last_tick: u32,
@@ -182,6 +184,7 @@ impl<'a> Parser<'a, SliceReader<'a>> {
 
             prologue_completed: false,
             skip_deltas: false,
+            full_packets: FullPacketIndex::default(),
 
             context: Context::new(replay_info.clone()),
 
@@ -279,6 +282,7 @@ where
 
             prologue_completed: false,
             skip_deltas: false,
+            full_packets: FullPacketIndex::default(),
 
             context: Context::new(replay_info.clone()),
 

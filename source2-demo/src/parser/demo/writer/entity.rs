@@ -50,10 +50,6 @@ where
 
             let cmd = reader.read_bits(2);
 
-            if cmd == 1 {
-                continue;
-            }
-
             match EntityEvents::from_cmd(cmd) {
                 EntityEvents::Created => {
                     self.rewrite_entity_created(&mut reader, &path_reader, index)?;
@@ -82,10 +78,8 @@ where
                 replacement.value_start - copy_start,
                 &mut writer,
             )?;
-            replacement
-                .serializer
-                .get_decoder(&replacement.fp)
-                .encode(&mut writer, &replacement.value)?;
+            let (decoder, _) = replacement.serializer.get_decoder(&replacement.fp);
+            decoder.encode(&mut writer, &replacement.value)?;
             copy_start = replacement.value_end;
         }
         self.entity_rewrite.replacements = replacements;
@@ -205,7 +199,8 @@ where
         }
 
         for fp in &self.entity_rewrite.rewrite_paths {
-            entity.class.serializer.get_decoder(fp).skip(reader);
+            let (decoder, _) = entity.class.serializer.get_decoder(fp);
+            decoder.skip(reader);
         }
     }
 
@@ -233,9 +228,9 @@ where
 
         if !rewrite {
             for fp in self.entity_rewrite.rewrite_paths.iter() {
-                let decoder = entity.class.serializer.get_decoder(fp);
+                let (decoder, vector_length) = entity.class.serializer.get_decoder(fp);
                 let value = decoder.decode(reader);
-                entity.state.set(fp, value);
+                entity.state.set(fp, value, vector_length);
             }
             return Ok(());
         }
@@ -244,7 +239,7 @@ where
             let mut paths = std::mem::take(&mut self.entity_rewrite.rewrite_paths);
             for fp in paths.iter().copied() {
                 let name = entity.class.serializer.get_name(&fp);
-                let decoder = entity.class.serializer.get_decoder(&fp);
+                let (decoder, vector_length) = entity.class.serializer.get_decoder(&fp);
                 if !self.matches_field(entity.class.name(), Some(&name)) {
                     decoder.skip(reader);
                     continue;
@@ -254,7 +249,7 @@ where
                 let value_end = bit_position(reader);
 
                 if let Some(next_value) = self.replace_entity_field(event, entity, &name, &value) {
-                    entity.state.set(&fp, next_value.clone());
+                    entity.state.set(&fp, next_value.clone(), vector_length);
                     self.entity_rewrite.replacements.push(FieldReplacement {
                         serializer: entity.class.serializer.clone(),
                         fp,
@@ -272,17 +267,18 @@ where
         self.entity_rewrite.decoded_fields.clear();
         let mut paths = std::mem::take(&mut self.entity_rewrite.rewrite_paths);
         for fp in paths.iter().copied() {
-            let decoder = entity.class.serializer.get_decoder(&fp);
+            let (decoder, vector_length) = entity.class.serializer.get_decoder(&fp);
             let value_start = bit_position(reader);
             let value = decoder.decode(reader);
             let value_end = bit_position(reader);
-            entity.state.set(&fp, value);
+            entity.state.set(&fp, value, vector_length);
             let name = entity.class.serializer.get_name(&fp);
             if !self.matches_field(entity.class.name(), Some(&name)) {
                 continue;
             }
             self.entity_rewrite.decoded_fields.push(DecodedEntityField {
                 fp,
+                vector_length,
                 name,
                 value_start,
                 value_end,
@@ -299,7 +295,9 @@ where
             let replacement = self.replace_entity_field(event, entity, &field.name, value);
 
             if let Some(next_value) = replacement {
-                entity.state.set(&field.fp, next_value.clone());
+                entity
+                    .state
+                    .set(&field.fp, next_value.clone(), field.vector_length);
                 self.entity_rewrite.replacements.push(FieldReplacement {
                     serializer: entity.class.serializer.clone(),
                     fp: field.fp,

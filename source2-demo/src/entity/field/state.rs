@@ -32,8 +32,11 @@ impl FieldState {
         Some(state)
     }
 
+    /// Sets the value at the path. Writing the length of a vector also drops
+    /// the elements past the new length.
     #[inline]
-    pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue) {
+    pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue, vector_length: bool) {
+        let length = vector_length.then(|| v.u32() as usize);
         let mut current_state = self;
         for i in 0..=fp.last {
             let index = fp.path[i] as usize;
@@ -44,6 +47,9 @@ impl FieldState {
             current_state = &mut children[index];
         }
         current_state.value = Some(v);
+        if let Some(length) = length {
+            current_state.children.truncate(length);
+        }
     }
 }
 
@@ -64,5 +70,20 @@ impl FieldChildren {
     #[inline]
     fn make_mut(&mut self) -> &mut Vec<FieldState> {
         Rc::make_mut(self.shared.get_or_insert_with(|| Rc::new(Vec::new())))
+    }
+
+    #[inline]
+    fn truncate(&mut self, length: usize) {
+        if length >= self.as_slice().len() {
+            return;
+        }
+
+        // Dropping the reference avoids copying children shared with a baseline.
+        if length == 0 {
+            self.shared = None;
+            return;
+        }
+
+        self.make_mut().truncate(length);
     }
 }

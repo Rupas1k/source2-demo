@@ -159,10 +159,6 @@ where
 
             let cmd = reader.read_bits(2);
 
-            if cmd == 1 {
-                continue;
-            }
-
             match EntityEvents::from_cmd(cmd) {
                 EntityEvents::Created => self.entity_created(&mut reader, index)?,
                 EntityEvents::Updated => self.entity_updated(&mut reader, index)?,
