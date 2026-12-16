@@ -824,6 +824,57 @@ fn failed_jump_restores_observers_and_delta_processing() {
 }
 
 #[test]
+fn jump_processes_the_regular_packet_before_a_same_tick_snapshot() {
+    let packet = |tick| {
+        let tick = CNetMsgTick {
+            tick: Some(tick),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        CDemoPacket {
+            data: Some(packet_data(&[(NetMessages::NetTick as i32, &tick)])),
+        }
+    };
+    let snapshot = |tick| {
+        crate::proto::CDemoFullPacket {
+            string_table: None,
+            packet: Some(packet(tick)),
+        }
+        .encode_to_vec()
+    };
+    let replay = replay_with_playback_ticks(
+        30,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemFullPacket, 2, snapshot(102)),
+            (EDemoCommands::DemPacket, 5, packet(105).encode_to_vec()),
+            (EDemoCommands::DemPacket, 10, packet(110).encode_to_vec()),
+            (EDemoCommands::DemFullPacket, 10, snapshot(110)),
+            (EDemoCommands::DemPacket, 15, packet(115).encode_to_vec()),
+            (EDemoCommands::DemStop, 30, Vec::new()),
+        ],
+    );
+    let mut linear = Parser::from_reader(Cursor::new(&replay)).unwrap();
+    linear.run_to_tick(10).unwrap();
+    assert_eq!(linear.context().net_tick(), 110);
+
+    for start in [None, Some(5), Some(15)] {
+        let mut parser = Parser::from_reader(Cursor::new(&replay)).unwrap();
+        if let Some(tick) = start {
+            parser.jump_to_tick(tick).unwrap();
+            assert_eq!(parser.context().net_tick(), tick + 100);
+        }
+        parser.jump_to_tick(10).unwrap();
+        assert_eq!(parser.context().net_tick(), linear.context().net_tick());
+        assert_eq!(parser.replay_position(), linear.replay_position());
+        parser.jump_to_tick(10).unwrap();
+        assert_eq!(parser.replay_position(), linear.replay_position());
+        parser.run_to_tick(15).unwrap();
+        assert_eq!(parser.context().net_tick(), 115);
+    }
+}
+
+#[test]
 fn parser_jump_to_zero_keeps_first_gameplay_tick_available() {
     let replay = replay_with_playback_ticks(
         20,
