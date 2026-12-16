@@ -1,6 +1,8 @@
 use crate::entity::field::*;
 use crate::entity::Class;
-use crate::error::{ParserError, StringTableError};
+#[cfg(any(feature = "dota", feature = "deadlock", feature = "cs2"))]
+use crate::game::Game;
+use crate::error::{ClassError, ParserError, StringTableError};
 use crate::parser::demo::DemoMessages;
 use crate::parser::Parser;
 use crate::proto::*;
@@ -147,7 +149,12 @@ where
         for class in class_info.classes {
             let class_id = class.class_id();
             let network_name = class.network_name();
-            let serializer = self.context.serializers[network_name].clone();
+            let serializer = self
+                .context
+                .serializers
+                .get(network_name)
+                .ok_or_else(|| ClassError::SerializerNotFound(network_name.to_string()))?
+                .clone();
             let class = Rc::new(Class::new(class_id, network_name.into(), serializer));
 
             self.context.classes.classes_vec.push(class.clone());
@@ -170,28 +177,37 @@ where
                 on_raw_packet_message(&self.context, frame.id, &msg_buf)
             )?;
 
-            #[cfg(feature = "dota")]
-            if let Ok(msg) = EDotaUserMessages::try_from(msg_type) {
-                self.on_dota_user_message(msg, &msg_buf)?;
-                continue;
-            }
-
-            #[cfg(feature = "deadlock")]
-            if let Ok(msg) = CitadelUserMessageIds::try_from(msg_type) {
-                self.on_citadel_user_message(msg, &msg_buf)?;
-                continue;
-            } else if let Ok(msg) = ECitadelGameEvents::try_from(msg_type) {
-                self.on_citadel_game_event(msg, &msg_buf)?;
-                continue;
-            }
-
-            #[cfg(feature = "cs2")]
-            if let Ok(msg) = ECstrike15UserMessages::try_from(msg_type) {
-                self.on_cs2_user_message(msg, &msg_buf)?;
-                continue;
-            } else if let Ok(msg) = ECsgoGameEvents::try_from(msg_type) {
-                self.on_cs2_game_event(msg, &msg_buf)?;
-                continue;
+            // Game-specific message IDs overlap between games, so they are
+            // only dispatched for the game named by the server info.
+            match self.context.game {
+                #[cfg(feature = "dota")]
+                Some(Game::Dota) => {
+                    if let Ok(msg) = EDotaUserMessages::try_from(msg_type) {
+                        self.on_dota_user_message(msg, &msg_buf)?;
+                        continue;
+                    }
+                }
+                #[cfg(feature = "deadlock")]
+                Some(Game::Deadlock) => {
+                    if let Ok(msg) = CitadelUserMessageIds::try_from(msg_type) {
+                        self.on_citadel_user_message(msg, &msg_buf)?;
+                        continue;
+                    } else if let Ok(msg) = ECitadelGameEvents::try_from(msg_type) {
+                        self.on_citadel_game_event(msg, &msg_buf)?;
+                        continue;
+                    }
+                }
+                #[cfg(feature = "cs2")]
+                Some(Game::CS2) => {
+                    if let Ok(msg) = ECstrike15UserMessages::try_from(msg_type) {
+                        self.on_cs2_user_message(msg, &msg_buf)?;
+                        continue;
+                    } else if let Ok(msg) = ECsgoGameEvents::try_from(msg_type) {
+                        self.on_cs2_game_event(msg, &msg_buf)?;
+                        continue;
+                    }
+                }
+                _ => {}
             }
 
             if let Ok(msg) = SvcMessages::try_from(msg_type) {

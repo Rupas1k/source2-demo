@@ -1,4 +1,5 @@
 use crate::error::ParserError;
+use crate::game::Game;
 use crate::parser::demo::writer::{DemoWriter, INSTANCE_BASELINE_TABLE};
 use crate::proto::{
     CSvcMsgCreateStringTable, CSvcMsgServerInfo, CSvcMsgUpdateStringTable, Message, SvcMessages,
@@ -57,13 +58,10 @@ where
             (f64::log2(server_info.max_classes() as f64) + 1.0) as u32;
 
         let game_dir = server_info.game_dir();
+        self.parser.context.game = Game::from_game_dir(game_dir);
 
-        let game_prefix = if cfg!(feature = "dota") {
-            "dota_v"
-        } else if cfg!(feature = "deadlock") {
-            "citadel_v"
-        } else {
-            "unknown"
+        let Some(game_prefix) = self.parser.context.game.and_then(Game::build_prefix) else {
+            return;
         };
 
         if let Some(start) = game_dir.find(game_prefix) {

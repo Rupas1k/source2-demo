@@ -1,6 +1,7 @@
 use crate::entity::field::*;
 use crate::entity::*;
-use crate::error::ParserError;
+use crate::game::Game;
+use crate::error::{ParserError, StringTableError};
 #[cfg(feature = "entity-field-updates")]
 use crate::metadata::EntityFieldUpdate;
 use crate::proto::*;
@@ -46,13 +47,10 @@ where
             (f64::log2(server_info.max_classes() as f64) + 1.0) as u32;
 
         let game_dir = server_info.game_dir();
+        self.context.game = Game::from_game_dir(game_dir);
 
-        let game_prefix = if cfg!(feature = "dota") {
-            "dota_v"
-        } else if cfg!(feature = "deadlock") {
-            "citadel_v"
-        } else {
-            "unknown"
+        let Some(game_prefix) = self.context.game.and_then(Game::build_prefix) else {
+            return Ok(());
         };
 
         if let Some(start) = game_dir.find(game_prefix) {
@@ -119,8 +117,14 @@ where
         &mut self,
         string_table: CSvcMsgUpdateStringTable,
     ) -> Result<(), ParserError> {
+        let table_id = string_table.table_id();
         let modified = {
-            let table = &mut self.context.string_tables.tables[string_table.table_id() as usize];
+            let table = self
+                .context
+                .string_tables
+                .tables
+                .get_mut(table_id as usize)
+                .ok_or(StringTableError::TableNotFoundById(table_id))?;
 
             table.parse(
                 &mut self.context.baselines,
@@ -134,7 +138,7 @@ where
             STRING_TABLE_ENTRIES,
             on_string_table(
                 &self.context,
-                &self.context.string_tables.tables[string_table.table_id() as usize],
+                self.context.string_tables.get_by_id(table_id as usize)?,
                 modified.as_slice()
             )
         )?;
@@ -174,7 +178,7 @@ where
         let serial = reader.read_bits_unchecked(17);
         let _ = reader.read_var_u32();
 
-        let class = self.context.classes.get_by_id_rc(class_id as usize).clone();
+        let class = self.context.classes.get_by_id_rc(class_id as usize)?.clone();
 
         let entity_baseline = self
             .context
