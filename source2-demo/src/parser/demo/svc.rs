@@ -1,6 +1,6 @@
 use crate::entity::field::*;
 use crate::entity::*;
-use crate::error::ParserError;
+use crate::error::{ParserError, StringTableError};
 #[cfg(feature = "entity-field-updates")]
 use crate::metadata::EntityFieldUpdate;
 use crate::proto::*;
@@ -119,8 +119,14 @@ where
         &mut self,
         string_table: CSvcMsgUpdateStringTable,
     ) -> Result<(), ParserError> {
+        let table_id = string_table.table_id();
         let modified = {
-            let table = &mut self.context.string_tables.tables[string_table.table_id() as usize];
+            let table = self
+                .context
+                .string_tables
+                .tables
+                .get_mut(table_id as usize)
+                .ok_or(StringTableError::TableNotFoundById(table_id))?;
 
             table.parse(
                 &mut self.context.baselines,
@@ -134,7 +140,7 @@ where
             STRING_TABLE_ENTRIES,
             on_string_table(
                 &self.context,
-                &self.context.string_tables.tables[string_table.table_id() as usize],
+                self.context.string_tables.get_by_id(table_id as usize)?,
                 modified.as_slice()
             )
         )?;
@@ -178,7 +184,7 @@ where
         let serial = reader.read_bits_unchecked(17);
         let _ = reader.read_var_u32();
 
-        let class = self.context.classes.get_by_id_rc(class_id as usize).clone();
+        let class = self.context.classes.get_by_id_rc(class_id as usize)?.clone();
 
         let entity_baseline = self
             .context

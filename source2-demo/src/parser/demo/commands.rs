@@ -1,6 +1,6 @@
 use crate::entity::field::*;
 use crate::entity::Class;
-use crate::error::ParserError;
+use crate::error::{ClassError, ParserError};
 use crate::parser::demo::DemoMessages;
 use crate::parser::Parser;
 use crate::proto::*;
@@ -147,7 +147,12 @@ where
         for class in class_info.classes {
             let class_id = class.class_id();
             let network_name = class.network_name();
-            let serializer = self.context.serializers[network_name].clone();
+            let serializer = self
+                .context
+                .serializers
+                .get(network_name)
+                .ok_or_else(|| ClassError::SerializerNotFound(network_name.to_string()))?
+                .clone();
             let class = Rc::new(Class::new(class_id, network_name.into(), serializer));
 
             self.context.classes.classes_vec.push(class.clone());
