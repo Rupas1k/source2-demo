@@ -97,8 +97,8 @@ impl EntityChanges {
         self.packet.finish_command()
     }
 
-    #[wants_entity_field_updates]
-    fn is_collecting_fields(&self) -> bool {
+    #[should_capture_entity_fields]
+    fn is_collecting_fields(&self, _: &Entity) -> bool {
         self.packet.collecting
     }
 

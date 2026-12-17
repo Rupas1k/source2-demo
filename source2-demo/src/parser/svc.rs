@@ -292,7 +292,6 @@ where
             for (i, (observer, mask)) in self.observers.iter().zip(&self.observer_masks).enumerate()
             {
                 if mask.contains(Interests::ENTITY_FIELD_UPDATES)
-                    && observer.wants_entity_field_updates()
                     && observer.should_capture_entity_fields(entity)
                 {
                     self.field_recipients

@@ -1343,8 +1343,8 @@ fn observer_macro_supports_gated_field_updates() {
 
     #[observer]
     impl CaptureFields {
-        #[crate::wants_entity_field_updates]
-        fn capture(&self) -> bool {
+        #[crate::should_capture_entity_fields]
+        fn capture(&self, _: &Entity) -> bool {
             self.0
         }
 
@@ -1358,8 +1358,8 @@ fn observer_macro_supports_gated_field_updates() {
         CaptureFields(false).interests(),
         Interests::ENTITY_STATE | Interests::ENTITY_FIELD_UPDATES
     );
-    assert!(!CaptureFields(false).wants_entity_field_updates());
-    assert!(CaptureFields(true).wants_entity_field_updates());
+    assert!(!CaptureFields(false).should_capture_entity_fields(&Entity::default()));
+    assert!(CaptureFields(true).should_capture_entity_fields(&Entity::default()));
 }
 
 #[cfg(feature = "entity-field-updates")]
@@ -1391,7 +1391,6 @@ fn entity_capture_filter_defaults_and_shared_observer_forwarding() {
     assert!(shared.should_capture_entity_fields(&included));
     assert!(Unfiltered.should_capture_entity_fields(&excluded));
     assert!(Unfiltered.should_capture_entity_fields(&included));
-    assert!(shared.wants_entity_field_updates());
 }
 
 #[cfg(feature = "entity-field-updates")]

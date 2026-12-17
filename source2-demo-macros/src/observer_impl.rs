@@ -114,7 +114,6 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     let mut on_entity_body = quote!();
     let mut on_entity_field_updates_body = quote!();
     let mut full_packet_snapshot = None;
-    let mut entity_field_updates = None;
     let mut capture_entity_fields = None;
     let mut capture_filters = Vec::new();
     let mut interests_override = None;
@@ -227,22 +226,19 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                                 Err(error) => errors.extend(error.to_compile_error()),
                             }
                         }
-                        "on_field_update" | "wants_entity_field_updates" | "should_capture_entity_fields"
-                            if !cfg!(feature = "entity-field-updates") =>
-                        {
+                        "on_field_update" | "should_capture_entity_fields" if !cfg!(feature = "entity-field-updates") => {
                             errors.extend(
                                 syn::Error::new_spanned(attr, "field update observers require the entity-field-updates feature").to_compile_error(),
                             );
                         }
-                        "observer_interests" | "wants_full_packet_snapshot" | "wants_entity_field_updates" | "should_capture_entity_fields" => {
+                        "observer_interests" | "wants_full_packet_snapshot" | "should_capture_entity_fields" => {
                             let name = segment.ident.to_string();
-                            let (handler, args) = match name.as_str() {
-                                "observer_interests" => (&mut interests_override, observer_no_args(method, &name)),
-                                "wants_full_packet_snapshot" => {
-                                    (&mut full_packet_snapshot, observer_context_args(method, "#[wants_full_packet_snapshot]"))
-                                }
-                                "should_capture_entity_fields" => (&mut capture_entity_fields, observer_capture_entity_args(method)),
-                                _ => (&mut entity_field_updates, observer_no_args(method, &name)),
+                            let (handler, args) = if name == "observer_interests" {
+                                (&mut interests_override, observer_no_args(method, &name))
+                            } else if name == "wants_full_packet_snapshot" {
+                                (&mut full_packet_snapshot, observer_context_args(method, "#[wants_full_packet_snapshot]"))
+                            } else {
+                                (&mut capture_entity_fields, observer_capture_entity_args(method))
                             };
                             match args {
                                 Ok(args) if handler.is_none() => *handler = Some(quote! { self.#method_name(#args) }),
@@ -651,13 +647,6 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     if let Some(handler) = &full_packet_snapshot {
         obs_body.extend(quote! {
             fn wants_full_packet_snapshot(&self, ctx: &::source2_demo::Context) -> bool {
-                #handler
-            }
-        });
-    }
-    if let Some(handler) = entity_field_updates {
-        obs_body.extend(quote! {
-            fn wants_entity_field_updates(&self) -> bool {
                 #handler
             }
         });
