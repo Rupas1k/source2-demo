@@ -6,7 +6,7 @@ use source2_demo::reader::{Command, SeekableReader};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct EntityChange {
     index: u32,
     handle: u32,
@@ -16,7 +16,7 @@ pub struct EntityChange {
     fields: Vec<FieldChange>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct FieldChange {
     path: Vec<u16>,
     name: String,
@@ -27,6 +27,7 @@ struct FieldChange {
     after: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct TableChange {
     pub id: i32,
     pub name: String,
@@ -39,7 +40,6 @@ struct PacketTarget {
     target: (usize, usize),
     command: usize,
     child: usize,
-    matched: bool,
     collecting: bool,
     finished: bool,
 }
@@ -56,9 +56,10 @@ impl PacketTarget {
         self.command == self.target.0
     }
 
+    /// Collect every matching message in the target command. One pass then
+    /// serves each child of that command.
     fn track_message(&mut self, relevant: bool) {
-        self.collecting = (self.command, self.child) == self.target && relevant;
-        self.matched |= self.collecting;
+        self.collecting = self.is_target_command() && relevant;
         self.child += 1;
     }
 
@@ -78,7 +79,8 @@ impl PacketTarget {
 struct EntityChanges {
     needs_history: bool,
     packet: PacketTarget,
-    changes: Vec<EntityChange>,
+    /// Entity updates for every packet-entities message in the target command.
+    groups: Vec<(usize, Vec<EntityChange>)>,
     fields: Vec<FieldChange>,
 }
 
@@ -94,6 +96,9 @@ impl EntityChanges {
     fn track_packet_message(&mut self, id: u32) -> ObserverResult {
         self.packet
             .track_message(id == SvcMessages::SvcPacketEntities as u32);
+        if self.packet.collecting {
+            self.groups.push((self.packet.child - 1, Vec::new()));
+        }
         Ok(())
     }
 
@@ -141,18 +146,20 @@ impl EntityChanges {
                         })
                     }));
             }
-            self.changes.push(EntityChange {
-                index: entity.index(),
-                handle: entity.handle(),
-                class: entity.class().name().to_owned(),
-                class_id: entity.class().id(),
-                fields: std::mem::take(&mut self.fields),
-                operation: match event {
-                    EntityEvents::Created => "Created",
-                    EntityEvents::Updated => "Updated",
-                    EntityEvents::Deleted => "Deleted",
-                },
-            });
+            if let Some((_, changes)) = self.groups.last_mut() {
+                changes.push(EntityChange {
+                    index: entity.index(),
+                    handle: entity.handle(),
+                    class: entity.class().name().to_owned(),
+                    class_id: entity.class().id(),
+                    fields: std::mem::take(&mut self.fields),
+                    operation: match event {
+                        EntityEvents::Created => "Created",
+                        EntityEvents::Updated => "Updated",
+                        EntityEvents::Deleted => "Deleted",
+                    },
+                });
+            }
         }
         Ok(())
     }
@@ -162,7 +169,8 @@ impl EntityChanges {
 struct StringTableChanges {
     packet: PacketTarget,
     creating: bool,
-    table: Option<TableChange>,
+    /// String-table messages for every child of the target command.
+    tables: Vec<(usize, TableChange)>,
 }
 
 #[observer]
@@ -190,15 +198,18 @@ impl StringTableChanges {
     #[on_string_table]
     fn track_string_table(&mut self, table: &StringTable, modified: &[i32]) -> ObserverResult {
         if self.packet.collecting {
-            self.table = Some(TableChange {
-                id: table.index(),
-                name: table.name().to_owned(),
-                created: self.creating,
-                rows: modified
-                    .iter()
-                    .map(|&index| table.get_row(index as usize).cloned())
-                    .collect::<Result<_, _>>()?,
-            });
+            self.tables.push((
+                self.packet.child - 1,
+                TableChange {
+                    id: table.index(),
+                    name: table.name().to_owned(),
+                    created: self.creating,
+                    rows: modified
+                        .iter()
+                        .map(|&index| table.get_row(index as usize).cloned())
+                        .collect::<Result<_, _>>()?,
+                },
+            ));
         }
         Ok(())
     }
@@ -210,6 +221,8 @@ pub(super) struct EntityCursor {
     parser: ReplayParser,
     observer: Rc<RefCell<EntityChanges>>,
     from_snapshot: bool,
+    command: Option<usize>,
+    groups: Vec<(usize, Vec<EntityChange>)>,
 }
 
 impl EntityCursor {
@@ -220,6 +233,8 @@ impl EntityCursor {
             parser,
             observer,
             from_snapshot: false,
+            command: None,
+            groups: Vec::new(),
         })
     }
 
@@ -231,28 +246,10 @@ impl EntityCursor {
         seek: bool,
     ) -> Result<EntityChanges, String> {
         self.observer.borrow_mut().packet = PacketTarget::new(command, child);
-        let mut next = commands.partition_point(|c| c.range.end <= self.parser.replay_position());
-        if seek
-            && commands[next..command]
-                .iter()
-                .any(|c| c.id == EDemoCommands::DemFullPacket as u32)
-        {
-            let tick = commands[command - 1].tick;
-            if tick > 0 {
-                self.parser
-                    .jump_to_tick(tick as u32)
-                    .map_err(|e| e.to_string())?;
-                next = commands.partition_point(|c| c.range.end <= self.parser.replay_position());
-                self.from_snapshot = true;
-            }
-        }
+        let (next, jumped) = align(&mut self.parser, commands, command, seek)?;
+        self.from_snapshot = jumped;
         self.observer.borrow_mut().packet.command = next;
-        inspect(
-            &mut self.parser,
-            &self.observer,
-            |state| &state.packet,
-            "Entity changes are unavailable for this packet snapshot.",
-        )
+        take_finished(&mut self.parser, &self.observer, |state| &state.packet)
     }
 }
 
@@ -263,6 +260,15 @@ pub(super) fn changes(
     command: usize,
     child: usize,
 ) -> Result<Vec<EntityChange>, String> {
+    if let Some(cursor) = cached.as_ref() {
+        if cursor.command == Some(command) {
+            return group(
+                &cursor.groups,
+                child,
+                "Entity changes are unavailable for this packet snapshot.",
+            );
+        }
+    }
     let target = commands.get(command).ok_or("Unknown demo command")?;
     let mut cursor = match cached.take() {
         Some(cursor) if cursor.parser.replay_position() < target.range.end => cursor,
@@ -276,47 +282,128 @@ pub(super) fn changes(
         cursor = Box::new(EntityCursor::new(file)?);
         state = cursor.read(commands, command, child, false)?;
     }
+    let groups = std::mem::take(&mut state.groups);
+    let result = group(
+        &groups,
+        child,
+        "Entity changes are unavailable for this packet snapshot.",
+    );
     if target.tick > 0 && target.id == EDemoCommands::DemPacket as u32 {
+        cursor.command = Some(command);
+        cursor.groups = groups;
         *cached = Some(cursor);
     }
-    Ok(state.changes)
+    result
 }
 
-pub fn table_changes(
+pub(super) struct StringTableCursor {
+    parser: ReplayParser,
+    observer: Rc<RefCell<StringTableChanges>>,
+    command: Option<usize>,
+    tables: Vec<(usize, TableChange)>,
+}
+
+impl StringTableCursor {
+    fn new(file: &ReplayFile) -> Result<Self, String> {
+        let mut parser = Parser::from_reader(file.reader()).map_err(|e| e.to_string())?;
+        let observer = parser.register_observer::<StringTableChanges>();
+        Ok(Self {
+            parser,
+            observer,
+            command: None,
+            tables: Vec::new(),
+        })
+    }
+
+    fn read(&mut self, commands: &[Command], command: usize, child: usize) -> Result<(), String> {
+        self.observer.borrow_mut().packet = PacketTarget::new(command, child);
+        let (next, _) = align(&mut self.parser, commands, command, true)?;
+        self.observer.borrow_mut().packet.command = next;
+        let state = take_finished(&mut self.parser, &self.observer, |state| &state.packet)?;
+        self.command = Some(command);
+        self.tables = state.tables;
+        Ok(())
+    }
+}
+
+pub(super) fn table_changes(
+    cached: &mut Option<Box<StringTableCursor>>,
+    commands: &[Command],
     file: &ReplayFile,
     command: usize,
     child: usize,
 ) -> Result<TableChange, String> {
-    let mut parser = Parser::from_reader(file.reader()).map_err(|e| e.to_string())?;
-    let observer = parser.add_observer(StringTableChanges {
-        packet: PacketTarget::new(command, child),
-        ..Default::default()
-    });
-    let state = inspect(
-        &mut parser,
-        &observer,
-        |observer| &observer.packet,
-        "String-table changes are unavailable for this packet snapshot.",
-    )?;
-    state
-        .table
-        .ok_or_else(|| "String-table entries are unavailable for this packet.".to_owned())
+    if let Some(cursor) = cached.as_ref() {
+        if cursor.command == Some(command) {
+            return group(
+                &cursor.tables,
+                child,
+                "String-table entries are unavailable for this packet.",
+            );
+        }
+    }
+    let target = commands.get(command).ok_or("Unknown demo command")?;
+    let mut cursor = match cached.take() {
+        Some(cursor) if cursor.parser.replay_position() < target.range.end => cursor,
+        _ => Box::new(StringTableCursor::new(file)?),
+    };
+    cursor.read(commands, command, child)?;
+    let result = group(
+        &cursor.tables,
+        child,
+        "String-table entries are unavailable for this packet.",
+    );
+    *cached = Some(cursor);
+    result
 }
 
-fn inspect<T: Default>(
+/// Continue a parser that is still before `command`. A full packet in between
+/// restores entity and string-table state, then parsing resumes up to the target.
+fn align(
+    parser: &mut ReplayParser,
+    commands: &[Command],
+    command: usize,
+    seek: bool,
+) -> Result<(usize, bool), String> {
+    let mut next = commands.partition_point(|c| c.range.end <= parser.replay_position());
+    let mut jumped = false;
+    if seek
+        && next < command
+        && commands[next..command]
+            .iter()
+            .any(|c| c.id == EDemoCommands::DemFullPacket as u32)
+    {
+        let tick = commands[command - 1].tick;
+        if tick > 0 {
+            parser
+                .jump_to_tick(tick as u32)
+                .map_err(|e| e.to_string())?;
+            next = commands.partition_point(|c| c.range.end <= parser.replay_position());
+            jumped = true;
+        }
+    }
+    Ok((next, jumped))
+}
+
+fn group<T: Clone>(groups: &[(usize, T)], child: usize, missing: &str) -> Result<T, String> {
+    groups
+        .iter()
+        .find(|(index, _)| *index == child)
+        .map(|(_, value)| value.clone())
+        .ok_or_else(|| missing.to_owned())
+}
+
+fn take_finished<T: Default>(
     parser: &mut ReplayParser,
     observer: &RefCell<T>,
     packet: impl FnOnce(&T) -> &PacketTarget,
-    unavailable: &str,
 ) -> Result<T, String> {
     let result = parser.run_to_end();
     let mut state = observer.borrow_mut();
-    let packet = packet(&state);
-    if !packet.finished {
+    if !packet(&state).finished {
+        drop(state);
         result.map_err(|error| error.to_string())?;
-    }
-    if !packet.matched {
-        return Err(unavailable.into());
+        return Err("Stopped before the requested command.".into());
     }
     Ok(std::mem::take(&mut *state))
 }

@@ -13,6 +13,7 @@ use wasm_bindgen::JsError;
 pub struct ReplaySession {
     parser: Parser<'static, source2_demo::reader::SeekableReader<Cursor<ReplayBytes>>>,
     file: ReplayBytes,
+    field_cursor: Option<crate::messages::field_source::FieldCursor>,
 }
 
 #[derive(Default)]
@@ -35,7 +36,11 @@ impl ReplaySession {
         let cursor = Cursor::new(file.clone());
         let mut parser = Parser::from_reader(cursor).map_err(to_js_error)?;
         parser.register_observer::<InspectorState>();
-        Ok(Self { parser, file })
+        Ok(Self {
+            parser,
+            file,
+            field_cursor: None,
+        })
     }
 
     #[wasm_bindgen(js_name = "openMessages")]
@@ -44,23 +49,27 @@ impl ReplaySession {
     }
 
     #[wasm_bindgen(js_name = "findFieldSource")]
-    pub fn find_field_source(&self, index: usize, path: Vec<u16>) -> Result<String, JsError> {
+    pub fn find_field_source(&mut self, index: usize, path: Vec<u16>) -> Result<String, JsError> {
+        let position = self.parser.replay_position();
         let entity = self
             .parser
             .context()
             .entities()
             .get_by_index(index)
             .map_err(to_js_error)?;
-        let Some(value) = entity.field_value(&path) else {
+        let handle = entity.handle();
+        let Some(value) = entity.field_value(&path).cloned() else {
             return Ok("null".into());
         };
+        let commands = self.file.commands()?.clone();
         let source = crate::messages::field_source::find(
+            &mut self.field_cursor,
             &self.file,
-            self.file.commands()?,
-            self.parser.replay_position(),
-            entity.handle(),
+            &commands,
+            position,
+            handle,
             path,
-            value,
+            &value,
         )
         .map_err(to_js_error)?;
         Ok(serde_json::to_string(&source)?)

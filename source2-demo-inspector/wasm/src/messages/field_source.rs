@@ -1,6 +1,10 @@
+use crate::input::ReplayBytes;
 use serde::Serialize;
 use source2_demo::prelude::*;
-use source2_demo::reader::Command;
+use source2_demo::reader::{Command, SeekableReader};
+use std::cell::RefCell;
+use std::io::Cursor;
+use std::rc::Rc;
 
 #[derive(Serialize)]
 pub struct MessageLocation {
@@ -116,8 +120,98 @@ impl FieldTrace {
     }
 }
 
-pub fn find(
-    file: &[u8],
+pub(crate) struct FieldCursor {
+    parser: Parser<'static, SeekableReader<Cursor<ReplayBytes>>>,
+    trace: Rc<RefCell<FieldTrace>>,
+    handle: u32,
+    path: Vec<u16>,
+    stop_command: usize,
+}
+
+impl FieldCursor {
+    fn start(
+        file: ReplayBytes,
+        handle: u32,
+        path: Vec<u16>,
+        stop_command: usize,
+    ) -> Result<Self, String> {
+        let mut parser =
+            Parser::from_reader(Cursor::new(file)).map_err(|error| error.to_string())?;
+        let trace = parser.add_observer(FieldTrace {
+            handle,
+            path: path.clone(),
+            stop_command,
+            ..Default::default()
+        });
+        Ok(Self {
+            parser,
+            trace,
+            handle,
+            path,
+            stop_command,
+        })
+    }
+
+    /// Keep parsing the same field when the session has moved forward.
+    /// A different field, or an earlier tick, has to start over: this trace only
+    /// remembers the latest write.
+    fn reusable(&self, handle: u32, path: &[u16], stop_command: usize) -> bool {
+        self.handle == handle && self.path == path && self.stop_command <= stop_command
+    }
+
+    fn advance_to(&mut self, stop_command: usize) -> Result<(), String> {
+        let finished = self.trace.borrow().finished;
+        if finished && self.stop_command == stop_command {
+            return Ok(());
+        }
+        if finished {
+            let mut trace = self.trace.borrow_mut();
+            // The previous run stopped without advancing past its command.
+            trace.command = self.stop_command + 1;
+            trace.child = 0;
+            trace.collecting = false;
+            trace.finished = false;
+            trace.write = None;
+            trace.stop_command = stop_command;
+        }
+        self.stop_command = stop_command;
+        let result = self.parser.run_to_end();
+        if !self.trace.borrow().finished {
+            result.map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn source(&self, commands: &[Command], expected: &FieldValue) -> Option<FieldSource> {
+        let tick = |command: usize| commands[command].tick.max(0);
+        let location = |command, child| MessageLocation {
+            command,
+            child,
+            tick: tick(command),
+        };
+        self.trace
+            .borrow()
+            .source
+            .as_ref()
+            .filter(|(_, value)| value == expected)
+            .map(|(origin, _)| match *origin {
+                Origin::Creation(command, child) => FieldSource::Creation {
+                    location: location(command, child),
+                },
+                Origin::Update(command, child) => FieldSource::Update {
+                    location: location(command, child),
+                },
+                Origin::Baseline(class_id, command) => FieldSource::Baseline {
+                    class_id,
+                    tick: tick(command),
+                },
+            })
+    }
+}
+
+pub(crate) fn find(
+    cursor: &mut Option<FieldCursor>,
+    file: &ReplayBytes,
     commands: &[Command],
     position: usize,
     handle: u32,
@@ -130,38 +224,18 @@ pub fn find(
     else {
         return Ok(None);
     };
-    let mut parser = Parser::from_slice(file).map_err(|error| error.to_string())?;
-    let trace = parser.add_observer(FieldTrace {
-        handle,
-        path,
-        stop_command,
-        ..Default::default()
-    });
-    let result = parser.run_to_end();
-    let trace = trace.borrow();
-    if !trace.finished {
-        result.map_err(|error| error.to_string())?;
-    }
-    let tick = |command: usize| commands[command].tick.max(0);
-    let location = |command, child| MessageLocation {
-        command,
-        child,
-        tick: tick(command),
-    };
-    Ok(trace
-        .source
+    let reuse = cursor
         .as_ref()
-        .filter(|(_, value)| value == expected)
-        .map(|(origin, _)| match *origin {
-            Origin::Creation(command, child) => FieldSource::Creation {
-                location: location(command, child),
-            },
-            Origin::Update(command, child) => FieldSource::Update {
-                location: location(command, child),
-            },
-            Origin::Baseline(class_id, command) => FieldSource::Baseline {
-                class_id,
-                tick: tick(command),
-            },
-        }))
+        .is_some_and(|current| current.reusable(handle, &path, stop_command));
+    if !reuse {
+        *cursor = Some(FieldCursor::start(
+            file.clone(),
+            handle,
+            path.clone(),
+            stop_command,
+        )?);
+    }
+    let cursor = cursor.as_mut().expect("field cursor");
+    cursor.advance_to(stop_command)?;
+    Ok(cursor.source(commands, expected))
 }

@@ -51,6 +51,7 @@ pub struct MessageInspector {
     fired_events: Option<Vec<events::FiredEvent>>,
     search_index: Option<SearchIndex>,
     entity_cursor: Option<Box<changes::EntityCursor>>,
+    table_cursor: Option<Box<changes::StringTableCursor>>,
 }
 
 impl MessageInspector {
@@ -88,6 +89,7 @@ impl MessageInspector {
             payload_size: 0,
             search_index: None,
             entity_cursor: None,
+            table_cursor: None,
             fired_events: None,
         })
     }
@@ -288,12 +290,11 @@ impl MessageInspector {
 
     #[wasm_bindgen(js_name = "stringTableChangeInfo")]
     pub fn string_table_change_info(
-        &self,
+        &mut self,
         command: usize,
         child: usize,
     ) -> Result<String, JsError> {
-        let table = changes::table_changes(&self.file, command, child)
-            .map_err(|error| JsError::new(&error))?;
+        let table = self.string_table(command, child)?;
         Ok(serde_json::to_string(
             &(table.created || !table.rows.is_empty()).then_some((table.id, table.name)),
         )?)
@@ -307,8 +308,7 @@ impl MessageInspector {
     ) -> Result<String, JsError> {
         use fields::Field;
 
-        let table = changes::table_changes(&self.file, command, child)
-            .map_err(|error| JsError::new(&error))?;
+        let table = self.string_table(command, child)?;
         let rows = table
             .rows
             .iter()
@@ -329,6 +329,21 @@ impl MessageInspector {
             ],
         );
         Ok(serde_json::to_string(&vec![table])?)
+    }
+
+    fn string_table(
+        &mut self,
+        command: usize,
+        child: usize,
+    ) -> Result<changes::TableChange, JsError> {
+        changes::table_changes(
+            &mut self.table_cursor,
+            &self.commands,
+            &self.file,
+            command,
+            child,
+        )
+        .map_err(|error| JsError::new(&error))
     }
 
     #[wasm_bindgen(js_name = "payloadSize")]
