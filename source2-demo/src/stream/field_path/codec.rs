@@ -1,32 +1,52 @@
-use crate::reader::{BitsReader, SliceReader};
+use crate::entity::field::FieldPath;
 use crate::stream::field_path::{FieldOp, FIELD_OPS};
+use crate::stream::reader::{BitsReader, SliceReader};
 use bitter::BitReader;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
-use std::rc::Rc;
+use std::sync::LazyLock;
 
 const DECODE_TABLE_BITS: u32 = 8;
 const DECODE_TABLE_LEN: usize = 1 << DECODE_TABLE_BITS;
 
 #[derive(Clone, Debug)]
 pub(crate) struct FieldPathCodec {
-    tree: Rc<FieldPathTree>,
-    decode_table: Rc<[Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN]>,
+    tree: &'static FieldPathTree,
+    decode_table: &'static [Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN],
 }
 
 impl Default for FieldPathCodec {
     fn default() -> Self {
-        let tree = Rc::new(FieldPathTree::default());
+        static TREE: LazyLock<FieldPathTree> = LazyLock::new(FieldPathTree::default);
+        static TABLE: LazyLock<[Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN]> =
+            LazyLock::new(|| TREE.decode_table());
         Self {
-            decode_table: Rc::new(tree.decode_table()),
-            tree,
+            decode_table: &TABLE,
+            tree: &TREE,
         }
     }
 }
 
 impl FieldPathCodec {
+    #[inline(always)]
+    pub(crate) fn read_paths(&self, reader: &mut SliceReader, mut emit: impl FnMut(FieldPath)) {
+        let mut fp = FieldPath::default();
+        // read_op refills the lookahead before decoding each path operation.
+        loop {
+            match self.read_op(reader) {
+                FieldOp::FieldPathEncodeFinish => break,
+                FieldOp::PlusOne => fp.inc_curr(1),
+                FieldOp::PlusTwo => fp.inc_curr(2),
+                FieldOp::PlusThree => fp.inc_curr(3),
+                FieldOp::PlusFour => fp.inc_curr(4),
+                op => op.execute(reader, &mut fp),
+            }
+            emit(fp);
+        }
+    }
+
     #[inline]
-    pub(crate) fn read_op(&self, reader: &mut SliceReader) -> FieldOp {
+    fn read_op(&self, reader: &mut SliceReader) -> FieldOp {
         reader.refill();
         if reader.bit_reader.lookahead_bits() >= DECODE_TABLE_BITS {
             let bits = reader.bit_reader.peek(DECODE_TABLE_BITS) as usize;
@@ -36,7 +56,7 @@ impl FieldPathCodec {
             }
         }
 
-        let mut node = self.tree.as_ref();
+        let mut node = self.tree;
         loop {
             node = if reader.read_bool() {
                 node.right()

@@ -1,14 +1,14 @@
 #[cfg(feature = "entity-field-updates")]
 use crate::entity::field::FieldValue;
 use crate::entity::field::{Decode, FieldPath, FieldState, Serializer};
-use crate::reader::{BitsReader, SliceReader};
-use crate::stream::field_path::{FieldOp, FieldPathCodec};
+use crate::stream::field_path::FieldPathCodec;
+use crate::stream::reader::SliceReader;
 
 const PATHS_CAPACITY: usize = 16384;
 
 pub(crate) struct FieldReader {
     codec: FieldPathCodec,
-    paths_buf: Box<[FieldPath; PATHS_CAPACITY]>,
+    pub(crate) paths_buf: Box<[FieldPath; PATHS_CAPACITY]>,
 }
 
 impl Default for FieldReader {
@@ -32,9 +32,9 @@ impl FieldReader {
         state: &mut FieldState,
     ) {
         let count = self.read_paths(reader);
-        self.paths_buf[..count].iter_mut().for_each(|fp| {
+        state.set_fields(&self.paths_buf[..count], |fp| {
             let (decoder, vector_length) = serializer.get_decoder(fp);
-            state.set(fp, decoder.decode(reader), vector_length);
+            (decoder.decode(reader), vector_length)
         });
     }
 
@@ -44,32 +44,26 @@ impl FieldReader {
         reader: &mut SliceReader,
         serializer: &Serializer,
         state: &mut FieldState,
-        mut on_write: impl FnMut(&FieldPath, &FieldState, &FieldValue),
+        on_write: impl FnMut(&FieldPath, &mut Option<FieldValue>, &FieldValue),
     ) {
         let count = self.read_paths(reader);
-        for path in &self.paths_buf[..count] {
-            let (decoder, vector_length) = serializer.get_decoder(path);
-            let value = decoder.decode(reader);
-            on_write(path, state, &value);
-            state.set(path, value, vector_length);
-        }
+        state.set_fields_with(
+            &self.paths_buf[..count],
+            |fp| {
+                let (decoder, vector_length) = serializer.get_decoder(fp);
+                (decoder.decode(reader), vector_length)
+            },
+            on_write,
+        );
     }
 
     #[inline(always)]
-    fn read_paths(&mut self, reader: &mut SliceReader) -> usize {
+    pub(crate) fn read_paths(&mut self, reader: &mut SliceReader) -> usize {
         let mut i = 0;
-        let mut fp = FieldPath::default();
-        reader.refill();
-        loop {
-            let op = self.codec.read_op(reader);
-            if let FieldOp::FieldPathEncodeFinish = op {
-                break;
-            }
-            op.execute(reader, &mut fp);
+        self.codec.read_paths(reader, |fp| {
             self.paths_buf[i] = fp;
             i += 1;
-            reader.refill();
-        }
+        });
         i
     }
 }

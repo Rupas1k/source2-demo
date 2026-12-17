@@ -59,6 +59,7 @@ pub enum MessageRewrite {
 pub trait DemoRewriter {
     /// Declares which rewrite callbacks this rewriter is interested in.
     ///
+    /// The writer records these flags once at registration.
     /// Return an empty [`RewriteInterests`] to leave the demo unchanged.
     fn interests(&self) -> RewriteInterests {
         RewriteInterests::empty()

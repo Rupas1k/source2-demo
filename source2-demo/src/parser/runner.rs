@@ -4,10 +4,11 @@
 //! controlling replay parsing execution.
 
 use crate::error::ParserError;
-use crate::parser::demo::{DemoCommands, DemoMessages};
+use crate::parser::messages::DemoMessages;
+use crate::parser::DemoCommands;
 use crate::parser::Parser;
 use crate::proto::*;
-use crate::reader::*;
+use crate::stream::reader::{MessageReader, OuterMessage};
 use crate::Entity;
 use std::cmp::min;
 use std::mem;
@@ -115,12 +116,13 @@ pub trait DemoRunner {
 
 impl<'a, R> DemoRunner for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn run_to_end(&mut self) -> Result<(), ParserError> {
         self.prologue()?;
 
-        while let Some(message) = self.reader.read_next_message()? {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_into(&mut message)? {
             self.on_tick_start(message.tick)?;
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
         }
@@ -136,7 +138,8 @@ where
 
         let target_tick = min(target_tick, self.last_tick);
 
-        while let Some(message) = self.reader.read_next_message()? {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_into(&mut message)? {
             self.on_tick_start(message.tick)?;
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
             if self.context.tick >= target_tick {
@@ -159,7 +162,7 @@ where
             self.context.last_full_packet_tick = u32::MAX;
             self.context.tick = u32::MAX;
             self.context.net_tick = u32::MAX;
-            self.reader.seek(16);
+            self.reader.seek_command(16)?;
 
             self.context.entities.entities_vec = vec![Entity::default(); 8192];
 
@@ -178,18 +181,19 @@ where
     }
 }
 
-impl<R: BitsReader + MessageReader> Parser<'_, R> {
+impl<R: MessageReader> Parser<'_, R> {
     fn seek_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
         if target_tick == 0 {
             self.context.tick = 0;
             self.context.previous_tick = 0;
+            let mut message = OuterMessage::default();
             loop {
-                let position = self.reader.position();
-                let Some(message) = self.reader.read_next_message()? else {
+                let position = self.reader.command_position();
+                if !self.reader.read_next_into(&mut message)? {
                     break;
-                };
+                }
                 if (message.tick as i32) > 0 {
-                    self.reader.seek(position);
+                    self.reader.seek_command(position)?;
                     break;
                 }
                 self.on_demo_command(message.msg_type, message.buf.as_slice())?;
@@ -199,15 +203,16 @@ impl<R: BitsReader + MessageReader> Parser<'_, R> {
 
         // A regular packet can precede a full packet at the same tick.
         // Replay that tick in command order, just as run_to_tick does.
-        let mut packets = self.full_packets.before(&mut self.reader, target_tick);
+        let mut packets = self.full_packets.before(&mut self.reader, target_tick)?;
         self.skip_deltas = !packets.is_empty();
+        let mut message = OuterMessage::default();
         loop {
             if let Some(index) = packets.next() {
-                self.reader.seek(self.full_packets.offset(index));
+                self.reader.seek_command(self.full_packets.offset(index))?;
             }
-            let Some(message) = self.reader.read_next_message()? else {
+            if !self.reader.read_next_into(&mut message)? {
                 break;
-            };
+            }
             self.context.previous_tick = self.context.tick;
             self.context.tick = message.tick;
 

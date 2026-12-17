@@ -1,7 +1,7 @@
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct FieldPath {
     pub(crate) path: [u16; 7],
-    pub(crate) last: usize,
+    pub(crate) last: u8,
 }
 
 impl Default for FieldPath {
@@ -16,19 +16,24 @@ impl Default for FieldPath {
 
 impl FieldPath {
     #[inline]
+    pub(crate) fn last_index(&self) -> usize {
+        usize::from(self.last)
+    }
+
+    #[inline]
     pub(crate) fn as_slice(&self) -> &[u16] {
-        &self.path[..=self.last]
+        &self.path[..=self.last_index()]
     }
 
     #[inline]
     pub(crate) fn push(&mut self, val: u16) {
         self.last += 1;
-        self.path[self.last] = val;
+        self.path[self.last_index()] = val;
     }
 
     #[inline]
     pub(crate) fn pop(&mut self, n: usize) {
-        self.last -= n;
+        self.last -= n as u8;
     }
 
     #[inline]
@@ -43,6 +48,6 @@ impl FieldPath {
 
     #[inline]
     pub(crate) fn inc_curr(&mut self, val: u16) {
-        self.path[self.last] = self.path[self.last].wrapping_add(val)
+        self.inc(self.last_index(), val);
     }
 }

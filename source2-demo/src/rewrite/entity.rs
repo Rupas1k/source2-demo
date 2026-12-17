@@ -1,17 +1,99 @@
+use super::{
+    DecodedEntityField, DemoWriter, EntityRewriteState, FieldReplacement, FieldRewriteFilter,
+};
 use crate::entity::field::{Decode, Encode, FieldPath, FieldState, Serializer, Skip};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{DecodedEntityField, DemoWriter, FieldReplacement};
 use crate::proto::{CSvcMsgPacketEntities, Message};
-use crate::reader::{BitsReader, FieldPathCodec, MessageReader, SliceReader};
 use crate::stream::copy::{bit_position, copy_original_bits};
-use crate::stream::field_path::FieldOp;
-use crate::writer::{BitsWriter, BitstreamWriter};
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
+use crate::stream::writer::{BitsWriter, BitstreamWriter};
+use crate::{Class, HashMap};
 use std::io::{Seek, Write};
+use std::rc::Rc;
+
+// Cache only static filters. A match still runs the actual callbacks.
+pub(super) struct ClassFilterCache {
+    class: Rc<Class>,
+    // Root fields are dense. The outer Option marks a populated slot,
+    // and a missing name in that slot means no filter matched.
+    roots: Vec<Option<Option<Rc<str>>>>,
+    nested: HashMap<FieldPath, Option<Rc<str>>>,
+}
+
+impl ClassFilterCache {
+    fn new(class: &Rc<Class>) -> Self {
+        Self {
+            class: class.clone(),
+            roots: vec![None; class.serializer.fields.len()],
+            nested: HashMap::default(),
+        }
+    }
+
+    fn matching_name(&mut self, filters: &[FieldRewriteFilter], fp: &FieldPath) -> Option<Rc<str>> {
+        let class = &self.class;
+        let resolve = || {
+            let name = class.serializer.get_name(fp);
+            filters
+                .iter()
+                .any(|filter| filter(class.name(), Some(&name)))
+                .then_some(name)
+        };
+        if fp.last == 0 {
+            self.roots[fp.path[0] as usize]
+                .get_or_insert_with(resolve)
+                .clone()
+        } else {
+            self.nested.entry(*fp).or_insert_with(resolve).clone()
+        }
+    }
+}
+
+impl EntityRewriteState {
+    fn class_cache<'c>(
+        caches: &'c mut HashMap<i32, ClassFilterCache>,
+        class: &Rc<Class>,
+    ) -> &'c mut ClassFilterCache {
+        let cache = caches
+            .entry(class.id())
+            .or_insert_with(|| ClassFilterCache::new(class));
+        if !Rc::ptr_eq(&cache.class, class) {
+            *cache = ClassFilterCache::new(class);
+        }
+        cache
+    }
+
+    pub(super) fn read_paths(&mut self, reader: &mut SliceReader) {
+        self.rewrite_paths.clear();
+        self.field_path_codec
+            .read_paths(reader, |fp| self.rewrite_paths.push(fp));
+    }
+
+    pub(super) fn decode_tracked_fields(&mut self, reader: &mut SliceReader, entity: &mut Entity) {
+        let class = &entity.class;
+        self.decoded_fields.clear();
+        let cache = Self::class_cache(&mut self.filter_cache, class);
+        entity.state.set_fields(&self.rewrite_paths, |fp| {
+            let (decoder, vector_length) = class.serializer.get_decoder(fp);
+            let value_start = bit_position(reader);
+            let value = decoder.decode(reader);
+            if let Some(name) = cache.matching_name(&self.filters, fp) {
+                self.decoded_fields.push(DecodedEntityField {
+                    fp: *fp,
+                    vector_length,
+                    name,
+                    value_start,
+                    value_end: bit_position(reader),
+                });
+            }
+            (value, vector_length)
+        });
+    }
+}
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn rewrite_svc_packet_entities(
@@ -42,7 +124,6 @@ where
         let mut reader = SliceReader::new(entity_data);
         self.entity_rewrite.replacements.clear();
         let mut index = usize::MAX;
-        let path_reader = self.entity_rewrite.field_path_codec.clone();
 
         for _ in 0..updated_entries {
             let delta = reader.read_ubit_var();
@@ -52,10 +133,10 @@ where
 
             match EntityEvents::from_cmd(cmd) {
                 EntityEvents::Created => {
-                    self.rewrite_entity_created(&mut reader, &path_reader, index)?;
+                    self.rewrite_entity_created(&mut reader, index)?;
                 }
                 EntityEvents::Updated => {
-                    self.rewrite_entity_updated(&mut reader, &path_reader, index)?;
+                    self.rewrite_entity_updated(&mut reader, index);
                 }
                 EntityEvents::Deleted => {
                     self.parser.context.entities.entities_vec[index].index = u32::MAX;
@@ -97,7 +178,6 @@ where
     fn rewrite_entity_created(
         &mut self,
         reader: &mut SliceReader<'_>,
-        path_reader: &FieldPathCodec,
         index: usize,
     ) -> Result<(), ParserError> {
         let class_id = reader.read_bits(self.parser.context.classes.class_id_size) as i32;
@@ -116,34 +196,12 @@ where
         let state = self.entity_baseline_state(class_id, &class.serializer);
         let mut entity = Entity::new(index as u32, serial, class, state);
 
-        let track = self.should_track_entity(EntityEvents::Created, &entity);
-        let rewrite = self.should_rewrite_entity(EntityEvents::Created, &entity);
-        if track || rewrite {
-            self.rewrite_fields(
-                reader,
-                path_reader,
-                EntityEvents::Created,
-                &mut entity,
-                track,
-                rewrite,
-            )?;
-        } else {
-            self.skip_original_fields(reader, path_reader, &entity);
-        }
-        if !track {
-            entity.state = FieldState::default();
-        }
+        self.rewrite_fields(reader, EntityEvents::Created, &mut entity);
         self.parser.context.entities.entities_vec[index] = entity;
-
         Ok(())
     }
 
-    fn rewrite_entity_updated(
-        &mut self,
-        reader: &mut SliceReader<'_>,
-        path_reader: &FieldPathCodec,
-        index: usize,
-    ) -> Result<(), ParserError> {
+    fn rewrite_entity_updated(&mut self, reader: &mut SliceReader<'_>, index: usize) {
         let class = self.parser.context.entities.entities_vec[index]
             .class
             .clone();
@@ -157,93 +215,49 @@ where
             &mut self.parser.context.entities.entities_vec[index],
             placeholder,
         );
-        let track = self.should_track_entity(EntityEvents::Updated, &entity);
-        let rewrite = self.should_rewrite_entity(EntityEvents::Updated, &entity);
-        if track || rewrite {
-            self.rewrite_fields(
-                reader,
-                path_reader,
-                EntityEvents::Updated,
-                &mut entity,
-                track,
-                rewrite,
-            )?;
-        } else {
-            self.skip_original_fields(reader, path_reader, &entity);
-        }
-        if !track {
-            entity.state = FieldState::default();
-        }
+        self.rewrite_fields(reader, EntityEvents::Updated, &mut entity);
         self.parser.context.entities.entities_vec[index] = entity;
-
-        Ok(())
-    }
-
-    fn skip_original_fields(
-        &mut self,
-        reader: &mut SliceReader<'_>,
-        path_reader: &FieldPathCodec,
-        entity: &Entity,
-    ) {
-        self.entity_rewrite.rewrite_paths.clear();
-        let mut fp = FieldPath::default();
-
-        loop {
-            reader.refill();
-            let op = path_reader.read_op(reader);
-            if let FieldOp::FieldPathEncodeFinish = op {
-                break;
-            }
-            op.execute(reader, &mut fp);
-            self.entity_rewrite.rewrite_paths.push(fp);
-        }
-
-        for fp in &self.entity_rewrite.rewrite_paths {
-            let (decoder, _) = entity.class.serializer.get_decoder(fp);
-            decoder.skip(reader);
-        }
     }
 
     fn rewrite_fields(
         &mut self,
         reader: &mut SliceReader<'_>,
-        path_reader: &FieldPathCodec,
         event: EntityEvents,
         entity: &mut Entity,
-        track: bool,
-        rewrite: bool,
-    ) -> Result<(), ParserError> {
-        self.entity_rewrite.rewrite_paths.clear();
-        let mut fp = FieldPath::default();
-
-        loop {
-            reader.refill();
-            let op = path_reader.read_op(reader);
-            if op == FieldOp::FieldPathEncodeFinish {
-                break;
-            }
-            op.execute(reader, &mut fp);
-            self.entity_rewrite.rewrite_paths.push(fp);
-        }
-
+    ) {
+        let track = self.should_track_entity(event, entity);
+        let rewrite = self.should_rewrite_entity(event, entity);
+        self.entity_rewrite.read_paths(reader);
         if !rewrite {
-            for fp in self.entity_rewrite.rewrite_paths.iter() {
-                let (decoder, vector_length) = entity.class.serializer.get_decoder(fp);
-                let value = decoder.decode(reader);
-                entity.state.set(fp, value, vector_length);
+            let paths = &self.entity_rewrite.rewrite_paths;
+            let serializer = &entity.class.serializer;
+            if track {
+                entity.state.set_fields(paths, |fp| {
+                    let (decoder, vector_length) = serializer.get_decoder(fp);
+                    (decoder.decode(reader), vector_length)
+                });
+            } else {
+                for fp in paths {
+                    let (decoder, _) = serializer.get_decoder(fp);
+                    decoder.skip(reader);
+                }
+                entity.state = FieldState::default();
             }
-            return Ok(());
+            return;
         }
 
         if !track {
-            let mut paths = std::mem::take(&mut self.entity_rewrite.rewrite_paths);
-            for fp in paths.iter().copied() {
-                let name = entity.class.serializer.get_name(&fp);
+            for i in 0..self.entity_rewrite.rewrite_paths.len() {
+                let fp = self.entity_rewrite.rewrite_paths[i];
                 let (decoder, vector_length) = entity.class.serializer.get_decoder(&fp);
-                if !self.matches_field(entity.class.name(), Some(&name)) {
+                let cache = EntityRewriteState::class_cache(
+                    &mut self.entity_rewrite.filter_cache,
+                    &entity.class,
+                );
+                let Some(name) = cache.matching_name(&self.entity_rewrite.filters, &fp) else {
                     decoder.skip(reader);
                     continue;
-                }
+                };
                 let value_start = bit_position(reader);
                 let value = decoder.decode(reader);
                 let value_end = bit_position(reader);
@@ -259,34 +273,11 @@ where
                     });
                 }
             }
-            paths.clear();
-            self.entity_rewrite.rewrite_paths = paths;
-            return Ok(());
+            entity.state = FieldState::default();
+            return;
         }
 
-        self.entity_rewrite.decoded_fields.clear();
-        let mut paths = std::mem::take(&mut self.entity_rewrite.rewrite_paths);
-        for fp in paths.iter().copied() {
-            let (decoder, vector_length) = entity.class.serializer.get_decoder(&fp);
-            let value_start = bit_position(reader);
-            let value = decoder.decode(reader);
-            let value_end = bit_position(reader);
-            entity.state.set(&fp, value, vector_length);
-            let name = entity.class.serializer.get_name(&fp);
-            if !self.matches_field(entity.class.name(), Some(&name)) {
-                continue;
-            }
-            self.entity_rewrite.decoded_fields.push(DecodedEntityField {
-                fp,
-                vector_length,
-                name,
-                value_start,
-                value_end,
-            });
-        }
-        paths.clear();
-        self.entity_rewrite.rewrite_paths = paths;
-
+        self.entity_rewrite.decode_tracked_fields(reader, entity);
         let mut decoded_fields = std::mem::take(&mut self.entity_rewrite.decoded_fields);
         for field in decoded_fields.drain(..) {
             let Some(value) = entity.state.get_value(&field.fp) else {
@@ -308,8 +299,6 @@ where
             }
         }
         self.entity_rewrite.decoded_fields = decoded_fields;
-
-        Ok(())
     }
 
     fn entity_baseline_state(&mut self, class_id: i32, serializer: &Serializer) -> FieldState {

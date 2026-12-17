@@ -1,11 +1,11 @@
 use crate::entity::field::*;
 use crate::entity::*;
-use crate::game::Game;
 use crate::error::{ParserError, StringTableError};
+use crate::game::Game;
 #[cfg(feature = "entity-field-updates")]
 use crate::metadata::EntityFieldUpdate;
 use crate::proto::*;
-use crate::reader::*;
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 #[cfg(feature = "entity-field-updates")]
 use crate::Interests;
 use crate::{try_observers, Parser, StringTable};
@@ -40,7 +40,7 @@ pub trait SvcMsg {
 
 impl<'a, R> SvcMsg for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn server_info(&mut self, server_info: CSvcMsgServerInfo) -> Result<(), ParserError> {
         self.context.classes.class_id_size =
@@ -178,7 +178,11 @@ where
         let serial = reader.read_bits_unchecked(17);
         let _ = reader.read_var_u32();
 
-        let class = self.context.classes.get_by_id_rc(class_id as usize)?.clone();
+        let class = self
+            .context
+            .classes
+            .get_by_id_rc(class_id as usize)?
+            .clone();
 
         let entity_baseline = self
             .context
@@ -275,7 +279,7 @@ where
 #[cfg(feature = "entity-field-updates")]
 impl<'a, R> Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     pub(crate) fn read_entity_fields(
         &mut self,
@@ -309,12 +313,12 @@ where
 
         let class_name = entity.class.name();
         let capture_all = self.field_recipients.iter().any(|r| r.filter.is_none());
-        let mut updates = Vec::new();
+        let mut updates = std::mem::take(&mut self.field_updates);
         self.field_reader.read_fields_with(
             reader,
             serializer,
             &mut entity.state,
-            |path, state, value| {
+            |path, previous, value| {
                 let name = serializer.get_name(path);
                 if !capture_all
                     && !self
@@ -328,7 +332,7 @@ where
                     path: path.as_slice().to_vec(),
                     name: name.to_string(),
                     field_type: serializer.get_type(path).to_string(),
-                    before: state.get_value(path).cloned(),
+                    before: previous.take(),
                     after: value.clone(),
                 });
             },
@@ -340,6 +344,8 @@ where
                 &updates,
             )?;
         }
+        updates.clear();
+        self.field_updates = updates;
         Ok(())
     }
 }

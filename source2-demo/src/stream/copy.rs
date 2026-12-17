@@ -1,6 +1,6 @@
 use crate::error::ParserError;
-use crate::reader::SliceReader;
-use crate::writer::{BitsWriter, BitstreamWriter};
+use crate::stream::reader::SliceReader;
+use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use bitter::BitReader;
 
 pub(crate) fn bit_position(reader: &SliceReader<'_>) -> usize {

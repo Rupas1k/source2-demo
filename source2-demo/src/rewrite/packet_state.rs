@@ -1,16 +1,16 @@
+use super::{DemoWriter, INSTANCE_BASELINE_TABLE};
 use crate::error::ParserError;
 use crate::game::Game;
-use crate::parser::demo::writer::{DemoWriter, INSTANCE_BASELINE_TABLE};
 use crate::proto::{
     CSvcMsgCreateStringTable, CSvcMsgServerInfo, CSvcMsgUpdateStringTable, Message, SvcMessages,
 };
-use crate::reader::{BitsReader, MessageReader};
+use crate::stream::reader::MessageReader;
 use crate::StringTable;
 use std::io::{Seek, Write};
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn process_packet_message_state(

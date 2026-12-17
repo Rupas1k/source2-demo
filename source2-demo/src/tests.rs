@@ -145,10 +145,7 @@ fn citadel_combat_log_dispatches_at_tick_end_with_names() {
 use crate::CitadelCombatLogEntry;
 
 use crate::error::ParserError;
-use crate::parser::{
-    Context, DemoRewriter, DemoRunner, DemoWriter, Interests, MessageRewrite, Observer,
-    ObserverResult, PacketMessage, Parser, RewriteInterests,
-};
+use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
 use crate::proto::{
     csvc_msg_game_event, csvc_msg_game_event_list, CDemoFileInfo, CDemoPacket, CNetMsgTick,
     CSvcMsgGameEvent, CSvcMsgGameEventList, CSvcMsgServerInfo, CUserMessageSayText2,
@@ -160,11 +157,12 @@ use crate::proto::{CDotaUserMsgChatMessage, EDotaUserMessages};
 use crate::proto::{CitadelUserMessageIds, ECitadelGameEvents};
 #[cfg(feature = "cs2")]
 use crate::proto::{ECsgoGameEvents, ECstrike15UserMessages};
-use crate::reader::{BitsReader, MessageReader, SliceReader};
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::writer::{
     write_demo_message, write_demo_message_with_compression, write_var_u64_to_vec, BitsWriter,
     BitstreamWriter,
 };
+use crate::writer::{DemoRewriter, DemoWriter, MessageRewrite, PacketMessage, RewriteInterests};
 #[cfg(feature = "dota")]
 use crate::CombatLogEntry;
 use crate::{Entity, EntityEvents, FieldValue, GameEvent, StringTable};
@@ -229,6 +227,22 @@ fn replay_with_playback_ticks(
 
 fn sync_payload() -> Vec<u8> {
     Vec::new()
+}
+
+impl<R: MessageReader, W: std::io::Write + std::io::Seek> DemoWriter<'_, R, W> {
+    fn rewrite_packet_data(
+        &mut self,
+        tick: u32,
+        data: &[u8],
+        process_state: bool,
+    ) -> Result<Vec<u8>, ParserError> {
+        use crate::rewrite::packet::PacketDataRewrite;
+
+        match self.rewrite_packet_data_if_changed(tick, data, process_state)? {
+            PacketDataRewrite::Unchanged => Ok(data.to_vec()),
+            PacketDataRewrite::Changed(data) => Ok(data),
+        }
+    }
 }
 
 fn demo_packet_payload(messages: &[(i32, &[u8])]) -> Vec<u8> {
@@ -364,6 +378,88 @@ fn normal_sign_bit_matches_reader_encoding() {
     }
 }
 
+#[test]
+fn field_type_display_preserves_generic_pointer_and_array_syntax() {
+    use crate::entity::field::FieldType;
+
+    let ty = FieldType::new("CUtlVector<CHandle<CUnit>>[4]");
+    assert_eq!(ty.to_string(), "CUtlVector< CHandle< CUnit > >[4]");
+    assert_eq!(
+        FieldType::new("CBodyComponent").to_string(),
+        "CBodyComponent*"
+    );
+}
+
+#[test]
+fn quantized_scalar_and_vector_reuse_component_settings() {
+    use crate::entity::field::{Decode, Encode, FieldDecoder, FieldProperties, FieldType, Skip};
+
+    let properties = FieldProperties {
+        encoder: None,
+        encoder_flags: 0,
+        bit_count: 8,
+        low_value: 0.0,
+        high_value: 255.0,
+    };
+    let scalar = FieldDecoder::from_field(&FieldType::new("float32"), properties);
+    let vector = FieldDecoder::from_field(&FieldType::new("Vector"), properties);
+    let value = FieldValue::Vector3D([0.0, 32.0, 128.0]);
+    let mut bytes = Vec::new();
+    let mut writer = BitstreamWriter::new(&mut bytes);
+    vector.encode(&mut writer, &value).unwrap();
+    scalar
+        .encode(&mut writer, &FieldValue::Float(64.0))
+        .unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    assert_eq!(bytes, [0, 32, 128, 64]);
+
+    let mut reader = SliceReader::new(&bytes);
+    assert_eq!(vector.decode(&mut reader), value);
+    scalar.skip(&mut reader);
+    assert_eq!(reader.remaining_bytes(), 0);
+
+    let mut reader = SliceReader::new(&bytes);
+    vector.skip(&mut reader);
+    assert_eq!(scalar.decode(&mut reader), FieldValue::Float(64.0));
+}
+
+#[test]
+fn normal_vectors_and_simulation_time_ignore_component_bit_count() {
+    use crate::entity::field::{
+        Decode, Encode, FieldDecoder, FieldEncoder, FieldProperties, FieldType, Skip,
+    };
+
+    let special = |name, encoder| {
+        FieldDecoder::from_field(
+            &FieldType::new(name),
+            FieldProperties {
+                encoder: Some(encoder),
+                encoder_flags: 0,
+                bit_count: 0,
+                low_value: 0.0,
+                high_value: 0.0,
+            },
+        )
+    };
+    let normal = special("Vector", FieldEncoder::Normal);
+    let time = special("GameTime_t", FieldEncoder::SimTime);
+    let value = FieldValue::Vector3D([0.0, 0.0, -1.0]);
+    let mut bytes = Vec::new();
+    let mut writer = BitstreamWriter::new(&mut bytes);
+    normal.encode(&mut writer, &value).unwrap();
+    time.encode(&mut writer, &FieldValue::Float(2.0)).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+
+    let mut reader = SliceReader::new(&bytes);
+    assert_eq!(normal.decode(&mut reader), value);
+    assert_eq!(reader.read_var_u32(), 60);
+    let mut reader = SliceReader::new(&bytes);
+    normal.skip(&mut reader);
+    assert_eq!(time.decode(&mut reader), FieldValue::Float(2.0));
+}
+
 // CS2 CBeam m_fWidth. Truncating kept a RoundUp marker bit the server never wrote.
 #[test]
 fn round_up_dropped_when_high_quantizes_exactly() {
@@ -420,19 +516,22 @@ fn indexes_unknown_and_compressed_commands_without_decoding() {
 
 #[test]
 fn full_packet_index_skips_payloads_and_restores_reader_position() {
-    fn check(mut reader: impl BitsReader, offsets: &[usize]) {
-        reader.seek(16);
+    fn check(mut reader: impl crate::stream::reader::MessageReader, offsets: &[usize]) {
+        reader.seek_command(16).unwrap();
         let mut index = crate::stream::reader::FullPacketIndex::default();
         for (target, expected) in [(2, 0..0), (3, 0..1), (3842, 0..1), (6000, 0..2), (3, 0..1)] {
-            assert_eq!(index.before(&mut reader, target), expected);
-            assert_eq!(reader.position(), 16);
+            assert_eq!(index.before(&mut reader, target).unwrap(), expected);
+            assert_eq!(reader.command_position(), 16);
         }
         assert_eq!(index.offset(0), offsets[0]);
         assert_eq!(index.offset(1), offsets[1]);
-        reader.seek(offsets[1]);
-        assert_eq!(index.before(&mut reader, 4000), 1..2);
-        assert_eq!(reader.position(), offsets[1]);
-        assert_eq!(reader.read_var_u32(), EDemoCommands::DemFullPacket as u32);
+        reader.seek_command(offsets[1]).unwrap();
+        assert_eq!(index.before(&mut reader, 4000).unwrap(), 1..2);
+        assert_eq!(reader.command_position(), offsets[1]);
+        assert_eq!(
+            reader.next_header().unwrap().unwrap().id,
+            EDemoCommands::DemFullPacket as u32
+        );
     }
 
     let mut offsets = Vec::new();
@@ -558,6 +657,60 @@ fn compressed_demo_message_round_trips_through_reader() {
     assert_eq!(message.tick, 123);
     assert_eq!(message.buf, payload);
     assert!(message.compressed);
+}
+
+#[test]
+fn string_table_updates_seed_key_history_once_and_reuse_it() {
+    use crate::proto::CSvcMsgUpdateStringTable;
+    use crate::writer::StringTableEntryUpdate;
+
+    #[derive(Default)]
+    struct Keys(Vec<String>);
+    impl DemoRewriter for Keys {
+        fn interests(&self) -> RewriteInterests {
+            RewriteInterests::STRING_TABLE_ENTRIES
+        }
+
+        fn rewrite_string_table_entry(
+            &mut self,
+            _: &Context,
+            _: u32,
+            _: &str,
+            entry: &mut StringTableEntryUpdate,
+        ) -> Result<(), ParserError> {
+            self.0.push(entry.key().unwrap().to_owned());
+            Ok(())
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut writer = DemoWriter::from_slice(&replay, Cursor::new(Vec::new())).unwrap();
+    let keys = writer.register_rewriter::<Keys>();
+    let table = StringTable::default();
+    table.keys.borrow_mut().push("a".into());
+    writer.parser.context.string_tables.tables.push(table);
+
+    for (prefix_len, suffix) in [(1, b'b'), (2, b'c')] {
+        let mut data = Vec::new();
+        let mut bits = BitstreamWriter::new(&mut data);
+        bits.write_bits(3, 0b111).unwrap(); // Next row, key present, compressed prefix.
+        bits.write_bits(5, 0).unwrap(); // First history slot.
+        bits.write_bits(5, prefix_len).unwrap();
+        bits.write_bytes(&[suffix, 0]).unwrap();
+        bits.write_bits(1, 0).unwrap(); // No value.
+        bits.flush().unwrap();
+        drop(bits);
+        let mut msg = CSvcMsgUpdateStringTable {
+            table_id: Some(0),
+            num_changed_entries: Some(1),
+            string_data: Some(data),
+            ..Default::default()
+        };
+        assert!(!writer
+            .rewrite_update_string_table_entries(0, &mut msg)
+            .unwrap());
+    }
+    assert_eq!(keys.borrow().0, ["ab", "abc"]);
 }
 
 #[test]
@@ -1980,6 +2133,361 @@ fn writer_macro_typed_packet_callback_can_receive_msg_type() {
     assert_eq!(rewriter.typed_msg_type, NetMessages::NetTick as i32);
 }
 
+#[test]
+fn keep_preserves_original_snappy_encoding() {
+    struct Keep;
+    impl DemoRewriter for Keep {
+        fn interests(&self) -> RewriteInterests {
+            RewriteInterests::DEMO_MESSAGE
+        }
+    }
+    let mut replay = minimal_replay();
+    // Two separate literal runs for "ab" are valid but differ from encoder output.
+    replay.extend_from_slice(&[
+        (EDemoCommands::DemConsoleCmd as u8) | (EDemoCommands::DemIsCompressed as u8),
+        0,
+        5,
+        2,
+        0,
+        b'a',
+        0,
+        b'b',
+    ]);
+    let mut writer = DemoWriter::from_slice(&replay, Cursor::new(Vec::new())).unwrap();
+    writer.add_rewriter(Keep);
+    writer.run().unwrap();
+    assert_eq!(writer.into_parts().1.into_inner(), replay);
+}
+
+#[test]
+fn sparse_edits_preserve_unaligned_runs_and_allow_empty_packets() {
+    let replay = minimal_replay();
+    let mut writer = DemoWriter::from_slice(&replay, Cursor::new(Vec::new())).unwrap();
+    writer.add_rewriter(ReplaceAndDropPacketMessages);
+    let input = packet_data(&[
+        (1, &[1]),
+        (2, &[2]),
+        (8, &[]),
+        (3, &[3]),
+        (7, &[4]),
+        (4, &[5]),
+        (8, &[6]),
+    ]);
+    let expected = packet_data(&[(1, &[1]), (2, &[2]), (3, &[3]), (7, &[9, 9]), (4, &[5])]);
+    assert_eq!(
+        writer.rewrite_packet_data(0, &input, false).unwrap(),
+        expected
+    );
+    let drops = packet_data(&[(8, &[1]), (8, &[2])]);
+    assert!(writer
+        .rewrite_packet_data(0, &drops, false)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn missing_file_info_is_an_error_for_both_readers() {
+    let replay = replay_with_messages(&[]);
+    assert!(matches!(
+        Parser::from_slice(&replay),
+        Err(ParserError::ReplayEncodingError)
+    ));
+    assert!(matches!(
+        Parser::from_reader(Cursor::new(replay)),
+        Err(ParserError::ReplayEncodingError)
+    ));
+}
+
+#[test]
+fn registered_callbacks_share_state_and_chain_replacements_in_order() {
+    struct Append {
+        byte: u8,
+        outer_calls: usize,
+        packet_calls: usize,
+    }
+    impl DemoRewriter for Append {
+        fn interests(&self) -> RewriteInterests {
+            RewriteInterests::DEMO_MESSAGE | RewriteInterests::PACKET_MESSAGE
+        }
+
+        fn rewrite_demo_message(
+            &mut self,
+            _: &Context,
+            _: u32,
+            _: EDemoCommands,
+            _: &[u8],
+        ) -> Result<MessageRewrite, ParserError> {
+            self.outer_calls += 1;
+            Ok(MessageRewrite::Keep)
+        }
+
+        fn rewrite_packet_message(
+            &mut self,
+            _: &Context,
+            _: u32,
+            _: i32,
+            payload: &[u8],
+        ) -> Result<MessageRewrite, ParserError> {
+            self.packet_calls += 1;
+            let mut bytes = payload.to_vec();
+            bytes.push(self.byte);
+            Ok(MessageRewrite::Replace(bytes))
+        }
+    }
+    let mut replay = minimal_replay();
+    for tick in [1, 2] {
+        write_demo_message_with_compression(
+            &mut replay,
+            EDemoCommands::DemPacket,
+            tick,
+            &demo_packet_payload(&[(9, &[0])]),
+            true,
+        )
+        .unwrap();
+    }
+    let mut writer = DemoWriter::from_reader(Cursor::new(replay), Cursor::new(Vec::new())).unwrap();
+    let handles = [1, 2].map(|byte| {
+        writer.add_rewriter(Append {
+            byte,
+            outer_calls: 0,
+            packet_calls: 0,
+        })
+    });
+    writer.run().unwrap();
+    for handle in handles {
+        let handler = handle.borrow();
+        assert_eq!((handler.outer_calls, handler.packet_calls), (3, 2));
+    }
+    let output = writer.into_parts().1.into_inner();
+    let mut reader = SliceReader::new(&output[16..]);
+    reader.read_next_message().unwrap().unwrap();
+    for tick in [1, 2] {
+        let message = reader.read_next_message().unwrap().unwrap();
+        assert_eq!(message.tick, tick);
+        assert!(message.compressed);
+        let packet = CDemoPacket::decode(message.buf.as_slice()).unwrap();
+        assert_eq!(decode_packet_data(packet.data()), vec![(9, vec![0, 1, 2])]);
+    }
+}
+
+#[test]
+fn command_readers_agree_across_short_reads_and_seeks() {
+    use crate::stream::reader::{OuterMessage, SeekableReader};
+    use std::io::{self, Read, Seek, SeekFrom};
+
+    struct Chunked<'a>(Cursor<&'a [u8]>);
+    impl Read for Chunked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let len = buf.len().min(7);
+            self.0.read(&mut buf[..len])
+        }
+    }
+    impl Seek for Chunked<'_> {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    let mut data = Vec::new();
+    let mut offsets = Vec::new();
+    let mut state = 1u32;
+    let large: Vec<u8> = (0..100_000)
+        .map(|_| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 24) as u8
+        })
+        .collect();
+    let cases = [
+        (u32::MAX, false, &large[..2]),
+        (128, true, &large[..]),
+        (129, false, &large[..]),
+        (130, true, &large[..3]),
+        (131, false, &large[..0]),
+    ];
+    for (tick, compressed, payload) in cases {
+        offsets.push(data.len());
+        write_demo_message_with_compression(
+            &mut data,
+            EDemoCommands::DemPacket,
+            tick,
+            payload,
+            compressed,
+        )
+        .unwrap();
+    }
+    let mut slice = SliceReader::new(&data);
+    let mut stream = SeekableReader::new(Chunked(Cursor::new(&data))).unwrap();
+    let mut message = OuterMessage::default();
+    for (i, (tick, compressed, payload)) in cases.into_iter().enumerate() {
+        assert_eq!(stream.command_position(), offsets[i]);
+        assert!(stream.read_next_into(&mut message).unwrap());
+        let expected = slice.read_next_message().unwrap().unwrap();
+        assert_eq!(message.msg_type, expected.msg_type);
+        assert_eq!((message.tick, message.compressed), (tick, compressed));
+        assert_eq!(message.buf, payload);
+        assert_eq!(message.buf, expected.buf);
+        assert_eq!(stream.command_position(), slice.command_position());
+    }
+    assert!(!stream.read_next_into(&mut message).unwrap());
+    stream.seek_command(offsets[1]).unwrap();
+    assert!(stream.read_next_into(&mut message).unwrap());
+    assert_eq!(message.buf, large);
+}
+
+#[test]
+fn packet_payload_borrows_the_single_field_and_handles_extra_fields() {
+    use crate::stream::reader::packet_payload;
+    use std::borrow::Cow;
+    let bytes = demo_packet_payload(&[(17, &[42; 256])]);
+    let expected = packet_data(&[(17, &[42; 256])]);
+    assert!(matches!(packet_payload(&bytes).unwrap(),Cow::Borrowed(data) if data==expected));
+    for extended in [
+        [&[8, 1][..], &bytes].concat(),
+        [&bytes[..], &[8, 1]].concat(),
+    ] {
+        assert_eq!(packet_payload(&extended).unwrap().as_ref(), expected);
+    }
+}
+
+#[test]
+fn compact_field_path_supports_all_seven_components() {
+    use crate::entity::field::FieldPath;
+    assert_eq!(std::mem::size_of::<FieldPath>(), 16);
+    let mut path = FieldPath::default();
+    path.inc_curr(1);
+    for index in 1..=6 {
+        path.push(index);
+    }
+    assert_eq!(path.path, [0, 1, 2, 3, 4, 5, 6]);
+    path.pop(6);
+    path.inc_curr(2);
+    path.push(9);
+    assert_eq!(&path.path[..=path.last_index()], &[2, 9]);
+}
+
+#[test]
+fn batched_field_writes_preserve_baseline_and_apply_in_order() {
+    use crate::entity::field::{FieldPath, FieldState};
+    let mut root = FieldPath::default();
+    root.inc_curr(1);
+    let mut child = root;
+    child.push(5);
+    let mut nested = child;
+    nested.push(7);
+    let mut baseline = FieldState::default();
+    baseline.set(&root, FieldValue::Boolean(true), false);
+    baseline.set(&child, FieldValue::String("original".into()), false);
+    let mut entity = baseline.clone();
+    let mut n = 0;
+    entity.set_fields(&[], |_| unreachable!());
+    entity.set_fields(&[child, nested, root, child], |_| {
+        n += 1;
+        (FieldValue::Signed32(n), false)
+    });
+    assert_eq!(entity.get_value(&root), Some(&FieldValue::Signed32(3)));
+    assert_eq!(entity.get_value(&child), Some(&FieldValue::Signed32(4)));
+    assert_eq!(entity.get_value(&nested), Some(&FieldValue::Signed32(2)));
+    assert_eq!(baseline.get_value(&root), Some(&FieldValue::Boolean(true)));
+    assert_eq!(
+        baseline.get_value(&child),
+        Some(&FieldValue::String("original".into()))
+    );
+    assert!(baseline.get_state(&nested).is_none());
+}
+
+#[test]
+fn captured_writes_observe_each_previous_value_without_changing_the_baseline() {
+    use crate::entity::field::{FieldPath, FieldState};
+    let mut path = FieldPath::default();
+    path.inc_curr(1);
+    path.push(3);
+    let mut baseline = FieldState::default();
+    baseline.set(&path, FieldValue::String("original".into()), false);
+    let mut entity = baseline.clone();
+    let mut writes = Vec::new();
+    let mut values = ["first", "second"].into_iter();
+    entity.set_fields_with(
+        &[path, path],
+        |_| (FieldValue::String(values.next().unwrap().into()), false),
+        |_, previous, value| writes.push((previous.take(), value.clone())),
+    );
+    assert_eq!(writes[0].0.as_ref(), baseline.get_value(&path));
+    assert_eq!(writes[0].1, FieldValue::String("first".into()));
+    assert_eq!(writes[1].0.as_ref(), Some(&writes[0].1));
+    assert_eq!(writes[1].1, FieldValue::String("second".into()));
+    assert_eq!(entity.get_value(&path), Some(&writes[1].1));
+    assert_eq!(
+        baseline.get_value(&path),
+        Some(&FieldValue::String("original".into()))
+    );
+}
+
+#[test]
+fn field_decoder_distinguishes_container_and_element_paths() {
+    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldPath, FieldType, Serializer};
+    use std::rc::Rc;
+    fn field(model: FieldModel, decoder: FieldDecoder) -> Rc<Field> {
+        Rc::new(Field {
+            var_name: "test".into(),
+            send_node: None,
+            field_type: Rc::new(FieldType::new("uint32")),
+            model,
+            decoder,
+        })
+    }
+    let mut inner = Serializer::default();
+    inner.fields.push(field(
+        FieldModel::ValueVector(FieldDecoder::Signed32),
+        FieldDecoder::Unsigned32,
+    ));
+    let inner = Rc::new(inner);
+    let mut serializer = Serializer::default();
+    serializer.fields.push(field(
+        FieldModel::Pointer(inner.clone()),
+        FieldDecoder::Boolean,
+    ));
+    serializer
+        .fields
+        .push(field(FieldModel::Vector(inner), FieldDecoder::Signed16));
+    let mut path = FieldPath::default();
+    path.inc_curr(1);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        (&FieldDecoder::Boolean, false)
+    ));
+    path.push(0);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        (&FieldDecoder::Unsigned32, true)
+    ));
+    path.push(2);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        (&FieldDecoder::Signed32, false)
+    ));
+    path.pop(2);
+    path.inc_curr(1);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        (&FieldDecoder::Signed16, true)
+    ));
+    path.push(12);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        (&FieldDecoder::Signed16, false)
+    ));
+    path.push(0);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        (&FieldDecoder::Unsigned32, true)
+    ));
+    path.push(3);
+    assert!(matches!(
+        serializer.get_decoder(&path),
+        (&FieldDecoder::Signed32, false)
+    ));
+}
+
 #[cfg(feature = "entity-field-updates")]
 mod field_capture {
     use crate::entity::field::*;
@@ -2169,6 +2677,20 @@ mod field_rewrite {
     const INPUT: u8 = 0b1010_1000;
     const EDITED: u8 = INPUT | (1 << 6);
 
+    fn test_class(fields: [&str; 3]) -> Rc<Class> {
+        let mut serializer = Serializer::default();
+        for name in fields {
+            serializer.fields.push(Rc::new(Field {
+                var_name: name.into(),
+                send_node: None,
+                field_type: Rc::new(FieldType::new("bool")),
+                model: FieldModel::Value,
+                decoder: FieldDecoder::Boolean,
+            }));
+        }
+        Rc::new(Class::new(0, "CTest".into(), serializer.into()))
+    }
+
     fn fixture(replay: &mut Vec<u8>) -> DemoWriter<'_, SliceReader<'_>, Cursor<Vec<u8>>> {
         replay.extend_from_slice(b"PBDEMS2\0\x10\0\0\0\0\0\0\0");
         write_demo_message(
@@ -2179,17 +2701,7 @@ mod field_rewrite {
         )
         .unwrap();
         let mut writer = DemoWriter::from_slice(replay, Cursor::new(Vec::new())).unwrap();
-        let mut serializer = Serializer::default();
-        for name in ["first", "target", "last"] {
-            serializer.fields.push(Rc::new(Field {
-                var_name: name.into(),
-                send_node: None,
-                field_type: Rc::new(FieldType::new("bool")),
-                model: FieldModel::Value,
-                decoder: FieldDecoder::Boolean,
-            }));
-        }
-        let class = Rc::new(Class::new(0, "CTest".into(), serializer.into()));
+        let class = test_class(["first", "target", "last"]);
         writer
             .parser
             .context
@@ -2231,6 +2743,20 @@ mod field_rewrite {
     }
 
     #[test]
+    fn missing_field_lookups_are_local_to_each_serializer() {
+        let a = test_class(["first", "target", "last"]);
+        let b = test_class(["other", "target", "last"]);
+        for name in ["other", "other", "missing", "other"] {
+            assert!(matches!(
+                a.serializer.get_path(name),
+                Err(crate::error::SerializerError::NoFieldPath(missing)) if missing == name
+            ));
+            assert_eq!(a.serializer.get_path("first").unwrap().as_slice(), &[0]);
+        }
+        assert_eq!(b.serializer.get_path("other").unwrap().as_slice(), &[0]);
+    }
+
+    #[test]
     fn filters_are_additive_and_preserve_unmatched_baseline_bits() {
         let mut replay = Vec::new();
         let mut writer = fixture(&mut replay);
@@ -2245,6 +2771,52 @@ mod field_rewrite {
                 .unwrap(),
             Some(vec![EDITED, 0x5a])
         );
+    }
+
+    #[test]
+    fn reused_class_ids_do_not_inherit_field_filter_decisions() {
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(Edit(true));
+        assert_eq!(
+            writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
+            Some(vec![EDITED])
+        );
+
+        // The same class ID now has the target at path 0 instead of path 1.
+        writer.parser.context.classes.classes_vec[0] = test_class(["target", "first", "last"]);
+        assert_eq!(
+            writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
+            Some(vec![INPUT ^ (1 << 5)])
+        );
+    }
+
+    #[test]
+    fn new_rewriters_can_match_previously_rejected_fields() {
+        struct First;
+        #[rewriter]
+        impl First {
+            #[rewrite_field(field = "first")]
+            fn flip(&mut self, value: bool) -> bool {
+                !value
+            }
+        }
+
+        for track in [true, false] {
+            let mut replay = Vec::new();
+            let mut writer = fixture(&mut replay);
+            writer.add_rewriter(Edit(track));
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                [0, EDITED]
+            );
+            writer.add_rewriter(First);
+            // The first value follows three PlusOne codes and Finish.
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                [0, EDITED ^ (1 << 5)]
+            );
+        }
     }
 
     #[test]
@@ -2351,5 +2923,52 @@ mod field_rewrite {
             [0, EDITED]
         );
         assert_eq!(mixed.borrow().0, 2);
+    }
+}
+
+mod packed_paths {
+    use crate::entity::field::FieldPath;
+    use crate::stream::field_path::FieldOp;
+    use crate::stream::reader::{BitsReader, SliceReader};
+
+    #[test]
+    fn packed_pushes_consume_both_deltas_and_leave_the_next_bit() {
+        for (op, width) in [
+            (FieldOp::PushOneLeftDeltaNRightNonZeroPack6Bits, 3),
+            (FieldOp::PushOneLeftDeltaNRightNonZeroPack8Bits, 4),
+        ] {
+            for left in 0..1u16 << width {
+                for right in 0..1u16 << width {
+                    let bytes = (left | (right << width) | (1 << (width * 2))).to_le_bytes();
+                    let mut reader = SliceReader::new(&bytes);
+                    reader.refill();
+                    let mut path = FieldPath::default();
+                    op.execute(&mut reader, &mut path);
+                    // The initial path starts at -1.
+                    assert_eq!(path.path[..2], [left + 1, right + 1]);
+                    assert_eq!(path.last_index(), 1);
+                    assert!(reader.read_bool());
+                }
+            }
+        }
+    }
+}
+
+mod path_reader {
+    use crate::stream::reader::BitsReader;
+    use crate::stream::reader::{FieldReader, SliceReader};
+
+    #[test]
+    fn path_increments_cross_lookahead_boundary_and_preserve_payload() {
+        // 64 PlusOne codes, PlusTwo, PlusThree, PlusFour, Finish, then four payload bits.
+        let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0x37, 0xed, 0x57];
+        let mut reader = SliceReader::new(&bytes);
+        let mut fields = FieldReader::default();
+        assert_eq!(fields.read_paths(&mut reader), 67);
+        for (path, index) in fields.paths_buf.iter().zip((0..64).chain([65, 68, 72])) {
+            assert_eq!(path.path[0], index);
+            assert_eq!(path.last_index(), 0);
+        }
+        assert_eq!(reader.read_bits(4), 5);
     }
 }

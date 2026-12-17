@@ -37,19 +37,61 @@ impl FieldState {
     #[inline]
     pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue, vector_length: bool) {
         let length = vector_length.then(|| v.u32() as usize);
-        let mut current_state = self;
-        for i in 0..=fp.last {
-            let index = fp.path[i] as usize;
-            let children = current_state.children.make_mut();
-            while children.len() <= index {
-                children.push(FieldState::default());
-            }
-            current_state = &mut children[index];
-        }
-        current_state.value = Some(v);
+        let node = Self::node(self.children.make_mut(), fp);
+        node.value = Some(v);
         if let Some(length) = length {
-            current_state.children.truncate(length);
+            node.children.truncate(length);
         }
+    }
+
+    #[inline]
+    pub(crate) fn set_fields(
+        &mut self,
+        paths: &[FieldPath],
+        decode: impl FnMut(&FieldPath) -> (FieldValue, bool),
+    ) {
+        self.set_fields_with(paths, decode, |_, _, _| {});
+    }
+
+    #[inline]
+    pub(crate) fn set_fields_with(
+        &mut self,
+        paths: &[FieldPath],
+        mut decode: impl FnMut(&FieldPath) -> (FieldValue, bool),
+        mut on_write: impl FnMut(&FieldPath, &mut Option<FieldValue>, &FieldValue),
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        // Detach a shared baseline only once for the entire update.
+        let children = self.children.make_mut();
+        for fp in paths {
+            let (value, vector_length) = decode(fp);
+            let node = Self::node(children, fp);
+            on_write(fp, &mut node.value, &value);
+            let length = vector_length.then(|| value.u32() as usize);
+            node.value = Some(value);
+            if let Some(length) = length {
+                node.children.truncate(length);
+            }
+        }
+    }
+
+    #[inline]
+    fn node<'a>(children: &'a mut Vec<Self>, fp: &FieldPath) -> &'a mut Self {
+        let mut node = Self::child_mut(children, fp.path[0] as usize);
+        for i in 1..=fp.last_index() {
+            node = Self::child_mut(node.children.make_mut(), fp.path[i] as usize);
+        }
+        node
+    }
+
+    #[inline]
+    fn child_mut(children: &mut Vec<Self>, index: usize) -> &mut Self {
+        if index >= children.len() {
+            children.resize_with(index + 1, Self::default);
+        }
+        &mut children[index]
     }
 }
 

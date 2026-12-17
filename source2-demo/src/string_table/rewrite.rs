@@ -1,7 +1,7 @@
 use crate::error::ParserError;
 use crate::proto::{CSvcMsgCreateStringTable, CSvcMsgUpdateStringTable};
-use crate::reader::{BitsReader, SliceReader};
-use crate::writer::{BitsWriter, BitstreamWriter};
+use crate::stream::reader::{BitsReader, SliceReader};
+use crate::stream::writer::{BitsWriter, BitstreamWriter};
 
 /// A mutable string table entry update passed to demo rewriters.
 #[derive(Clone, Debug)]
