@@ -247,7 +247,7 @@ impl EntityCursor {
     ) -> Result<EntityChanges, String> {
         self.observer.borrow_mut().packet = PacketTarget::new(command, child);
         let (next, jumped) = align(&mut self.parser, commands, command, seek)?;
-        self.from_snapshot = jumped;
+        self.from_snapshot |= jumped;
         self.observer.borrow_mut().packet.command = next;
         take_finished(&mut self.parser, &self.observer, |state| &state.packet)
     }
