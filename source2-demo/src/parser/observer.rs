@@ -376,20 +376,13 @@ pub trait Observer {
         Ok(())
     }
 
-    /// Controls whether to capture field writes for the current entity operation.
-    #[cfg(feature = "entity-field-updates")]
-    fn wants_entity_field_updates(&self) -> bool {
-        true
-    }
-
-    /// Per-entity variant of [`Observer::wants_entity_field_updates`], checked
-    /// before allocating field update metadata.
+    /// Controls whether this observer receives field writes for one entity.
     ///
-    /// Returning false skips capture and delivery for this observer only; entity
+    /// Returning false skips capture and delivery for this observer only. Entity
     /// state is still decoded. The decision uses the state before this write
     /// batch and is reused for delivery.
     #[cfg(feature = "entity-field-updates")]
-    fn should_capture_entity_fields(&self, entity: &Entity) -> bool {
+    fn should_capture_entity_fields(&self, _entity: &Entity) -> bool {
         true
     }
 
@@ -638,11 +631,6 @@ where
 
     fn on_tick_end(&mut self, ctx: &Context) -> ObserverResult {
         self.borrow_mut().on_tick_end(ctx)
-    }
-
-    #[cfg(feature = "entity-field-updates")]
-    fn wants_entity_field_updates(&self) -> bool {
-        self.borrow().wants_entity_field_updates()
     }
 
     #[cfg(feature = "entity-field-updates")]

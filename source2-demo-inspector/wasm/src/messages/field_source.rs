@@ -66,14 +66,9 @@ impl FieldTrace {
         Ok(())
     }
 
-    #[wants_entity_field_updates]
-    fn is_collecting_fields(&self) -> bool {
-        self.collecting
-    }
-
     #[should_capture_entity_fields]
     fn captures_target(&self, entity: &Entity) -> bool {
-        entity.handle() == self.handle
+        self.collecting && entity.handle() == self.handle
     }
 
     #[on_field_update]

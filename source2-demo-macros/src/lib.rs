@@ -1063,16 +1063,7 @@ pub fn wants_full_packet_snapshot(_attr: TokenStream, item: TokenStream) -> Toke
     item
 }
 
-/// Controls when to capture field writes for `#[on_field_update]`.
-/// The predicate takes `&self` and returns `bool`. Capture defaults to enabled.
-#[cfg(feature = "entity-field-updates")]
-#[proc_macro_attribute]
-pub fn wants_entity_field_updates(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
-}
-
-/// Per-entity variant of `#[wants_entity_field_updates]`, checked before
-/// capturing writes for `#[on_field_update]`.
+/// Controls which entities have field writes captured for `#[on_field_update]`.
 /// Takes `&self` and `&Entity`, returning `bool`. Defaults to true.
 /// The parser checks the predicate once before decoding and reuses the result
 /// for delivery. It does not suppress entity state decoding.
