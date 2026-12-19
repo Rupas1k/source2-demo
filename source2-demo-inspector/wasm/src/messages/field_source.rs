@@ -3,6 +3,7 @@ use serde::Serialize;
 use source2_demo::prelude::*;
 use source2_demo::reader::{Command, SeekableReader};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::rc::Rc;
 
@@ -34,14 +35,13 @@ enum Origin {
 #[derive(Default)]
 struct FieldTrace {
     handle: u32,
-    path: Vec<u16>,
     command: usize,
     child: usize,
     stop_command: usize,
     collecting: bool,
     finished: bool,
-    write: Option<FieldValue>,
-    source: Option<(Origin, FieldValue)>,
+    writes: Vec<(Vec<u16>, FieldValue)>,
+    sources: HashMap<Vec<u16>, (Origin, FieldValue)>,
 }
 
 #[observer]
@@ -78,9 +78,11 @@ impl FieldTrace {
         updates: &[EntityFieldUpdate],
     ) -> ObserverResult {
         if entity.handle() == self.handle {
-            if let Some(write) = updates.iter().rev().find(|write| write.path == self.path) {
-                self.write = Some(write.after.clone());
-            }
+            self.writes.extend(
+                updates
+                    .iter()
+                    .map(|update| (update.path.clone(), update.after.clone())),
+            );
         }
         Ok(())
     }
@@ -90,26 +92,34 @@ impl FieldTrace {
         if entity.handle() != self.handle {
             return Ok(());
         }
-        let write = self.write.take();
         match event {
             EntityEvents::Created => {
-                self.source = if let Some(value) = write {
-                    Some((Origin::Creation(self.command, self.child - 1), value))
-                } else {
-                    entity.field_value(&self.path).map(|value| {
-                        (
-                            Origin::Baseline(entity.class().id(), self.command),
-                            value.clone(),
-                        )
-                    })
-                };
-            }
-            EntityEvents::Updated => {
-                if let Some(value) = write {
-                    self.source = Some((Origin::Update(self.command, self.child - 1), value));
+                self.sources.clear();
+                for field in entity.fields() {
+                    if let Some(value) = field.value {
+                        self.sources.insert(
+                            field.path,
+                            (
+                                Origin::Baseline(entity.class().id(), self.command),
+                                value.clone(),
+                            ),
+                        );
+                    }
                 }
             }
-            EntityEvents::Deleted => self.source = None,
+            EntityEvents::Deleted => {
+                self.sources.clear();
+                self.writes.clear();
+                return Ok(());
+            }
+            EntityEvents::Updated => {}
+        }
+        for (path, value) in self.writes.drain(..) {
+            let origin = match event {
+                EntityEvents::Created => Origin::Creation(self.command, self.child - 1),
+                _ => Origin::Update(self.command, self.child - 1),
+            };
+            self.sources.insert(path, (origin, value));
         }
         Ok(())
     }
@@ -119,22 +129,15 @@ pub(crate) struct FieldCursor {
     parser: Parser<'static, SeekableReader<Cursor<ReplayBytes>>>,
     trace: Rc<RefCell<FieldTrace>>,
     handle: u32,
-    path: Vec<u16>,
     stop_command: usize,
 }
 
 impl FieldCursor {
-    fn start(
-        file: ReplayBytes,
-        handle: u32,
-        path: Vec<u16>,
-        stop_command: usize,
-    ) -> Result<Self, String> {
+    fn start(file: &ReplayBytes, handle: u32, stop_command: usize) -> Result<Self, String> {
         let mut parser =
-            Parser::from_reader(Cursor::new(file)).map_err(|error| error.to_string())?;
+            Parser::from_reader(Cursor::new(file.clone())).map_err(|error| error.to_string())?;
         let trace = parser.add_observer(FieldTrace {
             handle,
-            path: path.clone(),
             stop_command,
             ..Default::default()
         });
@@ -142,16 +145,12 @@ impl FieldCursor {
             parser,
             trace,
             handle,
-            path,
             stop_command,
         })
     }
 
-    /// Keep parsing the same field when the session has moved forward.
-    /// A different field, or an earlier tick, has to start over: this trace only
-    /// remembers the latest write.
-    fn reusable(&self, handle: u32, path: &[u16], stop_command: usize) -> bool {
-        self.handle == handle && self.path == path && self.stop_command <= stop_command
+    fn reusable(&self, handle: u32, stop_command: usize) -> bool {
+        self.handle == handle && self.stop_command <= stop_command
     }
 
     fn advance_to(&mut self, stop_command: usize) -> Result<(), String> {
@@ -166,7 +165,7 @@ impl FieldCursor {
             trace.child = 0;
             trace.collecting = false;
             trace.finished = false;
-            trace.write = None;
+            trace.writes.clear();
             trace.stop_command = stop_command;
         }
         self.stop_command = stop_command;
@@ -177,7 +176,12 @@ impl FieldCursor {
         Ok(())
     }
 
-    fn source(&self, commands: &[Command], expected: &FieldValue) -> Option<FieldSource> {
+    fn source(
+        &self,
+        commands: &[Command],
+        path: &[u16],
+        expected: &FieldValue,
+    ) -> Option<FieldSource> {
         let tick = |command: usize| commands[command].tick.max(0);
         let location = |command, child| MessageLocation {
             command,
@@ -186,8 +190,8 @@ impl FieldCursor {
         };
         self.trace
             .borrow()
-            .source
-            .as_ref()
+            .sources
+            .get(path)
             .filter(|(_, value)| value == expected)
             .map(|(origin, _)| match *origin {
                 Origin::Creation(command, child) => FieldSource::Creation {
@@ -210,7 +214,7 @@ pub(crate) fn find(
     commands: &[Command],
     position: usize,
     handle: u32,
-    path: Vec<u16>,
+    path: &[u16],
     expected: &FieldValue,
 ) -> Result<Option<FieldSource>, String> {
     let Some(stop_command) = commands
@@ -221,16 +225,11 @@ pub(crate) fn find(
     };
     let reuse = cursor
         .as_ref()
-        .is_some_and(|current| current.reusable(handle, &path, stop_command));
+        .is_some_and(|current| current.reusable(handle, stop_command));
     if !reuse {
-        *cursor = Some(FieldCursor::start(
-            file.clone(),
-            handle,
-            path.clone(),
-            stop_command,
-        )?);
+        *cursor = Some(FieldCursor::start(file, handle, stop_command)?);
     }
     let cursor = cursor.as_mut().expect("field cursor");
     cursor.advance_to(stop_command)?;
-    Ok(cursor.source(commands, expected))
+    Ok(cursor.source(commands, path, expected))
 }

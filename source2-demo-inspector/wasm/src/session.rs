@@ -58,18 +58,18 @@ impl ReplaySession {
             .get_by_index(index)
             .map_err(to_js_error)?;
         let handle = entity.handle();
-        let Some(value) = entity.field_value(&path).cloned() else {
+        let Some(value) = entity.field_value(&path) else {
             return Ok("null".into());
         };
-        let commands = self.file.commands()?.clone();
+        let commands = self.file.commands()?;
         let source = crate::messages::field_source::find(
             &mut self.field_cursor,
             &self.file,
-            &commands,
+            commands,
             position,
             handle,
-            path,
-            &value,
+            &path,
+            value,
         )
         .map_err(to_js_error)?;
         Ok(serde_json::to_string(&source)?)
@@ -269,7 +269,7 @@ fn collect_entity_field_list(fields: Vec<EntityField<'_>>) -> Vec<EntityFieldRec
     fields
         .into_iter()
         .map(|field| EntityFieldRecord {
-            path: field.path.into_iter().collect(),
+            path: field.path,
             named_path: field.name.split('.').map(ToString::to_string).collect(),
             value: field.value.map(format_field_value).unwrap_or_default(),
             encoded_as: field.field_type,
