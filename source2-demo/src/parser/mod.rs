@@ -440,7 +440,7 @@ where
             EDemoCommands::DemPacket | EDemoCommands::DemSignonPacket => {
                 self.dem_packet(&packet_payload(msg)?)?;
             }
-            EDemoCommands::DemFullPacket => self.dem_full_packet(CDemoFullPacket::decode(msg)?)?,
+            EDemoCommands::DemFullPacket => self.dem_full_packet(msg)?,
             EDemoCommands::DemStringTables => {
                 self.dem_string_tables(CDemoStringTables::decode(msg)?)?
             }

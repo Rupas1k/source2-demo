@@ -19,7 +19,7 @@ pub trait DemoCommands {
 
     fn dem_packet(&mut self, data: &[u8]) -> Result<(), ParserError>;
 
-    fn dem_full_packet(&mut self, full_packet: CDemoFullPacket) -> Result<(), ParserError>;
+    fn dem_full_packet(&mut self, payload: &[u8]) -> Result<(), ParserError>;
 
     fn dem_string_tables(&mut self, string_tables: CDemoStringTables) -> Result<(), ParserError>;
 
@@ -226,7 +226,7 @@ where
         Ok(())
     }
 
-    fn dem_full_packet(&mut self, full_packet: CDemoFullPacket) -> Result<(), ParserError> {
+    fn dem_full_packet(&mut self, payload: &[u8]) -> Result<(), ParserError> {
         let inspect_snapshot = self.anyone_interested(Interests::FULL_PACKET_SNAPSHOTS)
             && self
                 .observers
@@ -236,11 +236,13 @@ where
                     mask.contains(Interests::FULL_PACKET_SNAPSHOTS)
                         && observer.wants_full_packet_snapshot(&self.context)
                 });
-        if inspect_snapshot || self.skip_deltas {
-            self.context.entities = Default::default();
-            self.context.baselines.states.clear();
-        }
-        if inspect_snapshot || self.context.last_full_packet_tick == u32::MAX || self.skip_deltas {
+        let restore = inspect_snapshot || self.skip_deltas;
+        if restore || self.context.last_full_packet_tick == u32::MAX {
+            let full_packet = CDemoFullPacket::decode(payload)?;
+            if restore {
+                self.context.entities = Default::default();
+                self.context.baselines.states.clear();
+            }
             if let Some(string_tables) = full_packet.string_table {
                 self.dem_string_tables(string_tables)?;
             }

@@ -1525,6 +1525,7 @@ fn selected_full_packet_snapshot_dispatches_embedded_messages() {
 
     for inspect_tick in [None, Some(10)] {
         let mut parser = Parser::from_slice(&replay).unwrap();
+        let lifecycle = parser.register_observer::<DemoLifecycleObserver>();
         let observer = parser.add_observer(SnapshotObserver {
             inspect_tick,
             ..Default::default()
@@ -1536,6 +1537,11 @@ fn selected_full_packet_snapshot_dispatches_embedded_messages() {
             &[4094]
         };
         assert_eq!(observer.borrow().message_ids, expected);
+        assert!(lifecycle.borrow().demo_commands.contains(&(
+            EDemoCommands::DemFullPacket,
+            10,
+            full_packet(4095).len()
+        )));
     }
 }
 
