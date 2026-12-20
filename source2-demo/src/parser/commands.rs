@@ -257,7 +257,8 @@ where
     }
 
     fn dem_string_tables(&mut self, msg: CDemoStringTables) -> Result<(), ParserError> {
-        for table in msg.tables.iter() {
+        for table in msg.tables {
+            let is_baseline = table.table_name() == "instancebaseline";
             let x = self
                 .context
                 .string_tables
@@ -265,17 +266,18 @@ where
 
             x.items
                 .resize_with(table.items.len(), StringTableRow::default);
-            for (i, item) in table.items.iter().enumerate() {
-                x.items[i].index = i as i32;
-                x.items[i].key = item.str().to_string();
-                x.items[i].value = item.data.clone().map(Rc::new);
-                if table.table_name() == "instancebaseline" {
-                    let baseline = x.items[i].value.clone().ok_or_else(|| {
-                        StringTableError::BaselineValueMissing(item.str().to_string())
-                    })?;
+            for (i, (row, item)) in x.items.iter_mut().zip(table.items).enumerate() {
+                row.index = i as i32;
+                row.key = item.str.unwrap_or_default();
+                row.value = item.data.map(Rc::new);
+                if is_baseline {
+                    let baseline = row
+                        .value
+                        .clone()
+                        .ok_or_else(|| StringTableError::BaselineValueMissing(row.key.clone()))?;
                     self.context
                         .baselines
-                        .add_baseline(item.str().parse().unwrap_or(-1), baseline);
+                        .add_baseline(row.key.parse().unwrap_or(-1), baseline);
                 }
             }
         }
