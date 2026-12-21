@@ -2806,6 +2806,25 @@ mod field_rewrite {
     }
 
     #[test]
+    fn many_missing_properties_do_not_displace_valid_paths() {
+        let class = test_class(["first", "target", "last"]);
+        let serializer = &class.serializer;
+        assert_eq!(serializer.get_path("first").unwrap().as_slice(), &[0]);
+        for i in 0..128 {
+            let name = format!("unknown.{i:04}");
+            assert!(matches!(
+                serializer.get_path(&name),
+                Err(crate::error::SerializerError::NoFieldPath(missing)) if missing == name
+            ));
+        }
+        for name in ["unknown.0000", "unknown.0127"] {
+            assert!(serializer.get_path(name).is_err());
+            assert_eq!(serializer.get_path("first").unwrap().as_slice(), &[0]);
+            assert_eq!(serializer.get_path("last").unwrap().as_slice(), &[2]);
+        }
+    }
+
+    #[test]
     fn filters_are_additive_and_preserve_unmatched_baseline_bits() {
         let mut replay = Vec::new();
         let mut writer = fixture(&mut replay);

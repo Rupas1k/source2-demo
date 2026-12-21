@@ -17,11 +17,45 @@ impl<T> CacheCell<T> {
     }
 }
 
+const MAX_MISSING_PATHS: usize = 64;
+
+#[derive(Default)]
+struct PathCache {
+    first: Option<(Box<str>, Option<FieldPath>)>,
+    others: HashMap<Box<str>, Option<FieldPath>>,
+    misses: usize,
+}
+
+impl PathCache {
+    #[inline]
+    fn get(&self, name: &str) -> Option<Option<FieldPath>> {
+        let (key, path) = self.first.as_ref()?;
+        if key.as_ref() == name {
+            Some(*path)
+        } else {
+            self.others.get(name).copied()
+        }
+    }
+
+    fn insert(&mut self, name: &str, path: Option<FieldPath>) {
+        if path.is_none() {
+            if self.misses == MAX_MISSING_PATHS {
+                return;
+            }
+            self.misses += 1;
+        }
+        if self.first.is_none() {
+            self.first = Some((name.into(), path));
+        } else {
+            self.others.insert(name.into(), path);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Serializer {
     pub(crate) fields: Vec<Rc<Field>>,
-    last_miss: Rc<RefCell<Option<Box<str>>>>,
-    fp_cache: Rc<CacheCell<HashMap<Box<str>, FieldPath>>>,
+    fp_cache: Rc<RefCell<PathCache>>,
     name_cache: Rc<CacheCell<HashMap<FieldPath, Rc<str>>>>,
 }
 
@@ -29,8 +63,7 @@ impl Default for Serializer {
     fn default() -> Self {
         Self {
             fields: Vec::new(),
-            last_miss: Rc::default(),
-            fp_cache: Rc::new(CacheCell::new(HashMap::default())),
+            fp_cache: Rc::default(),
             name_cache: Rc::new(CacheCell::new(HashMap::default())),
         }
     }
@@ -162,12 +195,8 @@ impl Serializer {
 
     #[inline]
     pub(crate) fn get_path(&self, name: &str) -> Result<FieldPath, SerializerError> {
-        if let Some(&fp) = self.fp_cache.get().get(name) {
-            return Ok(fp);
-        }
-
-        if self.last_miss.borrow().as_deref() == Some(name) {
-            return Err(SerializerError::NoFieldPath(name.to_string()));
+        if let Some(path) = self.fp_cache.borrow().get(name) {
+            return path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()));
         }
         let mut current_serializer = self;
         let mut fp = FieldPath::default();
@@ -208,16 +237,15 @@ impl Serializer {
                     }
                 }
             }
-            self.last_miss.replace(Some(name.into()));
+            self.fp_cache.borrow_mut().insert(name, None);
             return Err(SerializerError::NoFieldPath(name.to_string()));
         }
 
         unsafe {
-            let name: Box<str> = name.into();
-            (*self.name_cache.0.get()).insert(fp, Rc::from(name.as_ref()));
-            (*self.fp_cache.0.get()).insert(name, fp);
+            (*self.name_cache.0.get()).insert(fp, Rc::from(name));
         }
 
+        self.fp_cache.borrow_mut().insert(name, Some(fp));
         Ok(fp)
     }
 
