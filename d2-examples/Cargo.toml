@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "chat",
     "combatlog",
+    "field-updates",
     "lifestate",
     "opendota",
     "wards",
