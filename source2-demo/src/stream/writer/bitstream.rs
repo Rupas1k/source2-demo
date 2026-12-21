@@ -14,6 +14,10 @@ pub struct BitstreamWriter<'a> {
 }
 
 impl<'a> BitstreamWriter<'a> {
+    pub(crate) fn bit_position(&self) -> usize {
+        self.bit_writer.get_ref().len() * 8 + self.bit_writer.unaligned_bits() as usize
+    }
+
     pub fn new(buffer: &'a mut Vec<u8>) -> Self {
         Self {
             bit_writer: LittleEndianWriter::new(buffer),

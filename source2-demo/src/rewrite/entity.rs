@@ -9,6 +9,7 @@ use crate::stream::copy::{bit_position, copy_original_bits};
 use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use crate::{Class, HashMap};
+use source2_demo_protobufs::prost::encoding::{decode_varint, encode_varint};
 use std::io::{Seek, Write};
 use std::rc::Rc;
 
@@ -105,11 +106,13 @@ where
             return Ok(None);
         };
 
-        let (rewritten, changed) =
-            self.rewrite_entity_data(entity_data, packet_entities.updated_entries())?;
+        let (rewritten, changed) = self.rewrite_entity_data(
+            entity_data,
+            packet_entities.updated_entries(),
+            packet_entities.serialized_entities.as_mut(),
+        )?;
         if changed {
             packet_entities.entity_data = Some(rewritten);
-            packet_entities.serialized_entities = None;
             Ok(Some(packet_entities.encode_to_vec()))
         } else {
             Ok(None)
@@ -120,9 +123,11 @@ where
         &mut self,
         entity_data: &[u8],
         updated_entries: i32,
+        serialized: Option<&mut Vec<u8>>,
     ) -> Result<(Vec<u8>, bool), ParserError> {
         let mut reader = SliceReader::new(entity_data);
         self.entity_rewrite.replacements.clear();
+        self.entity_rewrite.length_index = 0;
         let mut index = usize::MAX;
 
         for _ in 0..updated_entries {
@@ -140,8 +145,10 @@ where
                 }
                 EntityEvents::Deleted => {
                     self.parser.context.entities.entities_vec[index].index = u32::MAX;
+                    continue;
                 }
             }
+            self.entity_rewrite.length_index += 1;
         }
 
         if self.entity_rewrite.replacements.is_empty() {
@@ -151,19 +158,47 @@ where
         let mut out = Vec::with_capacity(entity_data.len());
         let mut writer = BitstreamWriter::new(&mut out);
         let mut copy_start = 0;
-        let mut replacements = std::mem::take(&mut self.entity_rewrite.replacements);
-        for replacement in replacements.drain(..) {
-            copy_original_bits(
-                entity_data,
-                copy_start,
-                replacement.value_start - copy_start,
-                &mut writer,
-            )?;
-            let (decoder, _) = replacement.serializer.get_decoder(&replacement.fp);
-            decoder.encode(&mut writer, &replacement.value)?;
-            copy_start = replacement.value_end;
+        let replacements = &mut self.entity_rewrite.replacements;
+        let original = serialized.as_deref().map_or(&[][..], Vec::as_slice);
+        let mut remaining = original;
+        let mut lengths = Vec::new();
+        let mut next_index = 0;
+        for group in replacements.chunk_by(|a, b| a.length_index == b.length_index) {
+            let start = writer.bit_position();
+            let input_start = copy_start;
+            for replacement in group {
+                copy_original_bits(
+                    entity_data,
+                    copy_start,
+                    replacement.value_start - copy_start,
+                    &mut writer,
+                )?;
+                let (decoder, _) = replacement.serializer.get_decoder(&replacement.fp);
+                decoder.encode(&mut writer, &replacement.value)?;
+                copy_start = replacement.value_end;
+            }
+            let written = writer.bit_position() - start;
+            let consumed = copy_start - input_start;
+            if written != consumed && !original.is_empty() {
+                // Only creates and updates have lengths. Copy untouched varints verbatim.
+                let before = remaining;
+                while next_index < group[0].length_index {
+                    decode_varint(&mut remaining)?;
+                    next_index += 1;
+                }
+                lengths.extend_from_slice(&before[..before.len() - remaining.len()]);
+                let bits = decode_varint(&mut remaining)?;
+                encode_varint(bits + written as u64 - consumed as u64, &mut lengths);
+                next_index += 1;
+            }
         }
-        self.entity_rewrite.replacements = replacements;
+        if !lengths.is_empty() {
+            lengths.extend_from_slice(remaining);
+            if let Some(target) = serialized {
+                *target = lengths;
+            }
+        }
+        replacements.clear();
         copy_original_bits(
             entity_data,
             copy_start,
@@ -265,6 +300,7 @@ where
                 if let Some(next_value) = self.replace_entity_field(event, entity, &name, &value) {
                     entity.state.set(&fp, next_value.clone(), vector_length);
                     self.entity_rewrite.replacements.push(FieldReplacement {
+                        length_index: self.entity_rewrite.length_index,
                         serializer: entity.class.serializer.clone(),
                         fp,
                         value: next_value,
@@ -290,6 +326,7 @@ where
                     .state
                     .set(&field.fp, next_value.clone(), field.vector_length);
                 self.entity_rewrite.replacements.push(FieldReplacement {
+                    length_index: self.entity_rewrite.length_index,
                     serializer: entity.class.serializer.clone(),
                     fp: field.fp,
                     value: next_value,

@@ -30,6 +30,7 @@ pub use rewriter::{
 const INSTANCE_BASELINE_TABLE: &str = "instancebaseline";
 
 struct FieldReplacement {
+    length_index: usize,
     serializer: Rc<Serializer>,
     fp: FieldPath,
     value: FieldValue,
@@ -57,6 +58,7 @@ struct EntityRewriteState {
     field_path_codec: FieldPathCodec,
     rewrite_paths: Vec<FieldPath>,
     decoded_fields: Vec<DecodedEntityField>,
+    length_index: usize,
     replacements: Vec<FieldReplacement>,
 }
 
@@ -68,6 +70,7 @@ impl EntityRewriteState {
             field_path_codec: FieldPathCodec::default(),
             rewrite_paths: Vec::new(),
             decoded_fields: Vec::new(),
+            length_index: 0,
             replacements: Vec::new(),
         }
     }

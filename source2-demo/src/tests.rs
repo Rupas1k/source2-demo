@@ -2900,6 +2900,101 @@ mod field_rewrite {
         }
     }
 
+    #[test]
+    fn rewrites_serialized_lengths_only_for_resized_entities() {
+        use crate::proto::CSvcMsgPacketEntities;
+        use crate::stream::writer::{BitsWriter, BitstreamWriter};
+
+        struct Resize;
+        #[rewriter]
+        impl Resize {
+            #[rewrite_field(class = "CTest", field = any("first", "target", "last"))]
+            fn resize(&mut self, value: &str) -> String {
+                match value {
+                    "" => "12345".into(),
+                    "12345" => String::new(),
+                    _ => "b".into(),
+                }
+            }
+        }
+
+        fn payload(values: [&str; 4]) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            let mut bits = BitstreamWriter::new(&mut bytes);
+            for (i, value) in values.into_iter().enumerate() {
+                if i == 1 {
+                    bits.write_bits(8, 3 << 6).unwrap(); // delete
+                    bits.write_bits(8, 2 << 6).unwrap(); // create
+                    bits.write_bits(1, 1).unwrap();
+                    bits.write_bits(17, 1).unwrap();
+                    bits.write_var_u32(0).unwrap();
+                } else {
+                    bits.write_bits(8, 0).unwrap();
+                }
+                bits.write_bits(5, 8).unwrap();
+                for _ in 0..3 {
+                    bits.write_cstring(value).unwrap();
+                }
+            }
+            bits.flush().unwrap();
+            drop(bits);
+            bytes
+        }
+
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        let mut serializer = Serializer::default();
+        for name in ["first", "target", "last"] {
+            serializer.fields.push(Rc::new(Field {
+                var_name: name.into(),
+                send_node: None,
+                field_type: Rc::new(FieldType::new("CUtlString")),
+                model: FieldModel::Value,
+                decoder: FieldDecoder::String,
+            }));
+        }
+        let class = Rc::new(Class::new(1, "CTest".into(), serializer.into()));
+        writer.parser.context.classes.class_id_size = 1;
+        writer
+            .parser
+            .context
+            .classes
+            .classes_vec
+            .push(class.clone());
+        for index in 0..5 {
+            writer.parser.context.entities.entities_vec[index] =
+                Entity::new(index as u32, 1, class.clone(), Default::default());
+        }
+        writer.add_rewriter(Resize);
+        let packet = CSvcMsgPacketEntities {
+            updated_entries: Some(5),
+            entity_data: Some(payload(["a", "", "12345", "a"])),
+            serialized_entities: Some(vec![53, 29, 0x95, 1, 53]),
+            ..Default::default()
+        };
+        let bytes = writer
+            .rewrite_svc_packet_entities(&packet.encode_to_vec())
+            .unwrap()
+            .unwrap();
+        let result = CSvcMsgPacketEntities::decode(bytes.as_slice()).unwrap();
+        assert_eq!(result.serialized_entities(), &[53, 0x95, 1, 29, 53]);
+        assert_eq!(result.entity_data(), payload(["b", "12345", "", "b"]));
+
+        for serialized_entities in [None, Some(Vec::new())] {
+            let input = CSvcMsgPacketEntities {
+                serialized_entities,
+                ..packet.clone()
+            };
+            let bytes = writer
+                .rewrite_svc_packet_entities(&input.encode_to_vec())
+                .unwrap()
+                .unwrap();
+            let rewritten = CSvcMsgPacketEntities::decode(bytes.as_slice()).unwrap();
+            assert_eq!(rewritten.serialized_entities, input.serialized_entities);
+            assert_eq!(rewritten.entity_data, result.entity_data);
+        }
+    }
+
     struct Other;
     #[rewriter]
     impl Other {
@@ -2947,7 +3042,7 @@ mod field_rewrite {
         let mut replay = Vec::new();
         let mut writer = fixture(&mut replay);
         writer.add_rewriter(Edit(true));
-        writer.rewrite_entity_data(&[0, INPUT], 1)?;
+        writer.rewrite_entity_data(&[0, INPUT], 1, None)?;
         let entity = &writer.parser.context.entities.entities_vec[0];
         assert!(matches!(
             property!(@name "last"),
@@ -3019,13 +3114,13 @@ mod field_rewrite {
             let mut writer = fixture(&mut replay);
             writer.add_rewriter(Edit(track));
             assert_eq!(
-                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
                 [0, EDITED]
             );
             writer.add_rewriter(First);
             // The first value follows three PlusOne codes and Finish.
             assert_eq!(
-                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
                 [0, EDITED ^ (1 << 5)]
             );
         }
@@ -3043,9 +3138,14 @@ mod field_rewrite {
                 writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
                 Some(vec![EDITED])
             );
-            assert!(!writer.rewrite_entity_data(&[0, first_only], 1).unwrap().1);
+            assert!(
+                !writer
+                    .rewrite_entity_data(&[0, first_only], 1, None)
+                    .unwrap()
+                    .1
+            );
             assert_eq!(
-                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
                 [0, EDITED]
             );
             assert_eq!(
@@ -3063,7 +3163,7 @@ mod field_rewrite {
             let mut replay = Vec::new();
             let mut writer = fixture(&mut replay);
             writer.add_rewriter(Edit(track));
-            let (bytes, changed) = writer.rewrite_entity_data(&[0, INPUT], 1).unwrap();
+            let (bytes, changed) = writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap();
             assert!(changed);
             assert_eq!(bytes, [0, EDITED]);
             let entity = &writer.parser.context.entities.entities_vec[0];
@@ -3105,7 +3205,7 @@ mod field_rewrite {
                 Some(vec![EDITED])
             );
             assert_eq!(
-                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
                 [0, EDITED]
             );
             assert!(writer.parser.context.entities.entities_vec[0]
@@ -3113,7 +3213,7 @@ mod field_rewrite {
                 .is_ok());
             *local.borrow_mut() = Local(true, false);
             assert_eq!(
-                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
                 [0, EDITED ^ (1 << 5)]
             );
             assert!(writer.parser.context.entities.entities_vec[0]
@@ -3152,10 +3252,10 @@ mod field_rewrite {
             writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
             None
         );
-        assert!(!writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().1);
+        assert!(!writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().1);
         gate.borrow_mut().0 = true;
         assert_eq!(
-            writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+            writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
             [0, EDITED]
         );
     }
@@ -3186,7 +3286,7 @@ mod field_rewrite {
         for track in [false, true, false] {
             gate.borrow_mut().0 = track;
             assert_eq!(
-                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
                 [0, EDITED]
             );
             let entity = &writer.parser.context.entities.entities_vec[0];
@@ -3216,7 +3316,7 @@ mod field_rewrite {
         let mixed = writer.add_rewriter(Mixed(0));
         assert!(mixed.field_rewrite_filter()("CTest", Some("last")));
         assert_eq!(
-            writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+            writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
             [0, EDITED]
         );
         assert_eq!(mixed.borrow().0, 2);
