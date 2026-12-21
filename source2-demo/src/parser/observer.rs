@@ -387,10 +387,11 @@ pub trait Observer {
     }
 
     /// Select top-level fields by class and field name, including the send node.
+    /// The third argument indicates whether the field can have descendants.
     /// Each match includes its subtree. Entity observers share the union of
     /// their selections. Returning None requests full state.
     #[cfg(feature = "entity-field-selection")]
-    fn field_tracking_filter(&self) -> Option<fn(&str, &str) -> bool> {
+    fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
         None
     }
 
@@ -647,7 +648,7 @@ where
     }
 
     #[cfg(feature = "entity-field-selection")]
-    fn field_tracking_filter(&self) -> Option<fn(&str, &str) -> bool> {
+    fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
         self.borrow().field_tracking_filter()
     }
 

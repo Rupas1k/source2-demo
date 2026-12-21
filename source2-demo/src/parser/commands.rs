@@ -167,9 +167,10 @@ where
                     .map(|field| {
                         name.clear();
                         field.append_name(&mut name);
+                        let has_children = !matches!(field.model, FieldModel::Value);
                         self.field_selection
                             .iter()
-                            .any(|select| select(network_name, &name))
+                            .any(|select| select(network_name, &name, has_children))
                     })
                     .collect();
                 if !selected.iter().any(|&keep| keep) {

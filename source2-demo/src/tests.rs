@@ -3177,3 +3177,71 @@ fn selected_fields_preserve_alignment_and_capture_only_selected_writes() {
         }
     }
 }
+
+#[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
+#[test]
+fn tracked_state_includes_callback_fields_without_broadening_callbacks() {
+    use crate::prelude::*;
+
+    struct Combined(Vec<String>);
+    #[observer]
+    #[track_field(field = "first")]
+    impl Combined {
+        #[on_field_update(class = "CTest", field = any("target", "items.0001.health"))]
+        fn changed(&mut self, update: &EntityFieldUpdate) -> ObserverResult {
+            self.0.push(update.name.clone());
+            Ok(())
+        }
+
+        #[on_field_update(class = "COther", field = ends_with("last"))]
+        fn other(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+            panic!("wrong class")
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.add_observer(Combined(Vec::new()));
+    load_selection_classes(&mut parser);
+    let classes = &parser.context.classes.classes_vec;
+    assert_eq!(classes[0].selected.as_deref().unwrap(), [true, true, false]);
+    assert_eq!(classes[1].selected.as_deref().unwrap(), [true, false, true]);
+    let keep = observer.borrow().field_tracking_filter().unwrap();
+    assert!(keep("CTest", "items", true));
+    assert!(!keep("CTest", "item", true));
+    assert!(!keep("CTest", "items", false));
+    assert!(keep("COther", "nested", true));
+    parser.context.entities.entities_vec[0].class = classes[0].clone();
+    let mut reader = SliceReader::new(&[0b1010_0000, 0b0101_0110]);
+    reader.skip_bits(2);
+    parser.read_entity_fields(&mut reader, 0, Some(8)).unwrap();
+    assert_eq!(observer.borrow().0, ["target"]);
+}
+
+#[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
+#[test]
+fn unrestricted_callbacks_require_full_state_and_updates_alone_never_limit_state() {
+    use crate::prelude::*;
+
+    struct All;
+    #[observer]
+    #[track_field(field = "first")]
+    impl All {
+        #[on_field_update]
+        fn all(&mut self, _: &[EntityFieldUpdate]) -> ObserverResult {
+            Ok(())
+        }
+    }
+
+    struct UpdatesOnly;
+    #[observer]
+    impl UpdatesOnly {
+        #[on_field_update(field = "target")]
+        fn changed(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+            Ok(())
+        }
+    }
+
+    assert!(All.field_tracking_filter().is_none());
+    assert!(UpdatesOnly.field_tracking_filter().is_none());
+}

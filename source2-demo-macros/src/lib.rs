@@ -1050,8 +1050,11 @@ pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// The parser tracks the union requested by all entity observers. An entity
 /// observer without a selection requires full state. Untracked fields are
-/// absent from baselines, entity state and update callbacks. Use
-/// `#[on_field_update]` separately to filter callbacks.
+/// absent from baselines and entity state. When combined with `#[track_field]`,
+/// `#[on_field_update]` automatically includes any fields its handler may need.
+/// A nested match retains the entire root. Broad predicates such as `ends_with`
+/// may retain every container in a matching class. An unrestricted callback
+/// requests full state. Tracking a field alone does not trigger a callback.
 #[cfg(feature = "entity-field-selection")]
 #[proc_macro_attribute]
 pub fn track_field(_attr: TokenStream, item: TokenStream) -> TokenStream {

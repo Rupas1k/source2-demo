@@ -11,6 +11,7 @@ fn path_is(path: &syn::Path, name: &str) -> bool {
 pub(crate) struct FieldFilter {
     class: Option<TokenStream>,
     field: Option<TokenStream>,
+    descendants: Option<TokenStream>,
 }
 
 impl FieldFilter {
@@ -30,7 +31,11 @@ impl FieldFilter {
             if slot.is_some() {
                 return Err(meta.error("duplicate filter"));
             }
-            *slot = Some(string_predicate(&target, &meta.value()?.parse()?)?);
+            let expr = meta.value()?.parse()?;
+            *slot = Some(string_predicate(&target, &expr)?);
+            if path_is(&meta.path, "field") {
+                filter.descendants = Some(may_match_descendant(&expr)?);
+            }
             Ok(())
         })?;
         Ok(filter)
@@ -59,13 +64,63 @@ impl FieldFilter {
     }
 }
 
-pub(crate) fn filter_method(name: TokenStream, filters: &[FieldFilter]) -> TokenStream {
+// A callback sees complete paths, but selection must decide at the root before
+// dynamic indices are known. Keep a subtree whenever a match is possible.
+fn may_match_descendant(expr: &Expr) -> syn::Result<TokenStream> {
+    let (value, prefix) = match expr {
+        Expr::Lit(syn::ExprLit { lit: Lit::Str(value), .. }) => (value, false),
+        Expr::Call(call) => {
+            let Expr::Path(path) = call.func.as_ref() else { return Ok(quote!(true)) };
+            if path.path.is_ident("any") || path.path.is_ident("all") {
+                let parts = call.args.iter().map(may_match_descendant).collect::<syn::Result<Vec<_>>>()?;
+                return Ok(if path.path.is_ident("any") {
+                    quote!(false #( || (#parts) )*)
+                } else {
+                    quote!(true #( && (#parts) )*)
+                });
+            }
+            let prefix = path.path.is_ident("starts_with");
+            if !prefix && !path.path.is_ident("exact") {
+                return Ok(quote!(true));
+            }
+            (single_string_arg(expr, &call.args)?, prefix)
+        }
+        _ => return Ok(quote!(true)),
+    };
+    let below = quote!(#value.strip_prefix(field_name).is_some_and(|suffix| suffix.starts_with('.')));
+    Ok(if prefix {
+        quote!(field_name.starts_with(#value) || #below)
+    } else {
+        below
+    })
+}
+
+pub(crate) fn tracking_method(filters: &[FieldFilter], callbacks: &[FieldFilter]) -> TokenStream {
+    if filters.is_empty() || filters.iter().chain(callbacks).any(|f| f.class.is_none() && !f.has_field()) {
+        return TokenStream::new();
+    }
+    let tracked = filters.iter().map(|f| f.matches_pair(f.matches_field()));
+    let required = callbacks.iter().map(|f| {
+        let field = f.matches_field();
+        f.matches_pair(match &f.descendants {
+            Some(nested) => quote!((#field) || (_has_children && (#nested))),
+            None => field,
+        })
+    });
+    quote! {
+        fn field_tracking_filter(&self) -> ::core::option::Option<fn(&str, &str, bool) -> bool> {
+            ::core::option::Option::Some(|_class_name, field_name, _has_children| false #( || (#tracked) )* #( || (#required) )*)
+        }
+    }
+}
+
+fn capture_filter(filters: &[FieldFilter]) -> TokenStream {
     if filters.is_empty() || filters.iter().any(|f| f.class.is_none() && !f.has_field()) {
         return TokenStream::new();
     }
     let pairs = filters.iter().map(|f| f.matches_pair(f.matches_field()));
     quote! {
-        fn #name(&self) -> ::core::option::Option<fn(&str, &str) -> bool> {
+        fn field_capture_filter(&self) -> ::core::option::Option<fn(&str, &str) -> bool> {
             ::core::option::Option::Some(|_class_name, field_name| false #( || (#pairs) )*)
         }
     }
@@ -92,7 +147,7 @@ pub(crate) fn capture_methods(filters: &[FieldFilter], mut gate: Option<TokenStr
     }
 
     if filters.iter().any(FieldFilter::has_field) {
-        methods.extend(filter_method(quote!(field_capture_filter), filters));
+        methods.extend(capture_filter(filters));
     }
     methods
 }

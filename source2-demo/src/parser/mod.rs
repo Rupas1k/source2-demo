@@ -34,7 +34,7 @@ pub(crate) struct FieldUpdateRecipient {
 }
 
 #[cfg(feature = "entity-field-selection")]
-type FieldSelection = fn(&str, &str) -> bool;
+type FieldSelection = fn(&str, &str, bool) -> bool;
 
 /// Main parser for Source 2 demo files.
 ///

@@ -666,7 +666,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
             }
         });
     }
-    obs_body.extend(field_filter::filter_method(quote!(field_tracking_filter), &tracking_filters));
+    obs_body.extend(field_filter::tracking_method(&tracking_filters, &capture_filters));
     obs_body.extend(field_filter::capture_methods(&capture_filters, capture_entity_fields));
     if has_entity_field_updates {
         obs_body.extend(quote! {
