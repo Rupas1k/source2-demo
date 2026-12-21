@@ -386,6 +386,18 @@ pub trait Observer {
         true
     }
 
+    /// Decide before a creation or update using the current replay context.
+    /// By default this delegates to [`Self::should_capture_entity_fields`].
+    #[cfg(feature = "entity-field-updates")]
+    fn should_capture_entity_fields_with_context(
+        &self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+    ) -> bool {
+        self.should_capture_entity_fields(entity)
+    }
+
     /// Select top-level fields by class and field name, including the send node.
     /// The third argument indicates whether the field can have descendants.
     /// Each match includes its subtree. Entity observers share the union of
@@ -645,6 +657,17 @@ where
     #[cfg(feature = "entity-field-updates")]
     fn should_capture_entity_fields(&self, entity: &Entity) -> bool {
         self.borrow().should_capture_entity_fields(entity)
+    }
+
+    #[cfg(feature = "entity-field-updates")]
+    fn should_capture_entity_fields_with_context(
+        &self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+    ) -> bool {
+        self.borrow()
+            .should_capture_entity_fields_with_context(ctx, event, entity)
     }
 
     #[cfg(feature = "entity-field-selection")]

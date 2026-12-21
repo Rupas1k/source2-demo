@@ -128,6 +128,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     let mut on_entity_field_updates_body = quote!();
     let mut full_packet_snapshot = None;
     let mut capture_entity_fields = None;
+    let mut contextual_capture = false;
     let mut capture_filters = Vec::new();
     let mut interests_override = None;
     let mut on_game_event_body = quote!();
@@ -249,7 +250,13 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                             } else if name == "wants_full_packet_snapshot" {
                                 (&mut full_packet_snapshot, observer_context_args(method, "#[wants_full_packet_snapshot]"))
                             } else {
-                                (&mut capture_entity_fields, observer_capture_entity_args(method))
+                                contextual_capture = method
+                                    .sig
+                                    .inputs
+                                    .iter()
+                                    .skip(1)
+                                    .any(|arg| matches!(arg, FnArg::Typed(p) if !is_entity_type(&stringify_type(&p.ty))));
+                                (&mut capture_entity_fields, crate::type_utils::entity_args(method, &name))
                             };
                             match args {
                                 Ok(args) if handler.is_none() => *handler = Some(quote! { self.#method_name(#args) }),
@@ -653,7 +660,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
         });
     }
     obs_body.extend(field_filter::tracking_method(&tracking_filters, &capture_filters));
-    obs_body.extend(field_filter::capture_methods(&capture_filters, capture_entity_fields));
+    obs_body.extend(field_filter::capture_methods(&capture_filters, capture_entity_fields, contextual_capture));
     if has_entity_field_updates {
         obs_body.extend(quote! {
             fn on_entity_field_updates(
@@ -775,24 +782,6 @@ fn observer_context_args(method: &syn::ImplItemFn, attr_name: &str) -> syn::Resu
         }
     }
     Ok(quote! { #(#args),* })
-}
-
-fn observer_capture_entity_args(method: &syn::ImplItemFn) -> syn::Result<proc_macro2::TokenStream> {
-    if method.sig.inputs.len() == 2
-        && method
-            .sig
-            .inputs
-            .iter()
-            .nth(1)
-            .is_some_and(|arg| matches!(arg, FnArg::Typed(p) if is_entity_type(&stringify_type(p.ty.as_ref()))))
-    {
-        Ok(quote! { entity })
-    } else {
-        Err(syn::Error::new_spanned(
-            &method.sig,
-            "#[should_capture_entity_fields] takes &self and &Entity",
-        ))
-    }
 }
 
 fn observer_no_args(method: &syn::ImplItemFn, attr_name: &str) -> syn::Result<proc_macro2::TokenStream> {

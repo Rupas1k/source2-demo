@@ -214,7 +214,7 @@ where
         entity.state = entity_baseline;
 
         #[cfg(feature = "entity-field-updates")]
-        self.read_entity_fields(reader, index, bits)?;
+        self.read_entity_fields(reader, index, bits, EntityEvents::Created)?;
         #[cfg(not(feature = "entity-field-updates"))]
         self.field_reader
             .read_class_fields(reader, &entity.class, &mut entity.state, bits);
@@ -239,7 +239,7 @@ where
         bits: Option<usize>,
     ) -> Result<(), ParserError> {
         #[cfg(feature = "entity-field-updates")]
-        self.read_entity_fields(reader, index, bits)?;
+        self.read_entity_fields(reader, index, bits, EntityEvents::Updated)?;
         #[cfg(not(feature = "entity-field-updates"))]
         {
             let entity = &mut self.context.entities.entities_vec[index];
@@ -326,6 +326,7 @@ where
         reader: &mut SliceReader,
         index: usize,
         bits: Option<usize>,
+        event: EntityEvents,
     ) -> Result<(), ParserError> {
         self.field_recipients.clear();
         if self.anyone_interested(Interests::ENTITY_FIELD_UPDATES) {
@@ -333,7 +334,11 @@ where
             for (i, (observer, mask)) in self.observers.iter().zip(&self.observer_masks).enumerate()
             {
                 if mask.contains(Interests::ENTITY_FIELD_UPDATES)
-                    && observer.should_capture_entity_fields(entity)
+                    && observer.should_capture_entity_fields_with_context(
+                        &self.context,
+                        event,
+                        entity,
+                    )
                 {
                     self.field_recipients
                         .push(crate::parser::FieldUpdateRecipient {

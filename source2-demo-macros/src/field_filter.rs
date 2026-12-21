@@ -144,7 +144,7 @@ fn capture_filter(filters: &[FieldFilter]) -> TokenStream {
     }
 }
 
-pub(crate) fn capture_methods(filters: &[FieldFilter], mut gate: Option<TokenStream>) -> TokenStream {
+pub(crate) fn capture_methods(filters: &[FieldFilter], mut gate: Option<TokenStream>, contextual: bool) -> TokenStream {
     let mut methods = TokenStream::new();
     if !filters.is_empty() && filters.iter().all(|f| f.class.is_some()) {
         let classes = filters.iter().filter_map(|f| f.class.as_ref());
@@ -157,8 +157,20 @@ pub(crate) fn capture_methods(filters: &[FieldFilter], mut gate: Option<TokenStr
         });
     }
     if let Some(handler) = gate {
+        let signature = if contextual {
+            quote!(
+                should_capture_entity_fields_with_context(
+                    &self,
+                    ctx: &::source2_demo::Context,
+                    event: ::source2_demo::EntityEvents,
+                    entity: &::source2_demo::Entity,
+                )
+            )
+        } else {
+            quote!(should_capture_entity_fields(&self, entity: &::source2_demo::Entity))
+        };
         methods.extend(quote! {
-            fn should_capture_entity_fields(&self, entity: &::source2_demo::Entity) -> bool {
+            fn #signature -> bool {
                 #handler
             }
         });

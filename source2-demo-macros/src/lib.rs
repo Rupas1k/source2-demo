@@ -1088,8 +1088,9 @@ pub fn track_field(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// field name. Filters use the same predicates as [`rewrite_field`], for example
 /// `#[on_field_update(class = starts_with("CDOTA_"), field = any("m_iHealth", ends_with("m_lifeState")))]`.
 ///
-/// The parser decodes every value but only captures metadata needed by at least
-/// one active handler. A batch handler needs every write for its matching classes.
+/// The parser captures metadata for writes needed by active handlers. With
+/// `#[track_field]`, callback fields are included in the selection automatically.
+/// A batch handler needs every write for its matching classes.
 /// Explicit capture predicates further restrict all handlers on that observer.
 #[cfg(feature = "entity-field-updates")]
 #[proc_macro_attribute]
@@ -1106,7 +1107,8 @@ pub fn wants_full_packet_snapshot(attr: TokenStream, item: TokenStream) -> Token
 }
 
 /// Controls which entities have field writes captured for `#[on_field_update]`.
-/// Takes `&self` and `&Entity`, returning `bool`. Defaults to true.
+/// Takes `&self` and any combination of `&Entity`, `&Context` and `EntityEvents`
+/// in any order. Returns `bool` and defaults to true.
 /// The parser checks the predicate once before decoding and reuses the result
 /// for delivery. It does not suppress entity state decoding.
 #[cfg(feature = "entity-field-updates")]

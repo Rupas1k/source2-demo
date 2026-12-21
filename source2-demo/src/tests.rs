@@ -146,6 +146,8 @@ use crate::CitadelCombatLogEntry;
 
 use crate::error::ParserError;
 use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
+#[cfg(feature = "deadlock")]
+use crate::proto::CitadelUserMessageIds;
 use crate::proto::{
     csvc_msg_game_event, csvc_msg_game_event_list, CDemoFileInfo, CDemoPacket, CNetMsgTick,
     CSvcMsgGameEvent, CSvcMsgGameEventList, CSvcMsgServerInfo, CUserMessageSayText2,
@@ -153,8 +155,6 @@ use crate::proto::{
 };
 #[cfg(feature = "dota")]
 use crate::proto::{CDotaUserMsgChatMessage, EDotaUserMessages};
-#[cfg(feature = "deadlock")]
-use crate::proto::CitadelUserMessageIds;
 use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::writer::{
     write_demo_message, write_demo_message_with_compression, write_var_u64_to_vec, BitsWriter,
@@ -2544,6 +2544,39 @@ mod field_capture {
     }
 
     #[test]
+    fn capture_can_use_context_and_event_before_decoding() {
+        struct Gate(usize);
+        #[observer]
+        impl Gate {
+            #[should_capture_entity_fields]
+            fn capture(&self, event: EntityEvents, entity: &Entity, ctx: &Context) -> bool {
+                matches!(event, EntityEvents::Updated)
+                    && ctx.tick() == 42
+                    && entity.class().name() == "CTest"
+            }
+            #[on_field_update]
+            fn write(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+                self.0 += 1;
+                Ok(())
+            }
+        }
+        let mut replay = Vec::new();
+        let mut parser = test_parser(&mut replay);
+        let observer = parser.add_observer(Gate(0));
+        for (tick, event) in [
+            (41, EntityEvents::Updated),
+            (42, EntityEvents::Created),
+            (42, EntityEvents::Updated),
+        ] {
+            parser.context.tick = tick;
+            parser
+                .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0, None, event)
+                .unwrap();
+        }
+        assert_eq!(observer.borrow().0, 1);
+    }
+
+    #[test]
     fn reused_field_updates_only_deliver_the_current_batch() {
         struct Batches(usize);
         impl Observer for Batches {
@@ -2581,7 +2614,12 @@ mod field_capture {
         let observer = parser.add_observer(Batches(0));
         for bytes in [[0b1010], [0b0001], [0b0010]] {
             parser
-                .read_entity_fields(&mut SliceReader::new(&bytes), 0, None)
+                .read_entity_fields(
+                    &mut SliceReader::new(&bytes),
+                    0,
+                    None,
+                    crate::EntityEvents::Updated,
+                )
                 .unwrap();
         }
         assert_eq!(observer.borrow().0, 3);
@@ -2594,7 +2632,12 @@ mod field_capture {
         let excluded = parser.add_observer(Capture(false, 0));
         let bytes = [0b1010];
         parser
-            .read_entity_fields(&mut SliceReader::new(&bytes), 0, None)
+            .read_entity_fields(
+                &mut SliceReader::new(&bytes),
+                0,
+                None,
+                crate::EntityEvents::Updated,
+            )
             .unwrap();
         assert_eq!(
             parser.context.entities.entities_vec[0]
@@ -2607,7 +2650,12 @@ mod field_capture {
 
         let included = parser.add_observer(Capture(true, 0));
         parser
-            .read_entity_fields(&mut SliceReader::new(&bytes), 0, None)
+            .read_entity_fields(
+                &mut SliceReader::new(&bytes),
+                0,
+                None,
+                crate::EntityEvents::Updated,
+            )
             .unwrap();
         assert_eq!(excluded.borrow().1, 0);
         assert_eq!(included.borrow().1, 1);
@@ -2638,11 +2686,21 @@ mod field_capture {
         let before = parser.add_observer(Before(Default::default(), 0));
         let all = parser.add_observer(Capture(true, 0));
         parser
-            .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0, None)
+            .read_entity_fields(
+                &mut SliceReader::new(&[0b1010]),
+                0,
+                None,
+                crate::EntityEvents::Updated,
+            )
             .unwrap();
         assert_eq!(before.borrow().1, 0);
         parser
-            .read_entity_fields(&mut SliceReader::new(&[0b0010]), 0, None)
+            .read_entity_fields(
+                &mut SliceReader::new(&[0b0010]),
+                0,
+                None,
+                crate::EntityEvents::Updated,
+            )
             .unwrap();
         assert_eq!(before.borrow().0.get(), 2);
         assert_eq!(before.borrow().1, 1);
@@ -2680,7 +2738,12 @@ mod field_capture {
         assert!(matches("COther", "m_bTest"));
         assert!(matches("CTest", "m_missing"));
         parser
-            .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0, None)
+            .read_entity_fields(
+                &mut SliceReader::new(&[0b1010]),
+                0,
+                None,
+                crate::EntityEvents::Updated,
+            )
             .unwrap();
         assert_eq!(
             parser.context.entities.entities_vec[0]
@@ -2701,7 +2764,12 @@ mod field_capture {
         }
         let matching = parser.add_observer(Matching(0));
         parser
-            .read_entity_fields(&mut SliceReader::new(&[0b0010]), 0, None)
+            .read_entity_fields(
+                &mut SliceReader::new(&[0b0010]),
+                0,
+                None,
+                crate::EntityEvents::Updated,
+            )
             .unwrap();
         assert_eq!(matching.borrow().0, 1);
         assert_eq!(selected.borrow().0, 0);
@@ -3212,7 +3280,9 @@ fn tracked_state_includes_callback_fields_without_broadening_callbacks() {
     parser.context.entities.entities_vec[0].class = classes[0].clone();
     let mut reader = SliceReader::new(&[0b1010_0000, 0b0101_0110]);
     reader.skip_bits(2);
-    parser.read_entity_fields(&mut reader, 0, Some(8)).unwrap();
+    parser
+        .read_entity_fields(&mut reader, 0, Some(8), crate::EntityEvents::Updated)
+        .unwrap();
     assert_eq!(observer.borrow().0, ["target"]);
 }
 
