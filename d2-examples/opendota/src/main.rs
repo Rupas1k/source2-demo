@@ -354,42 +354,14 @@ impl App {
 }
 
 #[observer]
-#[track_field(field = any(
-    ends_with("m_pGameRules"),
-    starts_with("m_pGameRules."),
-    ends_with("m_vecDataTeam"),
-    ends_with("m_vecPlayerData"),
-    ends_with("m_vecPlayerTeamData"),
-))]
-#[track_field(field = any(
-    ends_with("m_nPlayerID"),
-    ends_with("m_iPlayerID"),
-    ends_with("m_iPlayerOwnerID"),
-    ends_with("m_hOwnerEntity"),
-    ends_with("m_iHeroFacetKey"),
-))]
-#[track_field(field = any(
-    ends_with("m_hItems"),
-    ends_with("m_hAbilities"),
-    ends_with("m_vecAbilities"),
-    ends_with("m_iLevel"),
-    ends_with("m_pEntity"),
-    starts_with("m_pEntity."),
-))]
-#[track_field(field = any(
-    ends_with("m_iCurrentCharges"),
-    ends_with("m_iSecondaryCharges"),
-    ends_with("m_iAccountID"),
-    ends_with("m_iItemDefinitionIndex"),
-))]
-#[track_field(field = any(
-    ends_with("m_bIsNeutralActiveDrop"),
-    ends_with("m_bIsNeutralPassiveDrop"),
-    ends_with("m_nNeutralDropTeam"),
-))]
+#[track_field(field = any("m_pGameRules", "m_vecDataTeam", "m_vecPlayerData", "m_vecPlayerTeamData"))]
+#[track_field(field = any("m_nPlayerID", "m_iPlayerID", "m_iPlayerOwnerID", "m_hOwnerEntity", "m_iHeroFacetKey"))]
+#[track_field(field = any("m_hItems", "m_hAbilities", "m_vecAbilities", "m_iLevel", "m_pEntity"))]
+#[track_field(field = any("m_iCurrentCharges", "m_iSecondaryCharges", "m_iAccountID", "m_iItemDefinitionIndex"))]
+#[track_field(field = any("m_bIsNeutralActiveDrop", "m_bIsNeutralPassiveDrop", "m_nNeutralDropTeam"))]
 #[track_field(
     class = any(starts_with("CDOTA_Unit_Hero_"), starts_with("CDOTA_NPC_Observer_Ward")),
-    field = any("CBodyComponent", starts_with("CBodyComponent."), ends_with("m_lifeState"))
+    field = any("CBodyComponent", "m_lifeState")
 )]
 #[uses_combat_log]
 impl App {

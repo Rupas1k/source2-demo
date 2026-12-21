@@ -6,7 +6,7 @@ use std::io::BufReader;
 struct DamageEvents;
 
 #[observer]
-#[track_field(field = any("m_pEntity", starts_with("m_pEntity.")))]
+#[track_field(field = "m_pEntity")]
 #[uses_string_tables]
 impl DamageEvents {
     fn get_entity_name(
