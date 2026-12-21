@@ -10,6 +10,8 @@ use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::Interests;
 use crate::{try_observers, Parser, StringTable};
 use std::cell::RefCell;
+#[cfg(feature = "entity-field-updates")]
+use std::fmt::Write;
 
 pub trait SvcMsg {
     fn server_info(&mut self, server_info: CSvcMsgServerInfo) -> Result<(), ParserError>;
@@ -312,7 +314,9 @@ where
 
         let class_name = entity.class.name();
         let capture_all = self.field_recipients.iter().any(|r| r.filter.is_none());
+
         let mut updates = std::mem::take(&mut self.field_updates);
+        let mut count = 0;
         self.field_reader.read_fields_with(
             reader,
             serializer,
@@ -327,23 +331,35 @@ where
                 {
                     return;
                 }
-                updates.push(EntityFieldUpdate {
-                    path: path.as_slice().to_vec(),
-                    name: name.to_string(),
-                    field_type: serializer.get_type(path).to_string(),
-                    before: previous.take(),
-                    after: value.clone(),
-                });
+                let field_type = serializer.get_type(path);
+                if let Some(update) = updates.get_mut(count) {
+                    path.as_slice().clone_into(&mut update.path);
+                    name.as_ref().clone_into(&mut update.name);
+                    update.field_type.clear();
+                    write!(update.field_type, "{field_type}").unwrap();
+                    update.before = previous.take();
+                    update.after = value.clone();
+                } else {
+                    updates.push(EntityFieldUpdate {
+                        path: path.as_slice().to_vec(),
+                        name: name.to_string(),
+                        field_type: field_type.to_string(),
+                        before: previous.take(),
+                        after: value.clone(),
+                    });
+                }
+                count += 1;
             },
         );
         for recipient in &self.field_recipients {
             self.observers[recipient.observer].on_entity_field_updates(
                 &self.context,
                 &self.context.entities.entities_vec[index],
-                &updates,
+                &updates[..count],
             )?;
         }
-        updates.clear();
+        // Reuse small batches without retaining every field from a large snapshot.
+        updates.truncate(32);
         self.field_updates = updates;
         Ok(())
     }

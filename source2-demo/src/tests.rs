@@ -2546,6 +2546,50 @@ mod field_capture {
     }
 
     #[test]
+    fn reused_field_updates_only_deliver_the_current_batch() {
+        struct Batches(usize);
+        impl Observer for Batches {
+            fn interests(&self) -> Interests {
+                Interests::ENTITY_STATE | Interests::ENTITY_FIELD_UPDATES
+            }
+
+            fn on_entity_field_updates(
+                &mut self,
+                _: &crate::Context,
+                _: &Entity,
+                updates: &[EntityFieldUpdate],
+            ) -> ObserverResult {
+                if self.0 == 1 {
+                    assert!(updates.is_empty());
+                } else {
+                    assert_eq!(updates.len(), 1);
+                    let update = &updates[0];
+                    assert_eq!(update.path, [0]);
+                    assert_eq!(update.name, "m_bTest");
+                    assert_eq!(update.field_type, "bool");
+                    assert_eq!(
+                        update.before,
+                        (self.0 == 2).then_some(FieldValue::Boolean(true))
+                    );
+                    assert_eq!(update.after, FieldValue::Boolean(self.0 == 0));
+                }
+                self.0 += 1;
+                Ok(())
+            }
+        }
+
+        let mut replay = Vec::new();
+        let mut parser = test_parser(&mut replay);
+        let observer = parser.add_observer(Batches(0));
+        for bytes in [[0b1010], [0b0001], [0b0010]] {
+            parser
+                .read_entity_fields(&mut SliceReader::new(&bytes), 0)
+                .unwrap();
+        }
+        assert_eq!(observer.borrow().0, 3);
+    }
+
+    #[test]
     fn excluded_capture_still_decodes_and_other_observers_can_capture() {
         let mut replay = Vec::new();
         let mut parser = test_parser(&mut replay);
