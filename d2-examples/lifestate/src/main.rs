@@ -17,7 +17,7 @@ impl Default for LifeState {
 }
 
 #[observer]
-#[uses_entities]
+#[track_field(field = ends_with("m_lifeState"))]
 impl LifeState {
     #[on_entity]
     fn handle_entities(&mut self, ctx: &Context, entity: &Entity) -> ObserverResult {
