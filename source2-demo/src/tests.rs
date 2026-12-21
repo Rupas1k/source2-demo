@@ -3072,6 +3072,57 @@ mod field_rewrite {
     }
 
     #[test]
+    fn rewriters_gate_their_own_replacements_and_share_tracking() {
+        struct Local(bool, bool);
+        #[rewriter]
+        impl Local {
+            #[should_rewrite_entity]
+            fn allow(&self) -> bool {
+                self.0
+            }
+            #[should_track_entity]
+            fn track(&self) -> bool {
+                self.1
+            }
+            #[rewrite_field(field = "first")]
+            fn flip(&self, value: bool) -> bool {
+                assert!(self.0);
+                !value
+            }
+        }
+        for local_first in [true, false] {
+            let mut replay = Vec::new();
+            let mut writer = fixture(&mut replay);
+            if !local_first {
+                writer.add_rewriter(Edit(false));
+            }
+            let local = writer.add_rewriter(Local(false, true));
+            if local_first {
+                writer.add_rewriter(Edit(false));
+            }
+            assert_eq!(
+                writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
+                Some(vec![EDITED])
+            );
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                [0, EDITED]
+            );
+            assert!(writer.parser.context.entities.entities_vec[0]
+                .get_property("last")
+                .is_ok());
+            *local.borrow_mut() = Local(true, false);
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                [0, EDITED ^ (1 << 5)]
+            );
+            assert!(writer.parser.context.entities.entities_vec[0]
+                .get_property("last")
+                .is_err());
+        }
+    }
+
+    #[test]
     fn field_only_filters_respect_explicit_entity_vetoes() {
         struct FieldOnly;
         #[rewriter]
@@ -3107,6 +3158,40 @@ mod field_rewrite {
             writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
             [0, EDITED]
         );
+    }
+
+    #[test]
+    fn standalone_tracking_veto_preserves_replacements() {
+        struct Tracking(bool);
+        #[rewriter]
+        impl Tracking {
+            #[should_track_entity]
+            fn track(&self) -> bool {
+                self.0
+            }
+        }
+
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        let gate = writer.add_rewriter(Tracking(false));
+        struct Flip;
+        #[rewriter]
+        impl Flip {
+            #[rewrite_field(field = "target")]
+            fn flip(&self, value: bool) -> bool {
+                !value
+            }
+        }
+        writer.add_rewriter(Flip);
+        for track in [false, true, false] {
+            gate.borrow_mut().0 = track;
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1).unwrap().0,
+                [0, EDITED]
+            );
+            let entity = &writer.parser.context.entities.entities_vec[0];
+            assert_eq!(entity.get_property("last").is_ok(), track);
+        }
     }
 
     #[test]

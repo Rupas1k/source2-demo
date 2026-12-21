@@ -36,7 +36,7 @@ impl ClassFilterCache {
             let name = class.serializer.get_name(fp);
             filters
                 .iter()
-                .any(|filter| filter(class.name(), Some(&name)))
+                .any(|filter| (filter.matches)(class.name(), Some(&name)))
                 .then_some(name)
         };
         if fp.last == 0 {

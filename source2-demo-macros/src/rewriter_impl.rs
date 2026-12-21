@@ -190,6 +190,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
         }
     }
 
+    let filter_only = !raw_field_handler && field_filters.is_empty();
     let filter_method = field_filter::rewrite_method(&field_filters, raw_field_handler);
     let ret = quote! {
         impl #impl_generics ::source2_demo::writer::DemoRewriter for #struct_name #where_clause {
@@ -268,6 +269,10 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
             ) -> Result<::source2_demo::writer::MessageRewrite, ::source2_demo::error::ParserError> {
                 #rewrite_svc_update_string_table_body
                 Ok(::source2_demo::writer::MessageRewrite::Keep)
+            }
+
+            fn is_entity_filter_only(&self) -> bool {
+                #filter_only
             }
 
             #filter_method

@@ -866,8 +866,9 @@ pub fn rewrite_field(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Filters which entities enter the entity field rewrite path.
 ///
-/// Return `false` to skip all entity-field replacement callbacks for that
-/// entity. Use this to keep broad `#[rewrite_field]` handlers from forcing the
+/// Return `false` to skip this rewriter's callbacks for that entity. On an
+/// impl without field handlers the predicate gates all rewriters.
+/// Use this to keep broad `#[rewrite_field]` handlers from forcing the
 /// writer to decode and re-encode unrelated entity classes.
 ///
 /// The handler can receive `ctx: &Context`, `event: EntityEvents`, and
@@ -879,8 +880,8 @@ pub fn should_rewrite_entity(attr: TokenStream, item: TokenStream) -> TokenStrea
 
 /// Filters which entities retain decoded field state while rewriting.
 ///
-/// Return `false` to skip state decoding when the entity also does not enter
-/// the rewrite path. The default is `true`, preserving complete entity state.
+/// State is shared and retained if any field handler requests it (the default).
+/// A predicate on an impl without field handlers can veto tracking globally.
 ///
 /// The handler can receive `ctx: &Context`, `event: EntityEvents`, and
 /// `entity: &Entity` in any order. Return `bool`.

@@ -156,6 +156,12 @@ pub trait DemoRewriter {
         Ok(MessageRewrite::Keep)
     }
 
+    /// A standalone filter can veto rewriting and tracking for all handlers.
+    /// Override only for filters that never supply field replacements.
+    fn is_entity_filter_only(&self) -> bool {
+        false
+    }
+
     #[doc(hidden)]
     fn field_rewrite_filter(&self) -> fn(&str, Option<&str>) -> bool {
         |_, _| true
@@ -178,8 +184,8 @@ pub trait DemoRewriter {
 
     /// Decides whether an entity should enter the decoded field rewrite path.
     ///
-    /// Requires [`RewriteInterests::ENTITY_FIELDS`] to be set. If any
-    /// registered rewriter returns `false`, the entity is not field-rewritten.
+    /// Requires [`RewriteInterests::ENTITY_FIELDS`]. Returning `false` skips
+    /// this rewriter's callbacks. A standalone filter vetoes all callbacks.
     fn should_rewrite_entity(
         &mut self,
         ctx: &Context,
@@ -191,9 +197,8 @@ pub trait DemoRewriter {
 
     /// Decides whether decoded state should be retained for an entity.
     ///
-    /// Requires [`RewriteInterests::ENTITY_FIELDS`] to be set. Returning
-    /// `false` allows the writer to skip decoding fields when the entity also
-    /// does not enter the rewrite path.
+    /// Requires [`RewriteInterests::ENTITY_FIELDS`]. State is shared and retained
+    /// if any field handler requests it, unless a standalone filter vetoes it.
     fn should_track_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> bool {
         true
     }
@@ -278,6 +283,10 @@ where
     ) -> Result<MessageRewrite, ParserError> {
         self.borrow_mut()
             .rewrite_svc_update_string_table(ctx, tick, message)
+    }
+
+    fn is_entity_filter_only(&self) -> bool {
+        self.borrow().is_entity_filter_only()
     }
 
     fn field_rewrite_filter(&self) -> fn(&str, Option<&str>) -> bool {

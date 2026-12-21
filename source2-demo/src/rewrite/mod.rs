@@ -45,7 +45,11 @@ struct DecodedEntityField {
     value_end: usize,
 }
 
-type FieldRewriteFilter = fn(&str, Option<&str>) -> bool;
+struct FieldRewriteFilter {
+    matches: fn(&str, Option<&str>) -> bool,
+    standalone: bool,
+    enabled: bool,
+}
 
 struct EntityRewriteState {
     filters: Vec<FieldRewriteFilter>,
@@ -150,9 +154,11 @@ where
         let interests = rewriter.interests();
         if interests.contains(RewriteInterests::ENTITY_FIELDS) {
             self.entity_rewrite.filter_cache.clear();
-            self.entity_rewrite
-                .filters
-                .push(rewriter.field_rewrite_filter());
+            self.entity_rewrite.filters.push(FieldRewriteFilter {
+                matches: rewriter.field_rewrite_filter(),
+                standalone: rewriter.is_entity_filter_only(),
+                enabled: false,
+            });
         }
         let rewriter = Rc::new(RefCell::new(rewriter));
         self.rewriters.register(rewriter.clone());
@@ -204,26 +210,53 @@ where
         self.add_rewriter(T::default())
     }
 
+    #[cfg(test)]
     pub(crate) fn matches_field(&self, class: &str, field: Option<&str>) -> bool {
         self.entity_rewrite
             .filters
             .iter()
-            .any(|filter| filter(class, field))
+            .any(|filter| (filter.matches)(class, field))
     }
 
     pub(crate) fn should_rewrite_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {
-        let ctx = &self.parser.context;
-        self.rewriters
+        let mut any = false;
+        for (mut handler, filter) in self
+            .rewriters
             .subscribers(RewriteInterests::ENTITY_FIELDS)
-            .all(|mut rewriter| rewriter.should_rewrite_entity(ctx, event, entity))
-            && self.matches_field(entity.class().name(), None)
+            .zip(&mut self.entity_rewrite.filters)
+        {
+            let allowed = handler.should_rewrite_entity(&self.parser.context, event, entity);
+            if filter.standalone {
+                if !allowed {
+                    return false;
+                }
+                continue;
+            }
+            filter.enabled = allowed && (filter.matches)(entity.class().name(), None);
+            any |= filter.enabled;
+        }
+        any
     }
 
     fn should_track_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {
-        let ctx = &self.parser.context;
-        self.rewriters
+        let mut requested = false;
+        let mut has_handler = false;
+        for (mut handler, filter) in self
+            .rewriters
             .subscribers(RewriteInterests::ENTITY_FIELDS)
-            .all(|mut rewriter| rewriter.should_track_entity(ctx, event, entity))
+            .zip(&self.entity_rewrite.filters)
+        {
+            let track = handler.should_track_entity(&self.parser.context, event, entity);
+            if filter.standalone {
+                if !track {
+                    return false;
+                }
+            } else {
+                has_handler = true;
+                requested |= track;
+            }
+        }
+        requested || !has_handler
     }
 
     fn replace_entity_field(
@@ -236,7 +269,9 @@ where
         let ctx = &self.parser.context;
         self.rewriters
             .subscribers(RewriteInterests::ENTITY_FIELDS)
-            .find_map(|mut rewriter| {
+            .zip(&self.entity_rewrite.filters)
+            .filter(|(_, filter)| filter.enabled)
+            .find_map(|(mut rewriter, _)| {
                 rewriter.replace_entity_field(ctx, event, entity, field_name, value)
             })
     }
