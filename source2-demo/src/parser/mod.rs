@@ -33,6 +33,9 @@ pub(crate) struct FieldUpdateRecipient {
     filter: Option<fn(&str, &str) -> bool>,
 }
 
+#[cfg(feature = "entity-field-selection")]
+type FieldSelection = fn(&str, &str) -> bool;
+
 /// Main parser for Source 2 demo files.
 ///
 /// The parser maintains the replay state and processes demo commands
@@ -104,6 +107,8 @@ where
     pub(crate) reader: R,
     pub(crate) field_reader: FieldReader,
     packet_buffer: Vec<u8>,
+    #[cfg(feature = "entity-field-selection")]
+    field_selection: Vec<FieldSelection>,
 
     pub(crate) observers: Vec<Box<dyn Observer + 'a>>,
     pub(crate) observer_masks: Vec<Interests>,
@@ -255,6 +260,8 @@ where
             reader,
             field_reader: FieldReader::default(),
             packet_buffer: Vec::new(),
+            #[cfg(feature = "entity-field-selection")]
+            field_selection: Vec::new(),
 
             observers: Vec::default(),
             observer_masks: Vec::default(),
@@ -383,12 +390,32 @@ where
     ///
     /// Use this when the observer needs custom constructor state. Observers run
     /// in registration order.
+    ///
+    /// # Panics
+    /// Adding an entity observer after classes have loaded with selective
+    /// tracking would require reconstructing skipped fields and panics.
     pub fn add_observer<T>(&mut self, observer: T) -> Rc<RefCell<T>>
     where
         T: Observer + 'a,
     {
         let rc = Rc::new(RefCell::new(observer));
         let mask = rc.borrow().interests();
+        #[cfg(feature = "entity-field-selection")]
+        if mask.contains(Interests::ENTITY_STATE) {
+            let first = !self.global_mask.contains(Interests::ENTITY_STATE);
+            if !self.context.classes.classes_vec.is_empty() {
+                assert!(
+                    self.field_selection.is_empty(),
+                    "register entity observers before parsing with selective tracking"
+                );
+            } else if first || !self.field_selection.is_empty() {
+                // An empty selection after the first entity observer means full state.
+                match rc.borrow().field_tracking_filter() {
+                    Some(filter) => self.field_selection.push(filter),
+                    None => self.field_selection.clear(),
+                }
+            }
+        }
         self.global_mask |= mask;
         self.observer_masks.push(mask);
         self.observers.push(Box::new(rc.clone()));

@@ -182,6 +182,8 @@ pub struct Class {
     pub(crate) id: i32,
     pub(crate) name: Box<str>,
     pub(crate) serializer: Rc<Serializer>,
+    #[cfg(feature = "entity-field-selection")]
+    pub(crate) selected: Option<Box<[bool]>>,
 }
 
 impl Class {
@@ -190,6 +192,8 @@ impl Class {
             id,
             name,
             serializer,
+            #[cfg(feature = "entity-field-selection")]
+            selected: None,
         }
     }
 

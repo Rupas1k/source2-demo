@@ -2583,7 +2583,7 @@ mod field_capture {
         let observer = parser.add_observer(Batches(0));
         for bytes in [[0b1010], [0b0001], [0b0010]] {
             parser
-                .read_entity_fields(&mut SliceReader::new(&bytes), 0)
+                .read_entity_fields(&mut SliceReader::new(&bytes), 0, None)
                 .unwrap();
         }
         assert_eq!(observer.borrow().0, 3);
@@ -2596,7 +2596,7 @@ mod field_capture {
         let excluded = parser.add_observer(Capture(false, 0));
         let bytes = [0b1010];
         parser
-            .read_entity_fields(&mut SliceReader::new(&bytes), 0)
+            .read_entity_fields(&mut SliceReader::new(&bytes), 0, None)
             .unwrap();
         assert_eq!(
             parser.context.entities.entities_vec[0]
@@ -2609,7 +2609,7 @@ mod field_capture {
 
         let included = parser.add_observer(Capture(true, 0));
         parser
-            .read_entity_fields(&mut SliceReader::new(&bytes), 0)
+            .read_entity_fields(&mut SliceReader::new(&bytes), 0, None)
             .unwrap();
         assert_eq!(excluded.borrow().1, 0);
         assert_eq!(included.borrow().1, 1);
@@ -2640,11 +2640,11 @@ mod field_capture {
         let before = parser.add_observer(Before(Default::default(), 0));
         let all = parser.add_observer(Capture(true, 0));
         parser
-            .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0)
+            .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0, None)
             .unwrap();
         assert_eq!(before.borrow().1, 0);
         parser
-            .read_entity_fields(&mut SliceReader::new(&[0b0010]), 0)
+            .read_entity_fields(&mut SliceReader::new(&[0b0010]), 0, None)
             .unwrap();
         assert_eq!(before.borrow().0.get(), 2);
         assert_eq!(before.borrow().1, 1);
@@ -2682,7 +2682,7 @@ mod field_capture {
         assert!(matches("COther", "m_bTest"));
         assert!(matches("CTest", "m_missing"));
         parser
-            .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0)
+            .read_entity_fields(&mut SliceReader::new(&[0b1010]), 0, None)
             .unwrap();
         assert_eq!(
             parser.context.entities.entities_vec[0]
@@ -2703,7 +2703,7 @@ mod field_capture {
         }
         let matching = parser.add_observer(Matching(0));
         parser
-            .read_entity_fields(&mut SliceReader::new(&[0b0010]), 0)
+            .read_entity_fields(&mut SliceReader::new(&[0b0010]), 0, None)
             .unwrap();
         assert_eq!(matching.borrow().0, 1);
         assert_eq!(selected.borrow().0, 0);

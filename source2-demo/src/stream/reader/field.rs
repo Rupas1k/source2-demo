@@ -1,8 +1,15 @@
-#[cfg(feature = "entity-field-updates")]
+#[cfg(any(feature = "entity-field-updates", feature = "entity-field-selection"))]
 use crate::entity::field::FieldValue;
+#[cfg(feature = "entity-field-selection")]
+use crate::entity::field::Skip;
 use crate::entity::field::{Decode, FieldPath, FieldState, Serializer};
+#[cfg(feature = "entity-field-selection")]
+use crate::stream::copy::bit_position;
 use crate::stream::field_path::FieldPathCodec;
+#[cfg(feature = "entity-field-selection")]
+use crate::stream::reader::BitsReader;
 use crate::stream::reader::SliceReader;
+use crate::Class;
 
 const PATHS_CAPACITY: usize = 16384;
 
@@ -38,14 +45,64 @@ impl FieldReader {
         });
     }
 
-    #[cfg(feature = "entity-field-updates")]
+    #[inline]
+    pub(crate) fn read_class_fields(
+        &mut self,
+        reader: &mut SliceReader,
+        class: &Class,
+        state: &mut FieldState,
+        _bits: Option<usize>,
+    ) {
+        #[cfg(feature = "entity-field-selection")]
+        if class.selected.is_some() {
+            return self.read_fields_with(reader, class, state, _bits, |_, _, _| {});
+        }
+        self.read_fields(reader, &class.serializer, state);
+    }
+
+    #[cfg(any(feature = "entity-field-updates", feature = "entity-field-selection"))]
+    #[inline]
     pub(crate) fn read_fields_with(
         &mut self,
         reader: &mut SliceReader,
-        serializer: &Serializer,
+        class: &Class,
         state: &mut FieldState,
+        _bits: Option<usize>,
         on_write: impl FnMut(&FieldPath, &mut Option<FieldValue>, &FieldValue),
     ) {
+        let serializer = &class.serializer;
+        #[cfg(feature = "entity-field-selection")]
+        if let Some(roots) = &class.selected {
+            let mut on_write = on_write;
+            let end = _bits.map(|n| bit_position(reader) + n);
+            if !roots.is_empty() || end.is_none() {
+                let count = self.read_paths(reader);
+                let paths = &self.paths_buf[..count];
+                let selected = |fp: &FieldPath| !roots.is_empty() && roots[fp.path[0] as usize];
+                let last = if end.is_some() {
+                    paths.iter().rposition(selected).map_or(0, |i| i + 1)
+                } else {
+                    count
+                };
+                for fp in &paths[..last] {
+                    let (decoder, vector_length) = serializer.get_decoder(fp);
+                    if selected(fp) {
+                        state.set_fields_with(
+                            std::slice::from_ref(fp),
+                            |_| (decoder.decode(reader), vector_length),
+                            &mut on_write,
+                        );
+                    } else {
+                        decoder.skip(reader);
+                    }
+                }
+            }
+            if let Some(end) = end {
+                reader.seek(end / 8);
+                reader.skip_bits((end % 8) as u32);
+            }
+            return;
+        }
         let count = self.read_paths(reader);
         state.set_fields_with(
             &self.paths_buf[..count],

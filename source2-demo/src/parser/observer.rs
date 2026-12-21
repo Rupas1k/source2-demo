@@ -386,6 +386,14 @@ pub trait Observer {
         true
     }
 
+    /// Select top-level fields by class and field name, including the send node.
+    /// Each match includes its subtree. Entity observers share the union of
+    /// their selections. Returning None requests full state.
+    #[cfg(feature = "entity-field-selection")]
+    fn field_tracking_filter(&self) -> Option<fn(&str, &str) -> bool> {
+        None
+    }
+
     #[doc(hidden)]
     #[cfg(feature = "entity-field-updates")]
     fn field_capture_filter(&self) -> Option<fn(&str, &str) -> bool> {
@@ -636,6 +644,11 @@ where
     #[cfg(feature = "entity-field-updates")]
     fn should_capture_entity_fields(&self, entity: &Entity) -> bool {
         self.borrow().should_capture_entity_fields(entity)
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    fn field_tracking_filter(&self) -> Option<fn(&str, &str) -> bool> {
+        self.borrow().field_tracking_filter()
     }
 
     #[cfg(feature = "entity-field-updates")]

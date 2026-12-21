@@ -155,7 +155,32 @@ where
                 .get(network_name)
                 .ok_or_else(|| ClassError::SerializerNotFound(network_name.to_string()))?
                 .clone();
-            let class = Rc::new(Class::new(class_id, network_name.into(), serializer));
+            let class = Class::new(class_id, network_name.into(), serializer);
+            #[cfg(feature = "entity-field-selection")]
+            let class = if !self.field_selection.is_empty() {
+                let mut class = class;
+                let mut name = String::new();
+                let mut selected: Vec<bool> = class
+                    .serializer
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        name.clear();
+                        field.append_name(&mut name);
+                        self.field_selection
+                            .iter()
+                            .any(|select| select(network_name, &name))
+                    })
+                    .collect();
+                if !selected.iter().any(|&keep| keep) {
+                    selected.clear();
+                }
+                class.selected = Some(selected.into_boxed_slice());
+                class
+            } else {
+                class
+            };
+            let class = Rc::new(class);
 
             self.context.classes.classes_vec.push(class.clone());
             self.context
