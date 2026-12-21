@@ -14,13 +14,10 @@ export function useMessageBranch<Row>(
   request: (entry: Entry) => Promise<Row[]> | undefined,
 ) {
   const [results, setResults] = useState(new Map<string, BranchResult<Row>>());
-  const pending = useRef(new Set<string>());
-  const mounted = useRef(false);
+  const pending = useRef(new Map<string, Promise<Row[]>>());
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
+    const requests = pending.current;
+    return () => requests.clear();
   }, []);
 
   function load(entry: Entry) {
@@ -28,7 +25,7 @@ export function useMessageBranch<Row>(
     if (results.has(key) || pending.current.has(key)) return false;
     const response = request(entry);
     if (!response) return false;
-    pending.current.add(key);
+    pending.current.set(key, response);
     void response.then(
       (changes) => save({ changes }),
       (error) => save({ changes: [], error: String(error) }),
@@ -36,9 +33,9 @@ export function useMessageBranch<Row>(
     return true;
 
     function save(result: BranchResult<Row>) {
+      if (pending.current.get(key) !== response) return;
       pending.current.delete(key);
-      if (mounted.current)
-        setResults((previous) => new Map(previous).set(key, result));
+      setResults((previous) => new Map(previous).set(key, result));
     }
   }
 

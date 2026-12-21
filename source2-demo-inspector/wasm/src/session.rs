@@ -13,6 +13,7 @@ use wasm_bindgen::JsError;
 pub struct ReplaySession {
     parser: Parser<'static, source2_demo::reader::SeekableReader<Cursor<ReplayBytes>>>,
     file: ReplayBytes,
+    field_cursor: Option<crate::messages::field_source::FieldCursor>,
 }
 
 #[derive(Default)]
@@ -35,7 +36,11 @@ impl ReplaySession {
         let cursor = Cursor::new(file.clone());
         let mut parser = Parser::from_reader(cursor).map_err(to_js_error)?;
         parser.register_observer::<InspectorState>();
-        Ok(Self { parser, file })
+        Ok(Self {
+            parser,
+            file,
+            field_cursor: None,
+        })
     }
 
     #[wasm_bindgen(js_name = "openMessages")]
@@ -44,22 +49,26 @@ impl ReplaySession {
     }
 
     #[wasm_bindgen(js_name = "findFieldSource")]
-    pub fn find_field_source(&self, index: usize, path: Vec<u16>) -> Result<String, JsError> {
+    pub fn find_field_source(&mut self, index: usize, path: Vec<u16>) -> Result<String, JsError> {
+        let position = self.parser.replay_position();
         let entity = self
             .parser
             .context()
             .entities()
             .get_by_index(index)
             .map_err(to_js_error)?;
+        let handle = entity.handle();
         let Some(value) = entity.field_value(&path) else {
             return Ok("null".into());
         };
+        let commands = self.file.commands()?;
         let source = crate::messages::field_source::find(
+            &mut self.field_cursor,
             &self.file,
-            self.file.commands()?,
-            self.parser.replay_position(),
-            entity.handle(),
-            path,
+            commands,
+            position,
+            handle,
+            &path,
             value,
         )
         .map_err(to_js_error)?;
@@ -295,7 +304,7 @@ fn collect_entity_field_list(fields: Vec<EntityField<'_>>) -> Vec<EntityFieldRec
     fields
         .into_iter()
         .map(|field| EntityFieldRecord {
-            path: field.path.into_iter().collect(),
+            path: field.path,
             named_path: field.name.split('.').map(ToString::to_string).collect(),
             value: field.value.map(format_field_value).unwrap_or_default(),
             encoded_as: field.field_type,
