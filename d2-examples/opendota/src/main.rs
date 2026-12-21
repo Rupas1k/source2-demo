@@ -156,6 +156,15 @@ struct Ability {
 
 const COUNTERS: [(&str, &str); 3] = [("m_iAssists", "assist_tick"), ("m_iDeaths", "death_tick"), ("m_iKills", "kill_tick")];
 
+fn assist_slots(players: &[i32], assists: &[i32]) -> Option<Vec<i32>> {
+    let slots: Vec<_> = assists
+        .iter()
+        .filter_map(|id| players.iter().position(|player| player == id))
+        .map(|slot| slot as i32)
+        .collect();
+    (!slots.is_empty()).then_some(slots)
+}
+
 struct PlayerCounters {
     names: [String; 3],
     last: [Option<i32>; 3],
@@ -170,10 +179,15 @@ impl PlayerCounters {
     }
 
     fn increases(&mut self, resource: &Entity) -> [Option<i32>; 3] {
+        let values = std::array::from_fn(|i| resource.get_property(&self.names[i]).ok()?.try_into().ok());
+        self.record(values)
+    }
+
+    fn record(&mut self, values: [Option<i32>; 3]) -> [Option<i32>; 3] {
         std::array::from_fn(|i| {
-            let value: i32 = resource.get_property(&self.names[i]).ok()?.try_into().ok()?;
+            let value = values[i]?;
             let previous = self.last[i].replace(value)?;
-            (value > previous).then_some(value - previous)
+            (value > previous).then(|| value - previous)
         })
     }
 }
@@ -821,15 +835,7 @@ impl App {
         if cle.r#type() == DotaCombatlogTypes::DotaCombatlogDeath && entry.targethero == Some(true) {
             entry.tick = Some(ctx.tick());
             let players = &self.valid_indices[..self.counters.len()];
-            let slots: Vec<_> = cle
-                .assist_players()
-                .iter()
-                .filter_map(|id| players.iter().position(|player| player == id))
-                .map(|slot| slot as i32)
-                .collect();
-            if !slots.is_empty() {
-                entry.assist_slots = Some(slots);
-            }
+            entry.assist_slots = assist_slots(players, cle.assist_players());
         }
         entry.stun_duration = cle.stun_duration().ok().filter(|v| v.is_finite() && *v > 0.0);
         entry.slow_duration = cle.slow_duration().ok().filter(|v| v.is_finite() && *v > 0.0);
