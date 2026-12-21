@@ -154,9 +154,7 @@ use crate::proto::{
 #[cfg(feature = "dota")]
 use crate::proto::{CDotaUserMsgChatMessage, EDotaUserMessages};
 #[cfg(feature = "deadlock")]
-use crate::proto::{CitadelUserMessageIds, ECitadelGameEvents};
-#[cfg(feature = "cs2")]
-use crate::proto::{ECsgoGameEvents, ECstrike15UserMessages};
+use crate::proto::CitadelUserMessageIds;
 use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::writer::{
     write_demo_message, write_demo_message_with_compression, write_var_u64_to_vec, BitsWriter,
@@ -165,7 +163,7 @@ use crate::writer::{
 use crate::writer::{DemoRewriter, DemoWriter, MessageRewrite, PacketMessage, RewriteInterests};
 #[cfg(feature = "dota")]
 use crate::CombatLogEntry;
-use crate::{Entity, EntityEvents, FieldValue, GameEvent, StringTable};
+use crate::{Entity, FieldValue, GameEvent, StringTable};
 use bitter::{BitReader, LittleEndianReader};
 use source2_demo_macros::{
     observer, on_game_event, on_message, rewrite_demo_message, rewrite_field,
@@ -3304,4 +3302,39 @@ fn named_observer_filters_preserve_exact_and_unfiltered_handlers() {
         .on_game_event(&ctx, &GameEvent::new(&list, Default::default()))
         .unwrap();
     assert_eq!(names.0, [1, 2, 3, 4, 4, 5]);
+}
+
+mod generic_handlers {
+    struct Handler<'a, T>(&'a T);
+
+    #[crate::observer]
+    impl<'a, T> Handler<'a, T>
+    where
+        T: Copy,
+    {
+        #[crate::on_message]
+        fn tick(&mut self, _: &crate::proto::CDemoSyncTick) -> crate::ObserverResult {
+            let _ = *self.0;
+            Ok(())
+        }
+    }
+
+    #[crate::rewriter]
+    impl<'a, T> Handler<'a, T>
+    where
+        T: Copy,
+    {
+        #[crate::should_rewrite_entity]
+        fn accept(&self, _: &source2_demo::EntityEvents) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn macros_preserve_generics_without_prelude_imports() {
+        let handler = Handler(&42);
+        assert!(crate::Observer::interests(&handler).contains(crate::Interests::DEMO_MESSAGE));
+        assert!(crate::writer::DemoRewriter::interests(&handler)
+            .contains(crate::writer::RewriteInterests::ENTITY_FIELDS));
+    }
 }

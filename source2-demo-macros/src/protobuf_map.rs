@@ -1,6 +1,7 @@
 use quote::quote;
 
 pub(crate) fn get_enum_from_struct(struct_name: &str) -> syn::Result<proc_macro2::TokenStream> {
+    let struct_name = struct_name.rsplit("::").next().unwrap_or(struct_name).trim();
     Ok(match struct_name {
         // EDemoCommands
         "CDemoFileHeader" => quote! { EDemoCommands::DemFileHeader },

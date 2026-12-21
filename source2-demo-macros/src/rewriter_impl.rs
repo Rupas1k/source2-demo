@@ -12,6 +12,7 @@ use syn::{FnArg, Ident, ItemImpl, Type};
 pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as ItemImpl);
     let struct_name = &input.self_ty;
+    let (impl_generics, _, where_clause) = input.generics.split_for_impl();
 
     let mut interests = quote!(::source2_demo::writer::RewriteInterests::empty());
     macro_rules! add_flag {
@@ -168,7 +169,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 }
                 "should_rewrite_entity" => {
                     add_flag!(ENTITY_FIELDS);
-                    let args = should_rewrite_entity_method_args(method);
+                    let args = crate::type_utils::entity_args(method, "should_rewrite_entity").unwrap_or_else(|e| e.to_compile_error());
                     should_rewrite_entity_body.extend(quote! {
                         if !self.#method_name(#args) {
                             return false;
@@ -177,7 +178,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 }
                 "should_track_entity" => {
                     add_flag!(ENTITY_FIELDS);
-                    let args = should_entity_method_args(method, "should_track_entity");
+                    let args = crate::type_utils::entity_args(method, "should_track_entity").unwrap_or_else(|e| e.to_compile_error());
                     should_track_entity_body.extend(quote! {
                         if !self.#method_name(#args) {
                             return false;
@@ -191,7 +192,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
 
     let filter_method = field_filter::rewrite_method(&field_filters, raw_field_handler);
     let ret = quote! {
-        impl ::source2_demo::writer::DemoRewriter for #struct_name {
+        impl #impl_generics ::source2_demo::writer::DemoRewriter for #struct_name #where_clause {
             fn interests(&self) -> ::source2_demo::writer::RewriteInterests {
                 #interests
             }
@@ -392,34 +393,6 @@ fn replace_entity_field_method_args(method: &syn::ImplItemFn) -> proc_macro2::To
     quote! { #(#args),* }
 }
 
-fn should_rewrite_entity_method_args(method: &syn::ImplItemFn) -> proc_macro2::TokenStream {
-    should_entity_method_args(method, "should_rewrite_entity")
-}
-
-fn should_entity_method_args(method: &syn::ImplItemFn, attribute: &str) -> proc_macro2::TokenStream {
-    let mut args = Vec::new();
-
-    for input in method.sig.inputs.iter().skip(1) {
-        let FnArg::Typed(pat_type) = input else {
-            continue;
-        };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_context_type(&type_string) {
-            quote! { ctx }
-        } else if is_entity_events_type(&type_string) {
-            quote! { event }
-        } else if is_entity_type(&type_string) {
-            quote! { entity }
-        } else {
-            let message = format!("unsupported #[{attribute}] argument");
-            quote! { compile_error!(#message) }
-        };
-        args.push(arg);
-    }
-
-    quote! { #(#args),* }
-}
-
 fn rewrite_field_value_arg_index(method: &syn::ImplItemFn) -> syn::Result<usize> {
     for (index, input) in method.sig.inputs.iter().enumerate().skip(1).rev() {
         let FnArg::Typed(pat_type) = input else {
@@ -573,7 +546,7 @@ fn extend_rewrite_packet_message_body(
 
     if is_ref {
         body.extend(quote! {
-            if msg_type == #enum_type as i32 {
+            if msg_type == ::source2_demo::proto::#enum_type as i32 {
                 let mut message = <#arg_type as ::source2_demo::proto::Message>::decode(payload)?;
                 match self.#method_name(#method_args)? {
                     ::source2_demo::writer::MessageRewrite::Keep => {}
@@ -588,7 +561,7 @@ fn extend_rewrite_packet_message_body(
         });
     } else {
         body.extend(quote! {
-            if msg_type == #enum_type as i32 {
+            if msg_type == ::source2_demo::proto::#enum_type as i32 {
                 let message = <#arg_type as ::source2_demo::proto::Message>::decode(payload)?;
                 match self.#method_name(#method_args)? {
                     ::source2_demo::writer::MessageRewrite::Keep

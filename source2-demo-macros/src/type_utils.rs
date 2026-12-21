@@ -1,5 +1,5 @@
-use quote::ToTokens;
-use syn::Type;
+use quote::{quote, ToTokens};
+use syn::{FnArg, Type};
 
 pub(crate) fn stringify_type(ty: &Type) -> String {
     ty.to_token_stream().to_string()
@@ -245,4 +245,33 @@ pub(crate) fn is_rewrite_field_value_type(value: &str) -> bool {
             | "[f32 ; 3]"
             | "[f32 ; 4]"
     ) || is_raw_field_value_type(value)
+}
+
+pub(crate) fn entity_args(method: &syn::ImplItemFn, attribute: &str) -> syn::Result<proc_macro2::TokenStream> {
+    if method.sig.receiver().is_none() {
+        return Err(syn::Error::new_spanned(&method.sig, format!("#[{attribute}] requires a self receiver")));
+    }
+    let mut args = Vec::new();
+    for input in method.sig.inputs.iter().skip(1) {
+        let FnArg::Typed(pat_type) = input else {
+            continue;
+        };
+        let type_string = stringify_type(pat_type.ty.as_ref());
+        let arg = if is_context_type(&type_string) {
+            quote! { ctx }
+        } else if is_entity_events_type(&type_string) {
+            quote! { event }
+        } else if is_entity_events_ref_type(&type_string) {
+            quote! { &event }
+        } else if is_entity_type(&type_string) {
+            quote! { entity }
+        } else {
+            return Err(syn::Error::new_spanned(
+                pat_type,
+                format!("unsupported #[{attribute}] argument, expected &Context, EntityEvents or &Entity"),
+            ));
+        };
+        args.push(arg);
+    }
+    Ok(quote! { #(#args),* })
 }

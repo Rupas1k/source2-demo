@@ -3,8 +3,8 @@ use crate::protobuf_map::get_enum_from_struct;
 #[cfg(any(feature = "dota", feature = "citadel"))]
 use crate::type_utils::is_combat_log_type;
 use crate::type_utils::{
-    canonical_message_type, is_context_type, is_entity_events_ref_type, is_entity_events_type, is_entity_type, is_game_event_type, is_message_type,
-    is_message_type_ref, is_modified_indices_type, is_payload_type, is_string_table_type, referenced_or_owned_type, stringify_type,
+    canonical_message_type, is_context_type, is_entity_type, is_game_event_type, is_message_type, is_message_type_ref, is_modified_indices_type,
+    is_payload_type, is_string_table_type, referenced_or_owned_type, stringify_type,
 };
 use proc_macro::TokenStream;
 use quote::{quote, ToTokens};
@@ -22,6 +22,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
 
     let input = parse_macro_input!(item as ItemImpl);
     let struct_name = &input.self_ty;
+    let (impl_generics, _, where_clause) = input.generics.split_for_impl();
 
     let mut interests = quote!(::source2_demo::Interests::empty());
     macro_rules! add_flag {
@@ -224,7 +225,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                         "on_entity" => {
                             has_entity = true;
                             has_entity_track = true;
-                            match observer_entity_args(method) {
+                            match crate::type_utils::entity_args(method, "on_entity") {
                                 Ok(args) => match field_filter::name_filter(attr, "class", quote!(entity.class().name())) {
                                     Ok(predicate) => on_entity_body.extend(quote! {
                                         if #predicate {
@@ -326,8 +327,8 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                                         (
                                             root,
                                             quote! {
-                                                if msg_type == #enum_type {
-                                                    if let Ok(message) = #arg_type::decode(msg) {
+                                                if msg_type == ::source2_demo::proto::#enum_type {
+                                                    if let Ok(message) = <#arg_type as ::source2_demo::proto::Message>::decode(msg) {
                                                         self.#method_name(#(#args),*)?;
                                                     }
                                                 }
@@ -460,108 +461,108 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     let mut obs_body = quote! {
         fn on_base_user_message(
             &mut self,
-            ctx: &Context,
-            msg_type: EBaseUserMessages,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::EBaseUserMessages,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_base_user_message_body
             Ok(())
         }
 
         fn on_svc_message(
             &mut self,
-            ctx: &Context,
-            msg_type: SvcMessages,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::SvcMessages,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_svc_message_body
             Ok(())
         }
 
-        fn on_raw_packet_message(&mut self, ctx: &Context, msg_type: u32, msg: &[u8]) -> ObserverResult {
+        fn on_raw_packet_message(&mut self, ctx: &::source2_demo::prelude::Context, msg_type: u32, msg: &[u8]) -> ::source2_demo::prelude::ObserverResult {
             #on_raw_packet_body
             Ok(())
         }
 
         fn on_net_message(
             &mut self,
-            ctx: &Context,
-            msg_type: NetMessages,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::NetMessages,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_net_message_body
             Ok(())
         }
 
         fn on_base_game_event(
             &mut self,
-            ctx: &Context,
-            msg_type: EBaseGameEvents,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::EBaseGameEvents,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_base_game_event_body
             Ok(())
         }
 
         fn on_demo_command(
             &mut self,
-            ctx: &Context,
-            msg_type: EDemoCommands,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::EDemoCommands,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_demo_command_body
             Ok(())
         }
 
         fn on_tick_start(
             &mut self,
-            ctx: &Context,
-        ) -> ObserverResult {
+            ctx: &::source2_demo::prelude::Context,
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_tick_start_body
             Ok(())
         }
 
         fn on_tick_end(
             &mut self,
-            ctx: &Context,
-        ) -> ObserverResult {
+            ctx: &::source2_demo::prelude::Context,
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_tick_end_body
             Ok(())
         }
 
         fn on_entity(
             &mut self,
-            ctx: &Context,
-            event: EntityEvents,
-            entity: &Entity,
-        ) -> ObserverResult {
+            ctx: &::source2_demo::prelude::Context,
+            event: ::source2_demo::prelude::EntityEvents,
+            entity: &::source2_demo::prelude::Entity,
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_entity_body
             Ok(())
         }
 
         fn on_game_event(
             &mut self,
-            ctx: &Context,
-            ge: &GameEvent
-        ) -> ObserverResult {
+            ctx: &::source2_demo::prelude::Context,
+            ge: &::source2_demo::prelude::GameEvent
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_game_event_body
             Ok(())
         }
 
         fn on_string_table(
             &mut self,
-            ctx: &Context,
-            table: &StringTable,
+            ctx: &::source2_demo::prelude::Context,
+            table: &::source2_demo::prelude::StringTable,
             modified: &[i32]
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_string_table_body
             Ok(())
         }
 
         fn on_stop(
             &mut self,
-            ctx: &Context,
-        ) -> ObserverResult {
+            ctx: &::source2_demo::prelude::Context,
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_stop_body
             Ok(())
         }
@@ -571,19 +572,19 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     obs_body.extend(quote! {
         fn on_combat_log(
             &mut self,
-            ctx: &Context,
-            cle: &CombatLogEntry
-        ) -> ObserverResult {
+            ctx: &::source2_demo::prelude::Context,
+            cle: &::source2_demo::prelude::CombatLogEntry
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_combat_log_body
             Ok(())
         }
 
         fn on_dota_user_message(
             &mut self,
-            ctx: &Context,
-            msg_type: EDotaUserMessages,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::EDotaUserMessages,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_dota_user_message_body
             Ok(())
         }
@@ -593,29 +594,29 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     obs_body.extend(quote! {
         fn on_citadel_combat_log(
             &mut self,
-            ctx: &Context,
+            ctx: &::source2_demo::prelude::Context,
             cle: &::source2_demo::CitadelCombatLogEntry,
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_citadel_combat_log_body
             Ok(())
         }
 
         fn on_citadel_user_message(
             &mut self,
-            ctx: &Context,
-            msg_type: CitadelUserMessageIds,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::CitadelUserMessageIds,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_citadel_user_message_body
             Ok(())
         }
 
         fn on_citadel_game_event(
             &mut self,
-            ctx: &Context,
-            msg_type: ECitadelGameEvents,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::ECitadelGameEvents,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_citadel_game_event_body
             Ok(())
         }
@@ -625,20 +626,20 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     obs_body.extend(quote! {
         fn on_cs2_user_message(
             &mut self,
-            ctx: &Context,
-            msg_type: ECstrike15UserMessages,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::ECstrike15UserMessages,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_cs2_user_message_body
             Ok(())
         }
 
         fn on_cs2_game_event(
             &mut self,
-            ctx: &Context,
-            msg_type: ECsgoGameEvents,
+            ctx: &::source2_demo::prelude::Context,
+            msg_type: ::source2_demo::prelude::ECsgoGameEvents,
             msg: &[u8],
-        ) -> ObserverResult {
+        ) -> ::source2_demo::prelude::ObserverResult {
             #on_cs2_game_event_body
             Ok(())
         }
@@ -710,7 +711,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
 
     let interests = interests_override.unwrap_or(interests);
     let ret = quote! {
-        impl Observer for #struct_name {
+        impl #impl_generics ::source2_demo::Observer for #struct_name #where_clause {
             fn interests(&self) -> ::source2_demo::Interests { #interests }
             #obs_body
         }
@@ -877,29 +878,6 @@ fn field_update_arg(ty: &Type) -> Option<bool> {
     matches!(element, Type::Path(path)
         if path.path.segments.last().is_some_and(|segment| segment.ident == "EntityFieldUpdate"))
     .then_some(single)
-}
-
-fn observer_entity_args(method: &syn::ImplItemFn) -> syn::Result<proc_macro2::TokenStream> {
-    let mut args = Vec::new();
-    for input in method.sig.inputs.iter().skip(1) {
-        let FnArg::Typed(pat_type) = input else {
-            continue;
-        };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_context_type(&type_string) {
-            quote! { ctx }
-        } else if is_entity_events_type(&type_string) {
-            quote! { event }
-        } else if is_entity_events_ref_type(&type_string) {
-            quote! { &event }
-        } else if is_entity_type(&type_string) {
-            quote! { entity }
-        } else {
-            return Err(syn::Error::new_spanned(pat_type, "unsupported #[on_entity] argument"));
-        };
-        args.push(arg);
-    }
-    Ok(quote! { #(#args),* })
 }
 
 fn observer_game_event_args(method: &syn::ImplItemFn) -> syn::Result<proc_macro2::TokenStream> {
