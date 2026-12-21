@@ -59,6 +59,18 @@ impl FieldFilter {
     }
 }
 
+pub(crate) fn filter_method(name: TokenStream, filters: &[FieldFilter]) -> TokenStream {
+    if filters.is_empty() || filters.iter().any(|f| f.class.is_none() && !f.has_field()) {
+        return TokenStream::new();
+    }
+    let pairs = filters.iter().map(|f| f.matches_pair(f.matches_field()));
+    quote! {
+        fn #name(&self) -> ::core::option::Option<fn(&str, &str) -> bool> {
+            ::core::option::Option::Some(|_class_name, field_name| false #( || (#pairs) )*)
+        }
+    }
+}
+
 pub(crate) fn capture_methods(filters: &[FieldFilter], mut gate: Option<TokenStream>) -> TokenStream {
     let mut methods = TokenStream::new();
     if !filters.is_empty() && filters.iter().all(|f| f.class.is_some()) {
@@ -79,14 +91,8 @@ pub(crate) fn capture_methods(filters: &[FieldFilter], mut gate: Option<TokenStr
         });
     }
 
-    let needs_all = filters.iter().any(|f| f.class.is_none() && !f.has_field());
-    if !needs_all && filters.iter().any(FieldFilter::has_field) {
-        let pairs = filters.iter().map(|f| f.matches_pair(f.matches_field()));
-        methods.extend(quote! {
-            fn field_capture_filter(&self) -> ::core::option::Option<fn(&str, &str) -> bool> {
-                ::core::option::Option::Some(|_class_name, field_name| false #( || (#pairs) )*)
-            }
-        });
+    if filters.iter().any(FieldFilter::has_field) {
+        methods.extend(filter_method(quote!(field_capture_filter), filters));
     }
     methods
 }

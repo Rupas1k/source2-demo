@@ -30,7 +30,19 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
         };
     }
 
+    let mut tracking_filters = Vec::new();
     for a in &input.attrs {
+        if attr_is(a, "track_field") {
+            if !cfg!(feature = "entity-field-selection") {
+                errors.extend(syn::Error::new_spanned(a, "track_field requires the entity-field-selection feature").to_compile_error());
+            } else {
+                match FieldFilter::parse(a) {
+                    Ok(filter) => tracking_filters.push(filter),
+                    Err(error) => errors.extend(error.to_compile_error()),
+                }
+                add_flag!(ENTITY_STATE);
+            }
+        }
         if attr_is(a, "uses_all") {
             mode_all = true;
         }
@@ -124,6 +136,9 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
     for item in &input.items {
         if let syn::ImplItem::Fn(method) = item {
             for a in &method.attrs {
+                if attr_is(a, "track_field") {
+                    errors.extend(syn::Error::new_spanned(a, "place #[track_field] on the observer impl").to_compile_error());
+                }
                 if attr_is(a, "uses_all") {
                     mode_all = true;
                 }
@@ -651,6 +666,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
             }
         });
     }
+    obs_body.extend(field_filter::filter_method(quote!(field_tracking_filter), &tracking_filters));
     obs_body.extend(field_filter::capture_methods(&capture_filters, capture_entity_fields));
     if has_entity_field_updates {
         obs_body.extend(quote! {

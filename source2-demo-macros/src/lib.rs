@@ -1037,6 +1037,27 @@ pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
 }
 
+/// Limit shared entity state to matching top-level fields and their subtrees.
+/// Place below `#[observer]` on the impl. This enables entity parsing.
+/// Names include the send node. Repeat to include additional fields.
+///
+/// ```ignore
+/// #[observer]
+/// #[track_field(class = starts_with("CDOTA_"), field = "m_iHealth")]
+/// #[track_field(field = ends_with("m_lifeState"))]
+/// impl Stats {}
+/// ```
+///
+/// The parser tracks the union requested by all entity observers. An entity
+/// observer without a selection requires full state. Untracked fields are
+/// absent from baselines, entity state and update callbacks. Use
+/// `#[on_field_update]` separately to filter callbacks.
+#[cfg(feature = "entity-field-selection")]
+#[proc_macro_attribute]
+pub fn track_field(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    item
+}
+
 /// Receives decoded entity field writes when `entity-field-updates` is enabled.
 ///
 /// Use `&[EntityFieldUpdate]` for a batch or `&EntityFieldUpdate` for one call per write.

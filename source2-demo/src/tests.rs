@@ -3040,3 +3040,140 @@ mod path_reader {
         assert_eq!(reader.read_bits(4), 5);
     }
 }
+
+#[cfg(feature = "entity-field-selection")]
+fn load_selection_classes(parser: &mut Parser<'_>) {
+    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
+    use crate::parser::DemoCommands;
+    use crate::proto::{c_demo_class_info::ClassT, CDemoClassInfo};
+    use std::rc::Rc;
+
+    let mut serializer = Serializer::default();
+    for name in ["first", "target", "last"] {
+        serializer.fields.push(Rc::new(Field {
+            var_name: name.into(),
+            send_node: None,
+            field_type: Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+    }
+    let serializer = Rc::new(serializer);
+    let mut classes = CDemoClassInfo::default();
+    for (id, name) in ["CTest", "COther"].into_iter().enumerate() {
+        parser
+            .context
+            .serializers
+            .insert(name.into(), serializer.clone());
+        classes.classes.push(ClassT {
+            class_id: Some(id as i32),
+            network_name: Some(name.into()),
+            ..Default::default()
+        });
+    }
+    parser.dem_class_info(classes).unwrap();
+}
+
+#[cfg(feature = "entity-field-selection")]
+#[test]
+fn observers_share_selected_fields_unless_one_needs_full_state() {
+    use source2_demo_macros::{track_field, uses_entities};
+
+    struct First;
+    #[observer]
+    #[track_field(class = "CTest", field = starts_with("fir"))]
+    #[track_field(class = "COther")]
+    impl First {}
+
+    struct Last;
+    #[observer]
+    #[track_field(field = ends_with("ast"))]
+    impl Last {}
+
+    struct Full;
+    #[observer]
+    #[uses_entities]
+    impl Full {}
+
+    struct Passive;
+    #[observer]
+    impl Passive {}
+
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    parser.add_observer(First);
+    parser.add_observer(Passive);
+    parser.add_observer(Last);
+    assert!(parser.global_mask.contains(Interests::ENTITY_STATE));
+    load_selection_classes(&mut parser);
+    let classes = &parser.context.classes.classes_vec;
+    assert_eq!(classes[0].selected.as_deref().unwrap(), [true, false, true]);
+    assert_eq!(classes[1].selected.as_deref().unwrap(), [true; 3]);
+
+    for full_first in [true, false] {
+        let mut parser = Parser::from_slice(&replay).unwrap();
+        if full_first {
+            parser.add_observer(Full);
+        }
+        parser.add_observer(First);
+        if !full_first {
+            parser.add_observer(Full);
+        }
+        parser.add_observer(Last);
+        load_selection_classes(&mut parser);
+        assert!(parser
+            .context
+            .classes
+            .classes_vec
+            .iter()
+            .all(|c| c.selected.is_none()));
+    }
+}
+
+#[cfg(feature = "entity-field-selection")]
+#[test]
+fn selected_fields_preserve_alignment_and_capture_only_selected_writes() {
+    use crate::entity::field::FieldState;
+    let replay = minimal_replay();
+    let mut parser = crate::Parser::from_slice(&replay).unwrap();
+    struct Selected;
+    #[observer]
+    #[source2_demo_macros::track_field(class = "CTest", field = "target")]
+    impl Selected {}
+    parser.add_observer(Selected);
+    load_selection_classes(&mut parser);
+    for class in &parser.context.classes.classes_vec {
+        let serializer = &class.serializer;
+        for bits in [None, Some(8)] {
+            let mut state = FieldState::default();
+            let mut writes = Vec::new();
+            // Three PlusOne codes, finish and three boolean values, starting at bit two.
+            let mut reader = SliceReader::new(&[0b1010_0000, 0b0101_0110]);
+            reader.skip_bits(2);
+            parser.field_reader.read_fields_with(
+                &mut reader,
+                class,
+                &mut state,
+                bits,
+                |path, _, _| writes.push(path.path[0]),
+            );
+            assert_eq!(reader.read_bits(6), 0b010101);
+            assert!(state
+                .get_value(&serializer.get_path("first").unwrap())
+                .is_none());
+            assert!(state
+                .get_value(&serializer.get_path("last").unwrap())
+                .is_none());
+            if class.id() == 0 {
+                assert_eq!(writes, [1]);
+                assert!(matches!(
+                    state.get_value(&serializer.get_path("target").unwrap()),
+                    Some(FieldValue::Boolean(false))
+                ));
+            } else {
+                assert!(writes.is_empty());
+                assert!(state.children().is_empty());
+            }
+        }
+    }
+}
