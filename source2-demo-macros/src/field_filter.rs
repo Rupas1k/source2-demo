@@ -7,6 +7,14 @@ fn path_is(path: &syn::Path, name: &str) -> bool {
     path.segments.last().is_some_and(|segment| segment.ident == name)
 }
 
+pub(crate) fn name_filter(attr: &Attribute, target: TokenStream) -> syn::Result<TokenStream> {
+    if matches!(attr.meta, Meta::Path(_)) || matches!(&attr.meta, Meta::List(list) if list.tokens.is_empty()) {
+        return Ok(quote!(true));
+    }
+    let name = attr.parse_args::<syn::LitStr>()?;
+    Ok(quote!(#target == #name))
+}
+
 #[derive(Default)]
 pub(crate) struct FieldFilter {
     class: Option<TokenStream>,
