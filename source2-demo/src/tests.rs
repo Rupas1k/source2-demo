@@ -3245,3 +3245,63 @@ fn unrestricted_callbacks_require_full_state_and_updates_alone_never_limit_state
     assert!(All.field_tracking_filter().is_none());
     assert!(UpdatesOnly.field_tracking_filter().is_none());
 }
+
+#[test]
+fn named_observer_filters_preserve_exact_and_unfiltered_handlers() {
+    use crate::prelude::*;
+    struct Names(Vec<u8>);
+    #[observer]
+    impl Names {
+        #[on_entity(class = all(starts_with("C"), not(ends_with("Pawn"))))]
+        fn class(&mut self) -> ObserverResult {
+            self.0.push(1);
+            Ok(())
+        }
+        #[on_entity("CPlayerPawn")]
+        fn pawn(&mut self) -> ObserverResult {
+            self.0.push(2);
+            Ok(())
+        }
+        #[on_string_table(name = any("userinfo", contains("Modifier")))]
+        fn table(&mut self) -> ObserverResult {
+            self.0.push(3);
+            Ok(())
+        }
+        #[on_string_table]
+        fn all(&mut self) -> ObserverResult {
+            self.0.push(4);
+            Ok(())
+        }
+        #[on_game_event(name = starts_with("player_"))]
+        fn player(&mut self) -> ObserverResult {
+            self.0.push(5);
+            Ok(())
+        }
+    }
+    let mut names = Names(Vec::new());
+    let ctx = Context::default();
+    for name in ["CTest", "CPlayerPawn"] {
+        let entity = Entity {
+            class: crate::Class::new(0, name.into(), Default::default()).into(),
+            ..Default::default()
+        };
+        names
+            .on_entity(&ctx, EntityEvents::Created, &entity)
+            .unwrap();
+    }
+    for name in ["userinfo", "other"] {
+        let table = StringTable {
+            name: name.into(),
+            ..Default::default()
+        };
+        names.on_string_table(&ctx, &table, &[]).unwrap();
+    }
+    let mut events = crate::proto::CSvcMsgGameEventList::default();
+    events.descriptors.push(Default::default());
+    events.descriptors[0].name = Some("player_death".into());
+    let list = GameEventList::new(events);
+    names
+        .on_game_event(&ctx, &GameEvent::new(&list, Default::default()))
+        .unwrap();
+    assert_eq!(names.0, [1, 2, 3, 4, 4, 5]);
+}

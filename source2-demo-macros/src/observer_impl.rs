@@ -225,7 +225,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                             has_entity = true;
                             has_entity_track = true;
                             match observer_entity_args(method) {
-                                Ok(args) => match field_filter::name_filter(attr, quote!(entity.class().name())) {
+                                Ok(args) => match field_filter::name_filter(attr, "class", quote!(entity.class().name())) {
                                     Ok(predicate) => on_entity_body.extend(quote! {
                                         if #predicate {
                                             self.#method_name(#args)?;
@@ -268,7 +268,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                         "on_game_event" => {
                             has_game_event = true;
                             match observer_game_event_args(method) {
-                                Ok(args) => match field_filter::name_filter(attr, quote!(ge.name())) {
+                                Ok(args) => match field_filter::name_filter(attr, "name", quote!(ge.name())) {
                                     Ok(predicate) => on_game_event_body.extend(quote! {
                                         if #predicate {
                                             self.#method_name(#args)?;
@@ -283,7 +283,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                             has_string_table = true;
                             has_string_table_track = true;
                             match observer_string_table_args(method) {
-                                Ok(args) => match field_filter::name_filter(attr, quote!(table.name())) {
+                                Ok(args) => match field_filter::name_filter(attr, "name", quote!(table.name())) {
                                     Ok(predicate) => on_string_table_body.extend(quote! {
                                         if #predicate {
                                             self.#method_name(#args)?;

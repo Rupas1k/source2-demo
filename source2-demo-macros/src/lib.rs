@@ -1047,6 +1047,9 @@ pub fn on_tick_end(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// # }
 /// ```
+///
+/// A positional string matches exactly. Named filters also accept the predicates
+/// supported by [`rewrite_field`], for example `#[on_entity(class = starts_with("CDOTA_"))]`.
 #[proc_macro_attribute]
 pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
@@ -1179,6 +1182,9 @@ pub fn observer_interests(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// # }
 /// ```
+///
+/// A positional string matches exactly. Named filters also accept the predicates
+/// supported by [`rewrite_field`], for example `#[on_game_event(name = any("player_death", "player_hurt"))]`.
 #[proc_macro_attribute]
 pub fn on_game_event(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
@@ -1243,6 +1249,9 @@ pub fn on_game_event(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// # }
 /// ```
+///
+/// A positional string matches exactly. Named filters also accept the predicates
+/// supported by [`rewrite_field`], for example `#[on_string_table(name = starts_with("Active"))]`.
 #[proc_macro_attribute]
 pub fn on_string_table(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
