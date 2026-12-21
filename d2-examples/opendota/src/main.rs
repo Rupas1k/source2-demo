@@ -1,5 +1,5 @@
 // https://github.com/odota/parser/blob/master/src/main/java/opendota/Parse.java
-// Raw-event behavior checked against upstream e45fd08 (2026-10-01).
+// Raw-event behavior checked against upstream ace1163 (2026-12-16).
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -30,6 +30,8 @@ pub struct Entry {
     pub key: Option<String>,
     pub value: Option<i32>,
     pub slot: Option<i32>,
+    pub tick: Option<u32>,
+    pub assist_slots: Option<Vec<i32>>,
     pub player_slot: Option<i32>,
     pub player1: Option<i32>,
     pub player2: Option<i32>,
@@ -53,6 +55,8 @@ pub struct Entry {
     pub y: Option<f32>,
     pub z: Option<f32>,
     pub stuns: Option<f32>,
+    pub hero_damage: Option<i32>,
+    pub tower_damage: Option<i32>,
     pub hero_id: Option<i32>,
     pub itemslot: Option<u32>,
     pub charges: Option<u32>,
@@ -150,6 +154,34 @@ struct Ability {
     level: u32,
 }
 
+const COUNTERS: [(&str, &str); 3] = [
+    ("m_iAssists", "assist_tick"),
+    ("m_iDeaths", "death_tick"),
+    ("m_iKills", "kill_tick"),
+];
+
+struct PlayerCounters {
+    names: [String; 3],
+    last: [Option<i32>; 3],
+}
+
+impl PlayerCounters {
+    fn new(index: i32) -> Self {
+        Self {
+            names: COUNTERS.map(|(field, _)| format!("m_vecPlayerTeamData.{index:04}.{field}")),
+            last: [None; 3],
+        }
+    }
+
+    fn increases(&mut self, resource: &Entity) -> [Option<i32>; 3] {
+        std::array::from_fn(|i| {
+            let value: i32 = resource.get_property(&self.names[i]).ok()?.try_into().ok()?;
+            let previous = self.last[i].replace(value)?;
+            (value > previous).then_some(value - previous)
+        })
+    }
+}
+
 #[derive(Default)]
 struct App {
     output: Option<BufWriter<std::io::Stdout>>,
@@ -160,6 +192,7 @@ struct App {
     next_interval: i32,
     valid_indices: [i32; 10],
     init: bool,
+    counters: Vec<PlayerCounters>,
     start_time: f32,
     name_to_slot: HashMap<String, i32>,
     abilities_tracking: HashMap<String, u32>,
@@ -223,8 +256,8 @@ impl App {
         }
     }
 
-    fn precise_location(cell: u8, vec: Option<f32>) -> f32 {
-        (cell as f32 * 128.0 + vec.unwrap_or_default()) / 128.0
+    fn precise_location(cell: u8, vec: Option<f32>) -> Option<f32> {
+        vec.filter(|v| v.is_finite()).map(|v| (cell as f32 * 128.0 + v) / 128.0)
     }
 
     fn get_player_slot(&self, e: &Entity) -> Result<i32> {
@@ -403,6 +436,30 @@ impl App {
     }
 
     #[on_tick_start]
+    fn track_counters(&mut self, ctx: &Context) -> ObserverResult {
+        if self.counters.is_empty() {
+            return Ok(());
+        }
+        let Ok(resource) = ctx.entities().get_by_class_name("CDOTA_PlayerResource") else {
+            return Ok(());
+        };
+        for slot in 0..self.counters.len() {
+            let increases = self.counters[slot].increases(resource);
+            for ((_, kind), increase) in COUNTERS.into_iter().zip(increases) {
+                if let Some(value) = increase {
+                    let mut entry = Entry::new(self.time as f32);
+                    entry.r#type = Some(kind.into());
+                    entry.slot = Some(slot as i32);
+                    entry.value = Some(value);
+                    entry.tick = Some(ctx.tick());
+                    self.output(entry)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[on_tick_start]
     fn draft(&mut self, ctx: &Context) -> ObserverResult {
         let Ok(grp) = ctx.entities().get_by_class_name("CDOTAGamerulesProxy") else {
             return Ok(());
@@ -548,6 +605,7 @@ impl App {
                 while let Some(e) = player_entries.pop_front() {
                     self.output(e)?;
                 }
+                self.counters = self.valid_indices[..added as usize].iter().copied().map(PlayerCounters::new).collect();
                 self.init = true;
             }
         }
@@ -590,6 +648,8 @@ impl App {
                 entry.rune_pickups = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iRunePickups");
                 entry.towers_killed = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTowerKills");
                 entry.roshans_killed = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iRoshanKills");
+                entry.hero_damage = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_flHeroDamage")
+                    .map(|damage| damage.round() as i32);
                 entry.networth = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iNetWorth");
                 entry.stage = try_property!(ctx.entities().get_by_class_name("CDOTAGamerulesProxy")?, "m_pGameRules.m_nGameState");
 
@@ -597,7 +657,9 @@ impl App {
                     entry.gold = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTotalEarnedGold");
                     entry.lh = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iLastHitCount");
                     entry.xp = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTotalEarnedXP");
-                    entry.stuns = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_fStuns");
+                    entry.stuns = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_fStuns").filter(|v| v.is_finite());
+                    entry.tower_damage = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_flTowerDamage")
+                        .map(|damage| damage.round() as i32);
 
                     if let Ok(hero) = ctx.entities().get_by_handle(hero_handle) {
                         let cell_x = try_property!(hero, u8, "CBodyComponent.m_cellX");
@@ -605,8 +667,8 @@ impl App {
                         let vec_x = try_property!(hero, f32, "CBodyComponent.m_vecX");
                         let vec_y = try_property!(hero, f32, "CBodyComponent.m_vecY");
                         if let (Some(x), Some(y)) = (cell_x, cell_y) {
-                            entry.x = Some(Self::precise_location(x, vec_x));
-                            entry.y = Some(Self::precise_location(y, vec_y));
+                            entry.x = Self::precise_location(x, vec_x);
+                            entry.y = Self::precise_location(y, vec_y);
                         }
                         if let Some(facet_key) = try_property!(hero, u64, "m_iHeroFacetKey") {
                             facet_hero_id = ((facet_key >> 32) as i32).into();
@@ -742,7 +804,7 @@ impl App {
     }
 
     #[on_combat_log]
-    fn handle_cle(&mut self, cle: &CombatLogEntry) -> ObserverResult {
+    fn handle_cle(&mut self, ctx: &Context, cle: &CombatLogEntry) -> ObserverResult {
         let time = cle.timestamp()?.round();
         self.time = time as i32;
         let mut entry = Entry::new(time);
@@ -757,8 +819,19 @@ impl App {
         entry.attackerillusion = cle.is_attacker_illusion().unwrap_or(false).into();
         entry.targetillusion = cle.is_target_illusion().unwrap_or(false).into();
         entry.value = (cle.value().unwrap_or_default() as i32).into();
-        entry.stun_duration = cle.stun_duration().ok().filter(|&stun| stun > 0.0);
-        entry.slow_duration = cle.slow_duration().ok().filter(|&slow| slow > 0.0);
+        if cle.r#type() == DotaCombatlogTypes::DotaCombatlogDeath && entry.targethero == Some(true) {
+            entry.tick = Some(ctx.tick());
+            let players = &self.valid_indices[..self.counters.len()];
+            let slots: Vec<_> = cle.assist_players().iter()
+                .filter_map(|id| players.iter().position(|player| player == id))
+                .map(|slot| slot as i32)
+                .collect();
+            if !slots.is_empty() {
+                entry.assist_slots = Some(slots);
+            }
+        }
+        entry.stun_duration = cle.stun_duration().ok().filter(|v| v.is_finite() && *v > 0.0);
+        entry.slow_duration = cle.slow_duration().ok().filter(|v| v.is_finite() && *v > 0.0);
 
         if cle.r#type() == DotaCombatlogTypes::DotaCombatlogPurchase {
             entry.valuename = cle.value_name().ok().map(|x| x.into());
@@ -850,9 +923,9 @@ impl WardsObserver for App {
         let mut entry = Entry::new(self.time(ctx)?);
 
         let is_obs = ward_class == WardClass::Observer;
-        let x: u8 = property!(ward, "CBodyComponent.m_cellX");
-        let y: u8 = property!(ward, "CBodyComponent.m_cellY");
-        let z: u8 = property!(ward, "CBodyComponent.m_cellZ");
+        let x = try_property!(ward, u8, "CBodyComponent.m_cellX");
+        let y = try_property!(ward, u8, "CBodyComponent.m_cellY");
+        let z = try_property!(ward, u8, "CBodyComponent.m_cellZ");
         let vec_x = try_property!(ward, f32, "CBodyComponent.m_vecX");
         let vec_y = try_property!(ward, f32, "CBodyComponent.m_vecY");
         let vec_z = try_property!(ward, f32, "CBodyComponent.m_vecZ");
@@ -860,9 +933,11 @@ impl WardsObserver for App {
         entry.r#type = (if is_obs { "obs".to_string() } else { "sen".to_string() } + if event != WardEvent::Placed { "_left" } else { "" }).into();
         entry.entityleft = (event != WardEvent::Placed).into();
         entry.ehandle = ward.handle().into();
-        entry.x = Some(Self::precise_location(x, vec_x));
-        entry.y = Some(Self::precise_location(y, vec_y));
-        entry.z = Some(Self::precise_location(z, vec_z));
+        if let (Some(x), Some(y), Some(z)) = (x, y, z) {
+            entry.x = Self::precise_location(x, vec_x);
+            entry.y = Self::precise_location(y, vec_y);
+            entry.z = Self::precise_location(z, vec_z);
+        }
 
         let owner_handle: usize = property!(ward, "m_hOwnerEntity");
         if let Ok(owner) = ctx.entities().get_by_handle(owner_handle) {
