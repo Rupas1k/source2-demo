@@ -121,11 +121,9 @@ impl Wards {
         Ok(())
     }
 
-    #[on_entity]
+    #[on_entity(class = any("CDOTA_NPC_Observer_Ward", "CDOTA_NPC_Observer_Ward_TrueSight"))]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
-        if event == EntityEvents::Created
-            && WardClass::from_class_name(entity.class().name()).is_some()
-        {
+        if event == EntityEvents::Created {
             if let Ok(life_state) = entity.get_property("m_lifeState") {
                 self.current_life_state.remove(&entity.index());
                 self.pending_events.push_back(PendingEvent {

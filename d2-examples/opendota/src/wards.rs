@@ -74,7 +74,7 @@ impl Default for Wards {
 
 #[allow(unused_variables)]
 #[observer]
-#[uses_entities]
+#[track_field(class = starts_with("CDOTA_NPC_Observer_Ward"), field = ends_with("m_lifeState"))]
 #[uses_combat_log]
 impl Wards {
     #[on_tick_end]
@@ -111,14 +111,8 @@ impl Wards {
         Ok(())
     }
 
-    #[on_entity]
+    #[on_entity(class = any("CDOTA_NPC_Observer_Ward", "CDOTA_NPC_Observer_Ward_TrueSight"))]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
-        let is_ward = WardClass::from_class_name(entity.class().name()).is_some();
-
-        if !is_ward {
-            return Ok(());
-        }
-
         match event {
             EntityEvents::Created => {
                 self.pending_events.push_back(PendingEvent {

@@ -40,7 +40,7 @@ impl GameTime {
 }
 
 #[observer]
-#[uses_entities]
+#[track_field(class = "CDOTAGamerulesProxy", field = any("m_pGameRules", starts_with("m_pGameRules.")))]
 impl GameTime {
     #[on_tick_start]
     fn on_tick_start(&mut self, ctx: &Context) -> ObserverResult {

@@ -308,7 +308,43 @@ impl App {
 }
 
 #[observer]
-#[uses_entities]
+#[track_field(field = any(
+    ends_with("m_pGameRules"),
+    starts_with("m_pGameRules."),
+    ends_with("m_vecDataTeam"),
+    ends_with("m_vecPlayerData"),
+    ends_with("m_vecPlayerTeamData"),
+))]
+#[track_field(field = any(
+    ends_with("m_nPlayerID"),
+    ends_with("m_iPlayerID"),
+    ends_with("m_iPlayerOwnerID"),
+    ends_with("m_hOwnerEntity"),
+    ends_with("m_iHeroFacetKey"),
+))]
+#[track_field(field = any(
+    ends_with("m_hItems"),
+    ends_with("m_hAbilities"),
+    ends_with("m_vecAbilities"),
+    ends_with("m_iLevel"),
+    ends_with("m_pEntity"),
+    starts_with("m_pEntity."),
+))]
+#[track_field(field = any(
+    ends_with("m_iCurrentCharges"),
+    ends_with("m_iSecondaryCharges"),
+    ends_with("m_iAccountID"),
+    ends_with("m_iItemDefinitionIndex"),
+))]
+#[track_field(field = any(
+    ends_with("m_bIsNeutralActiveDrop"),
+    ends_with("m_bIsNeutralPassiveDrop"),
+    ends_with("m_nNeutralDropTeam"),
+))]
+#[track_field(
+    class = any(starts_with("CDOTA_Unit_Hero_"), starts_with("CDOTA_NPC_Observer_Ward")),
+    field = any("CBodyComponent", starts_with("CBodyComponent."), ends_with("m_lifeState"))
+)]
 #[uses_combat_log]
 impl App {
     #[on_message]
@@ -669,7 +705,7 @@ impl App {
         Ok(())
     }
 
-    #[on_entity]
+    #[on_entity(class = any("CDOTAWearableItem", starts_with("CDOTA_Item_")))]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
         if event == EntityEvents::Created {
             let entity_name = entity.class().name();
@@ -687,7 +723,7 @@ impl App {
                 entry.slot = self.get_player_slot(entity).ok();
                 entry.key = entity_name.strip_prefix("CDOTA_Item_").unwrap_or(entity_name).to_string().into();
                 self.output(entry)?;
-            } else if entity_name.starts_with("CDOTA_Item_") {
+            } else {
                 let is_neutral_active_drop = try_property!(entity, bool, "m_bIsNeutralActiveDrop");
                 let is_neutral_passive_drop = try_property!(entity, bool, "m_bIsNeutralPassiveDrop");
                 let neutral_drop_team = try_property!(entity, i32, "m_nNeutralDropTeam").unwrap_or_default();
