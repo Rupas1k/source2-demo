@@ -154,11 +154,7 @@ struct Ability {
     level: u32,
 }
 
-const COUNTERS: [(&str, &str); 3] = [
-    ("m_iAssists", "assist_tick"),
-    ("m_iDeaths", "death_tick"),
-    ("m_iKills", "kill_tick"),
-];
+const COUNTERS: [(&str, &str); 3] = [("m_iAssists", "assist_tick"), ("m_iDeaths", "death_tick"), ("m_iKills", "kill_tick")];
 
 struct PlayerCounters {
     names: [String; 3],
@@ -184,6 +180,9 @@ impl PlayerCounters {
 
 #[derive(Default)]
 struct App {
+    players: Singleton,
+    radiant: Singleton,
+    dire: Singleton,
     output: Option<BufWriter<std::io::Stdout>>,
     epilogue: bool,
     combat_log: combat_log::CombatLogAnnotations,
@@ -195,7 +194,7 @@ struct App {
     counters: Vec<PlayerCounters>,
     start_time: f32,
     name_to_slot: HashMap<String, i32>,
-    abilities_tracking: HashMap<String, u32>,
+    abilities_tracking: HashMap<String, HashMap<String, u32>>,
     slot_to_players_slot: HashMap<i32, i32>,
     steam_id_to_player_slot: HashMap<u64, i32>,
     cosmetics_map: HashMap<i32, i32>,
@@ -440,7 +439,7 @@ impl App {
         if self.counters.is_empty() {
             return Ok(());
         }
-        let Ok(resource) = ctx.entities().get_by_class_name("CDOTA_PlayerResource") else {
+        let Ok(resource) = self.players.get(ctx, "CDOTA_PlayerResource") else {
             return Ok(());
         };
         for slot in 0..self.counters.len() {
@@ -461,7 +460,7 @@ impl App {
 
     #[on_tick_start]
     fn draft(&mut self, ctx: &Context) -> ObserverResult {
-        let Ok(grp) = ctx.entities().get_by_class_name("CDOTAGamerulesProxy") else {
+        let Ok(grp) = self.game_time.borrow().rules(ctx) else {
             return Ok(());
         };
         self.update_time(ctx);
@@ -536,11 +535,12 @@ impl App {
     fn tick_start(&mut self, ctx: &Context) -> ObserverResult {
         self.update_time(ctx);
 
-        let Ok(pr) = ctx.entities().get_by_class_name("CDOTA_PlayerResource") else {
+        let Ok(pr) = self.players.get(ctx, "CDOTA_PlayerResource") else {
             return Ok(());
         };
 
-        if let Ok(game_rules) = ctx.entities().get_by_class_name("CDOTAGamerulesProxy") {
+        let rules = self.game_time.borrow().rules(ctx);
+        if let Ok(game_rules) = rules {
             let is_paused: bool = property!(game_rules, "m_pGameRules.m_bGamePaused");
             let time_tick: i32 = if is_paused {
                 property!(game_rules, "m_pGameRules.m_nPauseStartTick")
@@ -621,9 +621,9 @@ impl App {
                 let mut facet_hero_id = None;
 
                 let data_team = if player_team == 2 {
-                    ctx.entities().get_by_class_name("CDOTA_DataRadiant")?
+                    self.radiant.get(ctx, "CDOTA_DataRadiant")?
                 } else {
-                    ctx.entities().get_by_class_name("CDOTA_DataDire")?
+                    self.dire.get(ctx, "CDOTA_DataDire")?
                 };
 
                 let mut entry = Entry::new(self.time(ctx)?);
@@ -648,18 +648,17 @@ impl App {
                 entry.rune_pickups = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iRunePickups");
                 entry.towers_killed = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTowerKills");
                 entry.roshans_killed = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iRoshanKills");
-                entry.hero_damage = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_flHeroDamage")
-                    .map(|damage| damage.round() as i32);
+                entry.hero_damage = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_flHeroDamage").map(|damage| damage.round() as i32);
                 entry.networth = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iNetWorth");
-                entry.stage = try_property!(ctx.entities().get_by_class_name("CDOTAGamerulesProxy")?, "m_pGameRules.m_nGameState");
+                entry.stage = try_property!(self.game_time.borrow().rules(ctx)?, "m_pGameRules.m_nGameState");
 
                 if team_slot >= 0 {
                     entry.gold = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTotalEarnedGold");
                     entry.lh = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iLastHitCount");
                     entry.xp = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTotalEarnedXP");
                     entry.stuns = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_fStuns").filter(|v| v.is_finite());
-                    entry.tower_damage = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_flTowerDamage")
-                        .map(|damage| damage.round() as i32);
+                    entry.tower_damage =
+                        try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_flTowerDamage").map(|damage| damage.round() as i32);
 
                     if let Ok(hero) = ctx.entities().get_by_handle(hero_handle) {
                         let cell_x = try_property!(hero, u8, "CBodyComponent.m_cellX");
@@ -703,14 +702,14 @@ impl App {
                             let hero_name = self.class_to_combat_log[class].clone();
 
                             for ability in self.get_hero_abilities(ctx, hero) {
-                                let key = hero_name.clone() + ability.id.as_str();
-                                if !self.abilities_tracking.contains_key(&key) || self.abilities_tracking[&key] != ability.level {
+                                let levels = self.abilities_tracking.entry_ref(hero_name.as_str()).or_default();
+                                if levels.get(&ability.id) != Some(&ability.level) {
+                                    levels.insert(ability.id.clone(), ability.level);
                                     let mut entry = Entry::new(self.time(ctx)?);
                                     entry.r#type = upper_camel_to_screaming_snake("DotaAbilityLevel").into();
                                     entry.targetname = hero_name.clone().into();
-                                    entry.valuename = ability.id.clone().into();
+                                    entry.valuename = ability.id.into();
                                     entry.abilitylevel = ability.level.into();
-                                    self.abilities_tracking.insert(hero_name.to_owned() + &ability.id, ability.level);
                                     self.output(entry)?;
                                 }
                             }
@@ -822,7 +821,9 @@ impl App {
         if cle.r#type() == DotaCombatlogTypes::DotaCombatlogDeath && entry.targethero == Some(true) {
             entry.tick = Some(ctx.tick());
             let players = &self.valid_indices[..self.counters.len()];
-            let slots: Vec<_> = cle.assist_players().iter()
+            let slots: Vec<_> = cle
+                .assist_players()
+                .iter()
                 .filter_map(|id| players.iter().position(|player| player == id))
                 .map(|slot| slot as i32)
                 .collect();

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use anyhow::{Result, bail};
@@ -6,19 +6,45 @@ use anyhow::{Result, bail};
 use source2_demo::prelude::*;
 
 #[derive(Default)]
+pub struct Singleton {
+    handle: Cell<Option<u32>>,
+}
+
+impl Singleton {
+    pub fn get<'a>(&self, ctx: &'a Context, class: &str) -> Result<&'a Entity> {
+        if let Some(handle) = self.handle.get() {
+            if let Ok(entity) = ctx.entities().get_by_handle(handle as usize) {
+                if entity.handle() == handle && entity.class().name() == class {
+                    return Ok(entity);
+                }
+            }
+            self.handle.set(None);
+        }
+        let entity = ctx.entities().get_by_class_name(class)?;
+        self.handle.set(Some(entity.handle()));
+        Ok(entity)
+    }
+}
+
+#[derive(Default)]
 pub struct GameTime {
+    rules: Singleton,
     start_time: Option<f32>,
     observers: Vec<Rc<RefCell<dyn GameTimeObserver + 'static>>>,
 }
 
 impl GameTime {
+    pub fn rules<'a>(&self, ctx: &'a Context) -> Result<&'a Entity> {
+        self.rules.get(ctx, "CDOTAGamerulesProxy")
+    }
+
     pub fn register_observer<T: GameTimeObserver + 'static>(&mut self, obs: Rc<RefCell<T>>) {
         self.observers.push(obs)
     }
 
     #[inline(always)]
     pub fn tick(&self, ctx: &Context) -> Result<i32> {
-        let Ok(game_rules) = ctx.entities().get_by_class_name("CDOTAGamerulesProxy") else {
+        let Ok(game_rules) = self.rules(ctx) else {
             bail!("No CDOTAGamerulesProxy.")
         };
 
@@ -48,7 +74,7 @@ impl GameTime {
             return Ok(());
         }
 
-        let Ok(game_rules) = ctx.entities().get_by_class_name("CDOTAGamerulesProxy") else {
+        let Ok(game_rules) = self.rules(ctx) else {
             return Ok(());
         };
 
