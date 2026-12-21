@@ -225,17 +225,6 @@ impl ReplaySession {
             .collect()
     }
 
-    /// Decoded fields for a string-table user-data blob. `null` when this table has no decoder.
-    #[wasm_bindgen(js_name = "decodeTableUserData")]
-    pub fn decode_table_user_data(&self, table: &str, bytes: &[u8]) -> String {
-        if table != "userinfo" {
-            return "null".into();
-        }
-        crate::messages::userinfo_fields(bytes)
-            .and_then(|fields| serde_json::to_string(&fields).ok())
-            .unwrap_or_else(|| "null".into())
-    }
-
     #[wasm_bindgen(js_name = "listStringTableItems")]
     pub fn list_string_table_items(
         &self,

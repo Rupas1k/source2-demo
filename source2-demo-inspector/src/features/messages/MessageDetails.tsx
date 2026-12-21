@@ -5,15 +5,12 @@ import { FilterToggle, SearchBar } from "../../workbench/PaneControls";
 import { TreeToggle } from "../../workbench/FieldColumnHeader";
 import { SheetTable } from "../../workbench/SheetTable";
 import { BytesView } from "../../workbench/BytesView";
-import { hexOffset } from "../../workbench/byteReadout";
 import { readMessageData } from "./readMessageData";
 import {
   fieldExpansionDefaults,
-  fieldPathAt,
   FieldRows,
   filterMessageFields,
   sortMessageFields,
-  type ByteSpan,
 } from "./MessageFields";
 import { EntityChangeFields } from "./EntityChangeFields";
 import { PacketTableEntries } from "./PacketStringTablesPanel";
@@ -22,29 +19,6 @@ import type { useMessageNavigation } from "./useMessageNavigation";
 
 interface PayloadInfo {
   compressed: boolean;
-  fileOffset?: number;
-  storedLength?: number;
-  decompressedLength: number;
-}
-
-interface ByteView {
-  key: string;
-  stored: boolean;
-  mark: ByteSpan | null;
-}
-
-function payloadCaption(info: PayloadInfo, stored: boolean) {
-  const file =
-    info.fileOffset === undefined
-      ? undefined
-      : `file ${hexOffset(info.fileOffset)}`;
-  if (stored) return ["stored", file].filter(Boolean).join(" · ");
-  if (!info.compressed) return file;
-  const size =
-    info.storedLength === undefined
-      ? undefined
-      : `stored ${info.storedLength.toLocaleString()} bytes`;
-  return ["decompressed", file, size].filter(Boolean).join(" · ");
 }
 
 export function MessageDetails({
@@ -69,16 +43,7 @@ export function MessageDetails({
   const fieldSort = useTableSort();
   const [showBytes, setShowBytes] = useState(false);
   const messageKey = `${selected?.command ?? ""}/${selected?.child ?? ""}`;
-  const [byteView, setByteView] = useState<ByteView>({
-    key: messageKey,
-    stored: false,
-    mark: null,
-  });
-  const bytesState: ByteView =
-    byteView.key === messageKey
-      ? byteView
-      : { key: messageKey, stored: false, mark: null };
-  if (byteView !== bytesState) setByteView(bytesState);
+  const [storedKey, setStoredKey] = useState<string>();
   const info = useMemo(
     () =>
       readMessageData(
@@ -95,7 +60,7 @@ export function MessageDetails({
       ),
     [inspector, selected, showBytes],
   );
-  const showStored = bytesState.stored && !!info.value?.compressed;
+  const showStored = storedKey === messageKey && !!info.value?.compressed;
   const payload = useMemo(
     () =>
       readMessageData(
@@ -218,14 +183,6 @@ export function MessageDetails({
               filterMessageFields(details.value, fieldQuery),
               fieldSort.sort,
             )}
-            onShowBytes={(span) => {
-              setShowBytes(true);
-              setByteView({
-                key: messageKey,
-                stored: false,
-                mark: span ?? null,
-              });
-            }}
           />
         )}
       </SheetTable>
@@ -239,27 +196,13 @@ export function MessageDetails({
             <BytesView
               bytes={payload.value}
               empty="This message has an empty payload."
-              mark={showStored ? null : bytesState.mark}
-              caption={
-                info.value ? payloadCaption(info.value, showStored) : undefined
-              }
-              fieldAt={
-                showStored
-                  ? undefined
-                  : (offset) => fieldPathAt(details.value, offset)
-              }
-              resetKey={`${messageKey}/${showStored}`}
             >
               {info.value?.compressed && (
                 <FilterToggle
                   pressed={showStored}
                   title="Show the Snappy bytes stored in the file"
                   onClick={() =>
-                    setByteView({
-                      key: messageKey,
-                      stored: !showStored,
-                      mark: bytesState.mark,
-                    })
+                    setStoredKey(showStored ? undefined : messageKey)
                   }
                 >
                   Stored

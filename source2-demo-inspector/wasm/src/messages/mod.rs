@@ -12,7 +12,6 @@ use source2_demo::proto::CDemoFileHeader;
 use source2_demo::reader::{packet_data, packet_messages, Command, RawPacketMessage};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::OnceLock;
 use wasm_bindgen::prelude::*;
 
 #[derive(Serialize)]
@@ -414,13 +413,10 @@ impl MessageInspector {
                 id,
             ) {
                 Some(desc) => match DynamicMessage::decode(desc, payload.as_ref()) {
-                    Ok(message) => fields::fields_in(&message, payload.as_ref()),
-                    Err(_) => {
-                        vec![fields::Field::bytes("Undecoded payload", payload.len())
-                            .at(0, payload.len())]
-                    }
+                    Ok(message) => fields::fields_in(&message),
+                    Err(_) => vec![fields::Field::bytes("Undecoded payload", payload.len())],
                 },
-                None => vec![fields::Field::bytes("Payload", payload.len()).at(0, payload.len())],
+                None => vec![fields::Field::bytes("Payload", payload.len())],
             };
             (rows, payload.len())
         };
@@ -438,15 +434,4 @@ struct PayloadInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     stored_length: Option<usize>,
     decompressed_length: usize,
-}
-
-pub(crate) fn userinfo_fields(bytes: &[u8]) -> Option<Vec<fields::Field>> {
-    let descriptor = common_schema().message("CMsgPlayerInfo")?;
-    let message = DynamicMessage::decode(descriptor, bytes).ok()?;
-    Some(fields::fields_in(&message, bytes))
-}
-
-fn common_schema() -> &'static MessageSchema {
-    static SCHEMA: OnceLock<MessageSchema> = OnceLock::new();
-    SCHEMA.get_or_init(|| MessageSchema::new("").expect("embedded common protobuf descriptors"))
 }

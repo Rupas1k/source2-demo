@@ -1,27 +1,10 @@
 import { StringTableRows } from "./StringTableRows";
 import { compareTableRows } from "./stringTableChanges";
 import { readStringTable } from "../../replay/readStringTable";
-import { BytesView, type ByteSpan } from "../../workbench/BytesView";
-import { FieldRows, fieldPathAt, type Field } from "../messages/MessageFields";
+import { BytesView } from "../../workbench/BytesView";
 import { FilterToggle, SearchBar } from "../../workbench/PaneControls";
 import { useMemo, useRef, useState } from "react";
 import { useReplayStore } from "../../replay/state";
-
-const closedFields = {
-  isOpen: () => false,
-  setOpen: () => {},
-};
-const noBytes = new Uint8Array();
-
-function sameBytes(a?: Uint8Array | null, b?: Uint8Array | null) {
-  return (
-    a === b ||
-    (a != null &&
-      b != null &&
-      a.length === b.length &&
-      a.every((byte, index) => byte === b[index]))
-  );
-}
 
 function formatData(data?: Uint8Array | null) {
   return data == null ? null : `${data.length} bytes`;
@@ -46,7 +29,6 @@ export function StringTableItemList({
       ? comparison
       : undefined;
   const [changes, setChanges] = useState(false);
-  const [previousBytesFor, setPreviousBytesFor] = useState<number>();
   const entries = useMemo(() => {
     void tick;
     return session && tableName !== undefined
@@ -74,46 +56,7 @@ export function StringTableItemList({
   );
   const viewportRef = useRef<HTMLDivElement>(null);
   const selectedEntry = entries.find((entry) => entry.index === selectedRow);
-  const previousEntry = previous?.rows.find(
-    (entry) => entry.index === selectedRow,
-  );
-  const currentData = selectedEntry?.data ?? null;
-  const previousData = previousEntry?.data ?? null;
-  const bytesDiffer = previous != null && !sameBytes(currentData, previousData);
-  const showingPrevious = previousBytesFor === selectedRow && bytesDiffer;
-  const selectedBytes = showingPrevious
-    ? previousData
-    : selectedEntry
-      ? currentData
-      : previousData;
-  const hasBytes =
-    (currentData?.length ?? 0) > 0 || (previousData?.length ?? 0) > 0;
-  const bytesKey = `${tableName}/${selectedRow}/${showingPrevious}`;
-  const otherBytes = showingPrevious ? currentData : previousData;
-  const compareBytes =
-    bytesDiffer && selectedBytes ? (otherBytes ?? noBytes) : null;
-  const decoded = useMemo(() => {
-    if (tableName !== "userinfo" || !session || !selectedBytes?.length)
-      return null;
-    try {
-      const text = session.decodeTableUserData("userinfo", selectedBytes);
-      if (!text || text === "null") return null;
-      const fields = JSON.parse(text) as Field[];
-      return fields.length ? fields : null;
-    } catch {
-      return null;
-    }
-  }, [session, tableName, selectedBytes]);
-  const [marked, setMarked] = useState<{
-    key: string;
-    span: ByteSpan | null;
-  }>();
-  const mark = marked?.key === bytesKey ? marked.span : null;
-  const shownKey = (showingPrevious ? previousEntry : selectedEntry)?.key;
-  const baselineNote =
-    tableName === "instancebaseline"
-      ? `Entity baseline bitstream for class ${shownKey ?? selectedRow}`
-      : undefined;
+  const userData = selectedEntry?.data;
 
   return (
     <div className="bytes-split">
@@ -156,55 +99,12 @@ export function StringTableItemList({
           onSelectRow={onSelectRow}
         />
       </div>
-      {selectedRow !== undefined && hasBytes && (
+      {selectedEntry && userData && userData.length > 0 && (
         <section
           className="bytes-pane"
-          aria-label={`User data for row ${selectedRow}`}
+          aria-label={`User data for row ${selectedEntry.index}`}
         >
-          {decoded && (
-            <div className="bytes-decoded field-tree">
-              <div className="sheet-grid sheet-heading">
-                <span>Field</span>
-                <span>Type</span>
-                <span>Value</span>
-              </div>
-              <FieldRows
-                fields={decoded}
-                expansion={closedFields}
-                onShowBytes={(span) =>
-                  setMarked({ key: bytesKey, span: span ?? null })
-                }
-              />
-            </div>
-          )}
-          <BytesView
-            bytes={selectedBytes}
-            empty={
-              showingPrevious
-                ? "The previous row has no user data."
-                : "This row has no user data."
-            }
-            mark={mark}
-            compare={compareBytes}
-            caption={decoded ? "CMsgPlayerInfo" : undefined}
-            note={baselineNote}
-            fieldAt={
-              decoded ? (offset) => fieldPathAt(decoded, offset) : undefined
-            }
-            resetKey={bytesKey}
-          >
-            {bytesDiffer && (
-              <FilterToggle
-                pressed={showingPrevious}
-                title={`Compare with tick ${previous?.tick}`}
-                onClick={() =>
-                  setPreviousBytesFor(showingPrevious ? undefined : selectedRow)
-                }
-              >
-                Previous
-              </FilterToggle>
-            )}
-          </BytesView>
+          <BytesView bytes={userData} />
         </section>
       )}
     </div>
