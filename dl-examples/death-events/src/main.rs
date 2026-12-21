@@ -25,7 +25,7 @@ impl DeathEvents {
             .to_string())
     }
 
-    #[on_game_event("player_death")]
+    #[on_game_event(name = "player_death")]
     fn x(&mut self, ctx: &Context, msg: &GameEvent) -> ObserverResult {
         let victim: i32 = msg.get_value("userid_pawn")?.try_into()?;
         let attacker: i32 = msg.get_value("attacker_pawn")?.try_into()?;
