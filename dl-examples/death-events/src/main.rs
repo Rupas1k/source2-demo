@@ -5,7 +5,7 @@ use std::io::BufReader;
 struct DeathEvents;
 
 #[observer]
-#[uses_entities]
+#[track_field(field = any("m_pEntity", starts_with("m_pEntity.")))]
 #[uses_game_events]
 #[uses_string_tables]
 impl DeathEvents {
