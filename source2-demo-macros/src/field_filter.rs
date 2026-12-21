@@ -19,7 +19,7 @@ pub(crate) fn name_filter(attr: &Attribute, key: &str, target: TokenStream) -> s
         if !meta.path.is_ident(key) || predicate.is_some() {
             return Err(meta.error(format!("expected a single `{key} = ...` filter")));
         }
-        predicate = Some(string_predicate(&target, &meta.value()?.parse()?)?);
+        predicate = Some(string_predicate(&target, &meta.value()?.parse()?, false)?);
         Ok(())
     })?;
     predicate.ok_or_else(|| syn::Error::new_spanned(attr, "expected a name filter"))
@@ -50,7 +50,8 @@ impl FieldFilter {
                 return Err(meta.error("duplicate filter"));
             }
             let expr = meta.value()?.parse()?;
-            *slot = Some(string_predicate(&target, &expr)?);
+            let track_root = path_is(attr.path(), "track_field") && path_is(&meta.path, "field");
+            *slot = Some(string_predicate(&target, &expr, track_root)?);
             if path_is(&meta.path, "field") {
                 filter.descendants = Some(may_match_descendant(&expr)?);
             }
@@ -200,12 +201,20 @@ pub(crate) fn rewrite_method(filters: &[FieldFilter], raw_handler: bool) -> Toke
     }
 }
 
-fn string_predicate(target: &TokenStream, expr: &Expr) -> syn::Result<TokenStream> {
+fn string_predicate(target: &TokenStream, expr: &Expr, track_root: bool) -> syn::Result<TokenStream> {
     match expr {
         Expr::Lit(expr_lit) => {
             let Lit::Str(value) = &expr_lit.lit else {
                 return Err(syn::Error::new_spanned(expr, "expected string literal"));
             };
+            if track_root {
+                let short_name = !value.value().contains('.');
+                return Ok(quote! {
+                    (#target == #value
+                        || #target.starts_with(::core::concat!(#value, "."))
+                        || (#short_name && #target.ends_with(::core::concat!(".", #value))))
+                });
+            }
             Ok(quote! { #target == #value })
         }
         Expr::Call(call) => {
@@ -240,7 +249,7 @@ fn string_predicate(target: &TokenStream, expr: &Expr) -> syn::Result<TokenStrea
                     let predicates = call
                         .args
                         .iter()
-                        .map(|arg| string_predicate(target, arg))
+                        .map(|arg| string_predicate(target, arg, track_root))
                         .collect::<syn::Result<Vec<_>>>()?;
                     Ok(quote! { false #( || (#predicates) )* })
                 }
@@ -251,7 +260,7 @@ fn string_predicate(target: &TokenStream, expr: &Expr) -> syn::Result<TokenStrea
                     let predicates = call
                         .args
                         .iter()
-                        .map(|arg| string_predicate(target, arg))
+                        .map(|arg| string_predicate(target, arg, track_root))
                         .collect::<syn::Result<Vec<_>>>()?;
                     Ok(quote! { true #( && (#predicates) )* })
                 }
@@ -262,7 +271,7 @@ fn string_predicate(target: &TokenStream, expr: &Expr) -> syn::Result<TokenStrea
                     let Some(arg) = call.args.first() else {
                         return Err(syn::Error::new_spanned(expr, "`not` needs exactly one argument"));
                     };
-                    let predicate = string_predicate(target, arg)?;
+                    let predicate = string_predicate(target, arg, track_root)?;
                     Ok(quote! { !(#predicate) })
                 }
                 _ => Err(syn::Error::new_spanned(

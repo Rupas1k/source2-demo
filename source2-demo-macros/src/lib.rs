@@ -1056,12 +1056,15 @@ pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Limit shared entity state to matching top-level fields and their subtrees.
 /// Place below `#[observer]` on the impl. This enables entity parsing.
-/// Names include the send node. Repeat to include additional fields.
+/// A literal such as `"m_pGameRules"` selects the root and fields under
+/// `m_pGameRules.`. A short name also matches the field after a send-node
+/// prefix. Use `exact("m_pGameRules")` to match only the full name.
+/// Repeat the attribute to include additional fields.
 ///
 /// ```ignore
 /// #[observer]
 /// #[track_field(class = starts_with("CDOTA_"), field = "m_iHealth")]
-/// #[track_field(field = ends_with("m_lifeState"))]
+/// #[track_field(field = "m_lifeState")]
 /// impl Stats {}
 /// ```
 ///

@@ -3305,6 +3305,38 @@ fn load_selection_classes(parser: &mut Parser<'_>) {
 
 #[cfg(feature = "entity-field-selection")]
 #[test]
+fn tracking_literals_match_roots_and_unqualified_fields_at_dot_boundaries() {
+    struct Selected;
+    #[observer]
+    #[crate::track_field(class = "CTest", field = any("rules", "body.x", exact("health")))]
+    impl Selected {}
+
+    let keep = Selected.field_tracking_filter().unwrap();
+    for name in [
+        "rules",
+        "rules.clock.time",
+        "node.rules",
+        "body.x",
+        "body.x.y",
+        "health",
+    ] {
+        assert!(keep("CTest", name, false), "{name}");
+    }
+    for name in [
+        "rulesExtra",
+        "old_rules",
+        "body.xy",
+        "node.body.x",
+        "node.health",
+        "health.current",
+    ] {
+        assert!(!keep("CTest", name, false), "{name}");
+    }
+    assert!(!keep("CTest.Other", "rules", true));
+}
+
+#[cfg(feature = "entity-field-selection")]
+#[test]
 fn observers_share_selected_fields_unless_one_needs_full_state() {
     use source2_demo_macros::{track_field, uses_entities};
 
