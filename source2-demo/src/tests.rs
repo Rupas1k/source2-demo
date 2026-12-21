@@ -2891,6 +2891,32 @@ mod field_rewrite {
     }
 
     #[test]
+    fn property_macros_borrow_static_names_and_format_dynamic_names_once() -> ObserverResult {
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(Edit(true));
+        writer.rewrite_entity_data(&[0, INPUT], 1)?;
+        let entity = &writer.parser.context.entities.entities_vec[0];
+        assert!(matches!(
+            property!(@name "last"),
+            std::borrow::Cow::Borrowed("last")
+        ));
+        assert!(property!(entity, bool, "last"));
+        let name = "last";
+        let value: bool = property!(entity, "{name}");
+        assert!(value);
+        let mut calls = 0;
+        let formatted: Option<bool> = try_property!(entity, "{}", {
+            calls += 1;
+            name
+        });
+        assert_eq!(formatted, Some(true));
+        assert_eq!(calls, 1);
+        assert_eq!(try_property!(entity, bool, "missing"), None);
+        Ok(())
+    }
+
+    #[test]
     fn filters_are_additive_and_preserve_unmatched_baseline_bits() {
         let mut replay = Vec::new();
         let mut writer = fixture(&mut replay);
