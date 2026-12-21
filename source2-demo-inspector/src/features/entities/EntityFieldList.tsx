@@ -1,8 +1,9 @@
 import { seekReplay } from "../../replay/seekReplay";
 import { FilterToggle } from "../../workbench/PaneControls";
 import { EntityFieldTable, useEntityFieldTable } from "./EntityFieldTable";
+import { EntityReferences, type IncomingReference } from "./EntityReferences";
 import { readFields } from "../../replay/readFields";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   useReplayStore,
@@ -47,6 +48,34 @@ export function EntityFieldList({
     setExpandedFieldGroups,
   } = table;
 
+  const [referencesOn, setReferencesOn] = useState(false);
+  const incoming = useMemo(() => {
+    if (
+      !referencesOn ||
+      view !== "entities" ||
+      !session ||
+      entityIndex === undefined
+    )
+      return [];
+    return (session.incomingHandles(entityIndex) ?? []).map((record) => {
+      const reference: IncomingReference = {
+        index: record.index,
+        name: record.name,
+        field: record.field,
+        value: record.value,
+      };
+      record.free();
+      return reference;
+    });
+  }, [referencesOn, view, session, entityIndex, tick]);
+  const referenceTerm = query.trim().toLowerCase();
+  const references = referenceTerm
+    ? incoming.filter((reference) =>
+        `${reference.name} ${reference.index} ${reference.field}`
+          .toLowerCase()
+          .includes(referenceTerm),
+      )
+    : incoming;
   const selectEntity = useReplayStore((state) => state.setSelectedEntity);
   const selectBaseline = useReplayStore((state) => state.setSelectedBaseline);
   const openSourceMessage = useReplayStore((state) => state.openSourceMessage);
@@ -85,6 +114,11 @@ export function EntityFieldList({
 
     selectEntity(index);
     reveal({ index });
+  }
+  function openReference(reference: IncomingReference) {
+    setReferencesOn(false);
+    if (reference.index !== entityIndex) followEntity(reference.index);
+    setQuery(reference.field);
   }
   function openFieldSource(path: Uint16Array, name: string) {
     if (!session || entityIndex === undefined) return;
@@ -152,16 +186,36 @@ export function EntityFieldList({
       table={table}
       onFollow={followEntity}
       onSource={view === "entities" ? openFieldSource : undefined}
+      references={
+        referencesOn && view === "entities" ? (
+          <EntityReferences rows={references} onOpen={openReference} />
+        ) : undefined
+      }
       actions={
-        previous && (
-          <FilterToggle
-            pressed={changes}
-            onClick={() => setChanges(!changes)}
-            title={`Compare with tick ${previous.tick}`}
-          >
-            Changes
-          </FilterToggle>
-        )
+        <>
+          {view === "entities" && entityIndex !== undefined && (
+            <FilterToggle
+              pressed={referencesOn}
+              onClick={() => {
+                setReferencesOn(!referencesOn);
+                setQuery("");
+              }}
+              title="Show fields on other entities that point here"
+            >
+              References
+              {referencesOn ? ` ${incoming.length}` : ""}
+            </FilterToggle>
+          )}
+          {previous && !referencesOn && (
+            <FilterToggle
+              pressed={changes}
+              onClick={() => setChanges(!changes)}
+              title={`Compare with tick ${previous.tick}`}
+            >
+              Changes
+            </FilterToggle>
+          )}
+        </>
       }
     />
   );

@@ -73,6 +73,25 @@ export function sortMessageFields(
 interface FieldExpansion {
   isOpen: (path: string) => boolean;
   setOpen: (path: string, open: boolean) => void;
+  forcedOpen?: boolean;
+}
+
+export function fieldsAllOpen(
+  fields: Field[],
+  isOpen: (path: string) => boolean,
+  parent?: string,
+): boolean {
+  for (const field of fields) {
+    if (!field.children?.length) continue;
+    const path = fieldPath(field.name, parent);
+    if (
+      !(field.openByDefault || isOpen(path)) ||
+      !fieldsAllOpen(field.children, isOpen, path)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function FieldRow({
@@ -88,7 +107,9 @@ function FieldRow({
 }) {
   const [filterOverride, setFilterOverride] = useState<boolean>();
   const open =
-    filterOverride ?? (field.openByDefault || expansion.isOpen(path));
+    filterOverride ??
+    expansion.forcedOpen ??
+    (field.openByDefault || expansion.isOpen(path));
   function setOpen(value: boolean) {
     if (field.openByDefault) setFilterOverride(value);
     expansion.setOpen(path, value);

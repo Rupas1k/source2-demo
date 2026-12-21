@@ -159,6 +159,41 @@ impl ReplaySession {
             .collect()
     }
 
+    /// Fields on any entity whose `CHandle` value is this entity's handle.
+    #[wasm_bindgen(js_name = "incomingHandles")]
+    pub fn incoming_handles(&self, entity_index: i32) -> Vec<EntityReferenceRecord> {
+        let entities = self.parser.context().entities();
+        let Ok(target) = entities
+            .get_by_index(entity_index as usize)
+            .map(Entity::handle)
+        else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        for entity in entities.iter() {
+            let index = entity.index() as i32;
+            let name = entity.class().name().to_string();
+            for field in entity.handle_fields(target) {
+                rows.push(EntityReferenceRecord {
+                    index,
+                    name: name.clone(),
+                    field: field.name,
+                    value: field
+                        .value
+                        .map(format_field_value)
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        rows.sort_by(|left, right| {
+            left.name
+                .cmp(&right.name)
+                .then(left.index.cmp(&right.index))
+                .then(left.field.cmp(&right.field))
+        });
+        rows
+    }
+
     #[wasm_bindgen(js_name = "listEntityFields")]
     pub fn list_entity_fields(&self, entity_index: i32) -> Option<Vec<EntityFieldRecord>> {
         self.parser

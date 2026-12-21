@@ -168,6 +168,26 @@ impl MessageInspector {
         Ok(serde_json::to_string(&self.fired_events)?)
     }
 
+    fn message_payload(
+        &self,
+        command: usize,
+        child: Option<usize>,
+    ) -> Result<(u32, std::borrow::Cow<'_, [u8]>), JsError> {
+        let c = self
+            .commands
+            .get(command)
+            .ok_or_else(|| JsError::new("Invalid demo command"))?;
+        if let Some(i) = child {
+            let m = self
+                .packets
+                .get(&command)
+                .and_then(|p| p.get(i))
+                .ok_or_else(|| JsError::new("Invalid packet message"))?;
+            return Ok((m.id, std::borrow::Cow::Borrowed(m.payload.as_slice())));
+        }
+        Ok((c.id, self.file.payload(c)?))
+    }
+
     #[wasm_bindgen(js_name = "commandIds")]
     pub fn command_ids(&self) -> Vec<u32> {
         self.commands.iter().map(|c| c.id).collect()
@@ -329,36 +349,25 @@ impl MessageInspector {
     }
 
     pub fn inspect(&mut self, command: usize, child: Option<usize>) -> Result<String, JsError> {
-        self.payload_size = 0;
-        let c = self
-            .commands
-            .get(command)
-            .ok_or_else(|| JsError::new("Invalid demo command"))?;
-        let (id, payload) = if let Some(i) = child {
-            let m = self
-                .packets
-                .get(&command)
-                .and_then(|p| p.get(i))
-                .ok_or_else(|| JsError::new("Invalid packet message"))?;
-            (m.id, std::borrow::Cow::Borrowed(m.payload.as_slice()))
-        } else {
-            (c.id, self.file.payload(c)?)
+        let (rows, len) = {
+            let (id, payload) = self.message_payload(command, child)?;
+            let rows = match self.schema.descriptor(
+                if child.is_none() {
+                    MessageFamily::Command
+                } else {
+                    MessageFamily::Packet
+                },
+                id,
+            ) {
+                Some(desc) => match DynamicMessage::decode(desc, payload.as_ref()) {
+                    Ok(message) => fields::fields_in(&message),
+                    Err(_) => vec![fields::Field::bytes("Undecoded payload", payload.len())],
+                },
+                None => vec![fields::Field::bytes("Payload", payload.len())],
+            };
+            (rows, payload.len())
         };
-        self.payload_size = payload.len();
-        let rows = match self.schema.descriptor(
-            if child.is_none() {
-                MessageFamily::Command
-            } else {
-                MessageFamily::Packet
-            },
-            id,
-        ) {
-            Some(desc) => match DynamicMessage::decode(desc, payload.as_ref()) {
-                Ok(message) => fields::fields(&message),
-                Err(_) => vec![fields::Field::bytes("Undecoded payload", payload.len())],
-            },
-            None => vec![fields::Field::bytes("Payload", payload.len())],
-        };
+        self.payload_size = len;
         Ok(serde_json::to_string(&rows)?)
     }
 }

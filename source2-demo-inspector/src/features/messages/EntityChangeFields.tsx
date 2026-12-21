@@ -78,10 +78,22 @@ export function EntityChangeFields({
       actions={
         <>
           {change && !deleted && (
-            <button onClick={() => openEntity(change)}>Open entity</button>
+            <button
+              type="button"
+              className="filter-toggle"
+              onClick={() => openEntity(change)}
+            >
+              Open entity
+            </button>
           )}
           {change?.operation === "Created" && (
-            <button onClick={() => openBaseline(change)}>Open baseline</button>
+            <button
+              type="button"
+              className="filter-toggle"
+              onClick={() => openBaseline(change)}
+            >
+              Open baseline
+            </button>
           )}
         </>
       }
