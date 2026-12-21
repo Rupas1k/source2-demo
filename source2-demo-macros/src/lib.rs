@@ -224,14 +224,12 @@ mod type_utils;
 
 use proc_macro::TokenStream;
 
-fn marker(attr: TokenStream, item: TokenStream) -> TokenStream {
-    if attr.is_empty() {
-        item
-    } else {
-        syn::Error::new_spanned(proc_macro2::TokenStream::from(attr), "this attribute takes no arguments")
-            .to_compile_error()
-            .into()
+fn marker(attr: TokenStream, mut item: TokenStream) -> TokenStream {
+    if !attr.is_empty() {
+        let error = syn::Error::new_spanned(proc_macro2::TokenStream::from(attr), "this attribute takes no arguments");
+        item.extend(TokenStream::from(error.to_compile_error()));
     }
+    item
 }
 
 #[allow(unused_mut)]

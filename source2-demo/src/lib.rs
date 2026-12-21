@@ -2,7 +2,7 @@
 #![warn(missing_docs)]
 #![allow(clippy::too_many_arguments)]
 
-#[cfg(test)]
+#[cfg(any(test, doctest))]
 extern crate self as source2_demo;
 
 #[cfg(any(feature = "dota", feature = "deadlock"))]
@@ -19,7 +19,7 @@ mod rewrite;
 mod stream;
 mod string_table;
 
-#[cfg(test)]
+#[cfg(any(test, doctest))]
 mod tests;
 
 /// Binary readers and replay framing utilities.

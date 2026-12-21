@@ -1,3 +1,55 @@
+//! Malformed filters must never silently subscribe to every event.
+//!
+//! ```compile_fail
+//! use source2_demo::prelude::*;
+//! struct Invalid;
+//! #[observer]
+//! impl Invalid {
+//!     #[on_entity(name = "CTest")]
+//!     fn handle(&mut self) -> ObserverResult { Ok(()) }
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use source2_demo::prelude::*;
+//! struct Invalid;
+//! #[observer]
+//! impl Invalid {
+//!     #[on_game_event(name = unknown("player_death"))]
+//!     fn handle(&mut self) -> ObserverResult { Ok(()) }
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use source2_demo::prelude::*;
+//! struct Invalid;
+//! #[observer]
+//! impl Invalid {
+//!     #[on_string_table(name = "userinfo", name = "other")]
+//!     fn handle(&mut self) -> ObserverResult { Ok(()) }
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use source2_demo::prelude::*;
+//! struct Invalid;
+//! #[observer]
+//! impl Invalid {
+//!     #[on_tick_end("ignored")]
+//!     fn handle(&mut self) -> ObserverResult { Ok(()) }
+//! }
+//! ```
+//!
+//! ```compile_fail
+//! use source2_demo::prelude::*;
+//! struct Invalid;
+//! #[rewriter]
+//! impl Invalid {
+//!     #[rewrite_field(field = any())]
+//!     fn replace(&mut self, value: bool) -> bool { !value }
+//! }
+//! ```
+
 #![allow(clippy::field_reassign_with_default)]
 
 #[cfg(all(feature = "dota", feature = "deadlock"))]
