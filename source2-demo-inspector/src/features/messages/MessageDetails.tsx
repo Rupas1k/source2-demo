@@ -1,14 +1,13 @@
 import { useMemo, useState } from "react";
 import { PacketGameEventFields } from "./PacketGameEventFields";
 import { useTableSort } from "../../workbench/tableSort";
-import { FilterToggle, SearchBar } from "../../workbench/PaneControls";
+import { SearchBar } from "../../workbench/PaneControls";
 import { TreeToggle } from "../../workbench/FieldColumnHeader";
 import { SheetTable } from "../../workbench/SheetTable";
-import { BytesView } from "../../workbench/BytesView";
-import { readMessageData } from "./readMessageData";
 import {
   fieldExpansionDefaults,
   FieldRows,
+  fieldsAllOpen,
   filterMessageFields,
   sortMessageFields,
 } from "./MessageFields";
@@ -16,10 +15,6 @@ import { EntityChangeFields } from "./EntityChangeFields";
 import { PacketTableEntries } from "./PacketStringTablesPanel";
 
 import type { useMessageNavigation } from "./useMessageNavigation";
-
-interface PayloadInfo {
-  compressed: boolean;
-}
 
 export function MessageDetails({
   fieldQuery,
@@ -41,44 +36,13 @@ export function MessageDetails({
   details,
 }: ReturnType<typeof useMessageNavigation>["detailsProps"]) {
   const fieldSort = useTableSort();
-  const [showBytes, setShowBytes] = useState(false);
-  const messageKey = `${selected?.command ?? ""}/${selected?.child ?? ""}`;
-  const [storedKey, setStoredKey] = useState<string>();
-  const info = useMemo(
-    () =>
-      readMessageData(
-        () =>
-          showBytes && inspector && selected
-            ? (JSON.parse(
-                inspector.payloadInfo(
-                  selected.command,
-                  selected.child ?? undefined,
-                ),
-              ) as PayloadInfo)
-            : null,
-        null,
-      ),
-    [inspector, selected, showBytes],
-  );
-  const showStored = storedKey === messageKey && !!info.value?.compressed;
-  const payload = useMemo(
-    () =>
-      readMessageData(
-        () =>
-          showBytes && inspector && selected
-            ? inspector.payloadBytes(
-                selected.command,
-                selected.child ?? undefined,
-                showStored,
-              )
-            : null,
-        null,
-      ),
-    [inspector, selected, showBytes, showStored],
-  );
   const [fieldExpansion, setFieldExpansion] = useState<
     ReadonlyMap<string, boolean>
   >(() => new Map());
+  const [forcedExpansion, setForcedExpansion] = useState<{
+    query: string;
+    open: boolean;
+  }>();
   const fieldKey = (path: string) =>
     `${selected?.command}/${selected?.child}/${path}`;
   const { expandablePaths, openByDefault } = useMemo(
@@ -88,6 +52,20 @@ export function MessageDetails({
   const isFieldOpen = (path: string) =>
     fieldExpansion.get(fieldKey(path)) ?? openByDefault.has(path);
   const allExpanded = expandablePaths.every(isFieldOpen);
+  const fieldTerm = fieldQuery.trim();
+  const shownFields = useMemo(
+    () =>
+      sortMessageFields(
+        filterMessageFields(details.value, fieldQuery),
+        fieldSort.sort,
+      ),
+    [details.value, fieldQuery, fieldSort.sort],
+  );
+  const shownExpandable =
+    fieldExpansionDefaults(shownFields).expandablePaths.length > 0;
+  const forcedOpen =
+    forcedExpansion?.query === fieldTerm ? forcedExpansion.open : undefined;
+  const searchExpanded = forcedOpen ?? fieldsAllOpen(shownFields, isFieldOpen);
   function setFieldsOpen(paths: string[], open: boolean) {
     setFieldExpansion((previous) => {
       const next = new Map(previous);
@@ -133,23 +111,24 @@ export function MessageDetails({
         label="Filter fields"
         value={fieldQuery}
         onChange={setFieldQuery}
-      >
-        <FilterToggle
-          pressed={showBytes}
-          title="Show the protobuf payload"
-          onClick={() => setShowBytes(!showBytes)}
-        >
-          Bytes
-        </FilterToggle>
-      </SearchBar>
+      />
       <SheetTable
         tableId="message-fields"
         tree
         leadingControl={
-          expandablePaths.length > 0 && !fieldQuery.trim() ? (
+          shownExpandable ? (
             <TreeToggle
-              expanded={allExpanded}
-              onToggle={() => setFieldsOpen(expandablePaths, !allExpanded)}
+              expanded={fieldTerm ? searchExpanded : allExpanded}
+              onToggle={() => {
+                if (fieldTerm) {
+                  setForcedExpansion({
+                    query: fieldTerm,
+                    open: !searchExpanded,
+                  });
+                  return;
+                }
+                setFieldsOpen(expandablePaths, !allExpanded);
+              }}
             />
           ) : undefined
         }
@@ -171,6 +150,8 @@ export function MessageDetails({
               "/" +
               fieldQuery.trim() +
               "/" +
+              (fieldTerm ? String(forcedOpen) : "") +
+              "/" +
               fieldSort.sort?.column +
               "/" +
               fieldSort.sort?.direction
@@ -178,42 +159,12 @@ export function MessageDetails({
             expansion={{
               isOpen: isFieldOpen,
               setOpen: (path, open) => setFieldsOpen([path], open),
+              forcedOpen: fieldTerm ? forcedOpen : undefined,
             }}
-            fields={sortMessageFields(
-              filterMessageFields(details.value, fieldQuery),
-              fieldSort.sort,
-            )}
+            fields={shownFields}
           />
         )}
       </SheetTable>
-      {showBytes && (
-        <section className="bytes-pane" aria-label="Protobuf payload">
-          {payload.error ? (
-            <p role="alert" className="notice">
-              {payload.error}
-            </p>
-          ) : selected ? (
-            <BytesView
-              bytes={payload.value}
-              empty="This message has an empty payload."
-            >
-              {info.value?.compressed && (
-                <FilterToggle
-                  pressed={showStored}
-                  title="Show the Snappy bytes stored in the file"
-                  onClick={() =>
-                    setStoredKey(showStored ? undefined : messageKey)
-                  }
-                >
-                  Stored
-                </FilterToggle>
-              )}
-            </BytesView>
-          ) : (
-            <p className="notice">Select a message to inspect its payload.</p>
-          )}
-        </section>
-      )}
     </div>
   );
 }

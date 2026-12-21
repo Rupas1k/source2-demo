@@ -84,6 +84,27 @@ export function useEntityFieldTable(
       ),
     [searchableEntityFieldList],
   );
+  const term = query.trim().toLowerCase();
+  const [sort, setSort] = useState<FieldSort>();
+  const [openedForTerm, setOpenedForTerm] = useState<string>();
+  const fullMatches = useMemo(() => {
+    if (!term) return [];
+    return filterEntityFieldRows(searchableEntityFieldList, (value) =>
+      value.toLowerCase().includes(term),
+    );
+  }, [searchableEntityFieldList, term]);
+  const matchedPaths = useMemo(() => {
+    const paths = new Set<string>();
+    const ancestors = new Set<string>();
+    for (const row of fullMatches) {
+      paths.add(row.joinedNamedPath);
+      const parts = row.inner.namedPath;
+      for (let index = 1; index < parts.length; index++) {
+        ancestors.add(parts.slice(0, index).join("."));
+      }
+    }
+    return { paths, ancestors };
+  }, [fullMatches]);
   const rows = comparing
     ? [
         ...searchableEntityFieldList,
@@ -95,14 +116,19 @@ export function useEntityFieldTable(
           current.get(row.joinedNamedPath)?.inner.value !==
           prior.get(row.joinedNamedPath)?.inner.value,
       )
-    : query
-      ? searchableEntityFieldList
-      : entityFieldList;
-  const term = query.trim().toLowerCase();
-  const [sort, setSort] = useState<FieldSort>();
-  const matches = term
-    ? filterEntityFieldRows(rows, (value) => value.toLowerCase().includes(term))
-    : rows;
+    : entityFieldList;
+  const matches =
+    term && !comparing
+      ? rows.filter(
+          (row) =>
+            matchedPaths.paths.has(row.joinedNamedPath) ||
+            matchedPaths.ancestors.has(row.joinedNamedPath),
+        )
+      : term
+        ? filterEntityFieldRows(rows, (value) =>
+            value.toLowerCase().includes(term),
+          )
+        : rows;
   const filteredEntityFieldList = useMemo(
     () => sortFields(matches, sort),
     [matches, sort],
@@ -124,9 +150,19 @@ export function useEntityFieldTable(
         .map((row) => row.joinedNamedPath),
     [searchableEntityFieldList],
   );
+  const togglePaths = useMemo(
+    () =>
+      term && !comparing
+        ? expandablePaths.filter(
+            (path) =>
+              matchedPaths.paths.has(path) || matchedPaths.ancestors.has(path),
+          )
+        : expandablePaths,
+    [term, comparing, expandablePaths, matchedPaths],
+  );
   const allExpanded =
-    expandablePaths.length > 0 &&
-    expandablePaths.every((path) => expandedFieldGroups.has(path));
+    togglePaths.length > 0 &&
+    togglePaths.every((path) => expandedFieldGroups.has(path));
   const columnSizes = {
     Field: { minimum: 160, grow: 2 },
     "Encoded type": {
@@ -172,6 +208,23 @@ export function useEntityFieldTable(
     virtualizer.current?.scrollToIndex(revealIndex, { align: "nearest" });
   }, [revealIndex, virtualizer]);
 
+  if (!comparing && term && openedForTerm !== term) {
+    setOpenedForTerm(term);
+    setExpandedFieldGroups((currentGroups) => {
+      let changed = false;
+      const next = new Set(currentGroups);
+      for (const path of matchedPaths.ancestors) {
+        if (!next.has(path)) {
+          next.add(path);
+          changed = true;
+        }
+      }
+      return changed ? next : currentGroups;
+    });
+  } else if (!term && openedForTerm !== undefined) {
+    setOpenedForTerm(undefined);
+  }
+
   return {
     query,
     setQuery,
@@ -184,8 +237,7 @@ export function useEntityFieldTable(
     expandedFieldGroups,
     setExpandedFieldGroups,
     allExpanded,
-    expandablePaths,
-    term,
+    togglePaths,
     viewportRef,
     virtualizer,
     sort,
@@ -223,8 +275,7 @@ export function EntityFieldTable({
     setExpandedFieldGroups,
     expandedFieldGroups,
     allExpanded,
-    expandablePaths,
-    term,
+    togglePaths,
     viewportRef,
     virtualizer,
     sort,
@@ -249,13 +300,19 @@ export function EntityFieldTable({
           className="entity-fields"
           tree
           leadingControl={
-            expandablePaths.length > 0 && !term && !comparing ? (
+            togglePaths.length > 0 && !comparing ? (
               <TreeToggle
                 expanded={allExpanded}
                 onToggle={() =>
-                  setExpandedFieldGroups(
-                    new Set(allExpanded ? [] : expandablePaths),
-                  )
+                  setExpandedFieldGroups((currentGroups) => {
+                    const next = new Set(currentGroups);
+                    if (allExpanded) {
+                      for (const path of togglePaths) next.delete(path);
+                    } else {
+                      for (const path of togglePaths) next.add(path);
+                    }
+                    return next;
+                  })
                 }
               />
             ) : undefined
@@ -289,7 +346,7 @@ export function EntityFieldTable({
               const write = row.inner.write;
               const expanded =
                 expandedFieldGroups.has(row.joinedNamedPath) ||
-                visibleFieldGroups.has(row.joinedNamedPath);
+                (comparing && visibleFieldGroups.has(row.joinedNamedPath));
               return (
                 <div
                   data-stripe={index % 2 === 1 || undefined}

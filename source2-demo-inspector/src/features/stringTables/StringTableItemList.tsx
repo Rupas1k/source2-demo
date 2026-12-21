@@ -1,7 +1,6 @@
 import { StringTableRows } from "./StringTableRows";
 import { compareTableRows } from "./stringTableChanges";
 import { readStringTable } from "../../replay/readStringTable";
-import { BytesView } from "../../workbench/BytesView";
 import { FilterToggle, SearchBar } from "../../workbench/PaneControls";
 import { useMemo, useRef, useState } from "react";
 import { useReplayStore } from "../../replay/state";
@@ -55,58 +54,46 @@ export function StringTableItemList({
     [entries, changes, previous],
   );
   const viewportRef = useRef<HTMLDivElement>(null);
-  const selectedEntry = entries.find((entry) => entry.index === selectedRow);
-  const userData = selectedEntry?.data;
 
   return (
-    <div className="bytes-split">
-      <div className="sheet">
-        <SearchBar label="Filter entries" value={query} onChange={setQuery}>
-          {previous && (
-            <FilterToggle
-              pressed={changes}
-              title={`Compare with tick ${previous.tick}`}
-              onClick={() => {
-                setChanges(!changes);
-                viewportRef.current?.scrollTo({ top: 0 });
-              }}
-            >
-              Changes
-            </FilterToggle>
-          )}
-        </SearchBar>
-        <StringTableRows
-          rows={rows}
-          renderCells={(entry) => ({
-            keyCell: renderTableCell({
-              changed: entry.keyChanged,
-              before: entry.previous?.key,
-              after: entry.current?.key,
-              added: !entry.previous,
-              removed: !entry.current,
-            }),
-            dataCell: renderTableCell({
-              changed: entry.dataChanged,
-              before: entry.oldData,
-              after: entry.data,
-              added: !entry.previous,
-              removed: !entry.current,
-            }),
-          })}
-          query={query}
-          viewport={viewportRef}
-          selectedRow={selectedRow}
-          onSelectRow={onSelectRow}
-        />
-      </div>
-      {selectedEntry && userData && userData.length > 0 && (
-        <section
-          className="bytes-pane"
-          aria-label={`User data for row ${selectedEntry.index}`}
-        >
-          <BytesView bytes={userData} />
-        </section>
-      )}
+    <div className="sheet">
+      <SearchBar label="Filter entries" value={query} onChange={setQuery}>
+        {previous && (
+          <FilterToggle
+            pressed={changes}
+            title={`Compare with tick ${previous.tick}`}
+            onClick={() => {
+              setChanges(!changes);
+              viewportRef.current?.scrollTo({ top: 0 });
+            }}
+          >
+            Changes
+          </FilterToggle>
+        )}
+      </SearchBar>
+      <StringTableRows
+        rows={rows}
+        renderCells={(entry) => ({
+          keyCell: renderTableCell({
+            changed: entry.keyChanged,
+            before: entry.previous?.key,
+            after: entry.current?.key,
+            added: !entry.previous,
+            removed: !entry.current,
+          }),
+          dataCell: renderTableCell({
+            changed: entry.dataChanged,
+            before: entry.oldData,
+            after: entry.data,
+            added: !entry.previous,
+            removed: !entry.current,
+          }),
+        })}
+        query={query}
+        viewport={viewportRef}
+        selectedRow={selectedRow}
+        onSelectRow={onSelectRow}
+      />
     </div>
   );
 }

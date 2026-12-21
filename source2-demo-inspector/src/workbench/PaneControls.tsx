@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
+import { X } from "../shared/components/Icons";
 
 interface SearchProps {
   label: string;
@@ -8,21 +9,39 @@ interface SearchProps {
 }
 
 function SearchField({ label, placeholder, value, onChange }: SearchProps) {
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <input
-      className="pane-search-field"
-      aria-label={label}
-      placeholder={placeholder ?? label + "…"}
-      value={value}
-      spellCheck={false}
-      onChange={(event) => onChange(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && value) {
-          event.preventDefault();
-          onChange("");
-        }
-      }}
-    />
+    <>
+      {value && (
+        <button
+          type="button"
+          className="search-clear"
+          aria-label="Clear filter"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            onChange("");
+            input.current?.focus();
+          }}
+        >
+          <X size={13} />
+        </button>
+      )}
+      <input
+        ref={input}
+        className="pane-search-field"
+        aria-label={label}
+        placeholder={placeholder ?? label + "…"}
+        value={value}
+        spellCheck={false}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && value) {
+            event.preventDefault();
+            onChange("");
+          }
+        }}
+      />
+    </>
   );
 }
 
