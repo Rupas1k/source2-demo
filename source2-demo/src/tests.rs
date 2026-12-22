@@ -2856,6 +2856,33 @@ mod field_names {
     }
 
     #[test]
+    fn field_handles_follow_values_and_reject_other_classes_and_replays() {
+        use crate::{Class, Entity, FieldValue};
+
+        let serializer = schema();
+        let class = Rc::new(Class::new(1, "Team".into(), serializer.clone()));
+        let hp = class.field::<u32>("players.0001.hp").unwrap();
+        let wrong_type = class.field::<String>("players.0001.hp").unwrap();
+        assert!(class.field::<u32>("missing").is_err());
+        let path = serializer.get_path("players.0001.hp").unwrap();
+        let mut entity = Entity::new(1, 1, class.clone(), Default::default());
+        assert_eq!(entity.get(&hp), None);
+        for value in [100, 42] {
+            entity
+                .state
+                .set(&path, FieldValue::Unsigned32(value), false);
+            assert_eq!(entity.get(&hp), Some(value));
+            assert_eq!(entity.get(&wrong_type), None);
+        }
+        let other = Entity::new(2, 1, class, entity.state.clone());
+        assert_eq!(other.get(&hp), Some(42));
+        entity.class = Rc::new(Class::new(2, "Other".into(), serializer));
+        assert_eq!(entity.get(&hp), None);
+        entity.class = Rc::new(Class::new(1, "Team".into(), schema()));
+        assert_eq!(entity.get(&hp), None);
+    }
+
+    #[test]
     fn property_lookup_keeps_the_canonical_field_name() {
         let mut serializer = Serializer::default();
         serializer.fields.push(Rc::new(Field {

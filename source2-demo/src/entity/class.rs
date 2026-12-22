@@ -1,9 +1,22 @@
 #[cfg(feature = "entity-field-selection")]
 use crate::entity::field::FieldModel;
-use crate::entity::field::Serializer;
-use crate::error::ClassError;
+use crate::entity::field::{FieldPath, Serializer};
+use crate::error::{ClassError, SerializerError};
 use crate::HashMap;
-use std::rc::Rc;
+use std::marker::PhantomData;
+use std::rc::{Rc, Weak};
+
+/// A property resolved once for repeated reads from entities of the same class.
+///
+/// Resolve a new handle for each replay. The handle stores a path, so reads
+/// return the current value even after the entity has been updated.
+#[derive(Clone, Debug)]
+pub struct FieldHandle<T> {
+    pub(super) class_id: i32,
+    pub(super) serializer: Weak<Serializer>,
+    pub(super) path: FieldPath,
+    marker: PhantomData<fn() -> T>,
+}
 
 /// Container for all entity classes in a replay.
 ///
@@ -236,6 +249,34 @@ impl Class {
     /// ```
     pub fn id(&self) -> i32 {
         self.id
+    }
+
+    /// Resolve a property name once for use with [`Entity::get`](crate::Entity::get).
+    ///
+    /// Resolution checks the path against the class schema. The conversion to
+    /// `T` happens when reading the value. With selective parsing, include the
+    /// property in the observer's tracked fields.
+    ///
+    /// ```no_run
+    /// use source2_demo::prelude::*;
+    /// # fn example(ctx: &Context) -> anyhow::Result<()> {
+    /// let class = ctx.classes().get_by_name("CCSPlayerPawn")?;
+    /// let health = class.field::<i32>("m_iHealth")?;
+    /// for entity in ctx.entities().iter() {
+    ///     if let Some(hp) = entity.get(&health) {
+    ///         println!("{} {hp}", entity.index());
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn field<T>(&self, name: &str) -> Result<FieldHandle<T>, SerializerError> {
+        Ok(FieldHandle {
+            class_id: self.id,
+            serializer: Rc::downgrade(&self.serializer),
+            path: self.serializer.get_path(name)?,
+            marker: PhantomData,
+        })
     }
 
     /// Root-field mask for selective parsing. An empty mask keeps no fields.

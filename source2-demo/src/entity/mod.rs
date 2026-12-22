@@ -275,6 +275,23 @@ impl Entity {
             .collect()
     }
 
+    /// Read a property resolved by [`Class::field`] without a name lookup.
+    ///
+    /// Returns `None` for a different class or replay, a missing value, or a
+    /// failed conversion. Uses the same conversions as [`try_property!`](crate::try_property).
+    #[inline]
+    pub fn get<'a, T>(&'a self, field: &FieldHandle<T>) -> Option<T>
+    where
+        &'a FieldValue: TryInto<T>,
+    {
+        if self.class.id != field.class_id
+            || Rc::as_ptr(&self.class.serializer) != field.serializer.as_ptr()
+        {
+            return None;
+        }
+        self.state.get_value(&field.path)?.try_into().ok()
+    }
+
     /// Look up a value using the numeric path returned by [`Entity::fields`].
     pub fn field_value(&self, path: &[u16]) -> Option<&FieldValue> {
         self.state.state_at(path)?.value.as_ref()
