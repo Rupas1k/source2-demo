@@ -194,146 +194,150 @@ fn citadel_combat_log_dispatches_at_tick_end_with_names() {
 }
 
 #[cfg(any(feature = "dota", feature = "deadlock"))]
-fn install_combat_log_names<R: MessageReader>(parser: &mut Parser<R>) {
-    parser.context.string_tables.tables.push(StringTable {
-        name: "CombatLogNames".into(),
-        ..Default::default()
-    });
-    parser
-        .context
-        .string_tables
-        .name_to_table
-        .insert("CombatLogNames".into(), 0);
-}
+mod skipped_combat_logs {
+    use super::*;
 
-#[cfg(feature = "dota")]
-#[derive(Default)]
-struct DotaCombatObserver {
-    values: Vec<u32>,
-}
-
-#[cfg(feature = "dota")]
-#[observer]
-#[source2_demo_macros::uses_combat_log]
-impl DotaCombatObserver {
-    #[source2_demo_macros::on_combat_log]
-    fn entry(&mut self, entry: &CombatLogEntry) -> ObserverResult {
-        self.values.push(entry.value()?);
-        Ok(())
+    fn install_combat_log_names<R: MessageReader>(parser: &mut Parser<R>) {
+        parser.context.string_tables.tables.push(StringTable {
+            name: "CombatLogNames".into(),
+            ..Default::default()
+        });
+        parser
+            .context
+            .string_tables
+            .name_to_table
+            .insert("CombatLogNames".into(), 0);
     }
-}
 
-#[cfg(feature = "dota")]
-fn dota_server_info() -> Vec<u8> {
-    let mut server_info = CSvcMsgServerInfo::default();
-    server_info.max_classes = Some(128);
-    server_info.game_dir = Some("/opt/srcds/dota/dota_v7777/dota".to_string());
-    server_info.encode_to_vec()
-}
-
-#[cfg(feature = "dota")]
-#[test]
-fn jump_to_tick_drops_dota_combat_logs_from_skipped_ticks() {
-    let early = crate::proto::CMsgDotaCombatLogEntry {
-        value: Some(11),
-        ..Default::default()
+    #[cfg(feature = "dota")]
+    #[derive(Default)]
+    struct DotaCombatObserver {
+        values: Vec<u32>,
     }
-    .encode_to_vec();
-    let later = crate::proto::CMsgDotaCombatLogEntry {
-        value: Some(101),
-        ..Default::default()
+
+    #[cfg(feature = "dota")]
+    #[observer]
+    #[source2_demo_macros::uses_combat_log]
+    impl DotaCombatObserver {
+        #[source2_demo_macros::on_combat_log]
+        fn entry(&mut self, entry: &CombatLogEntry) -> ObserverResult {
+            self.values.push(entry.value()?);
+            Ok(())
+        }
     }
-    .encode_to_vec();
-    let server_info = dota_server_info();
-    let combat = |payload: &[u8]| {
-        demo_packet_payload(&[(EDotaUserMessages::DotaUmCombatLogDataHltv as i32, payload)])
-    };
-    let replay = replay_with_playback_ticks(
-        20,
-        &[
-            (
-                EDemoCommands::DemPacket,
-                0,
-                demo_packet_payload(&[(SvcMessages::SvcServerInfo as i32, &server_info)]),
-            ),
-            (EDemoCommands::DemSyncTick, 0, sync_payload()),
-            (EDemoCommands::DemPacket, 1, combat(&early)),
-            (EDemoCommands::DemPacket, 10, combat(&later)),
-        ],
-    );
 
-    let mut jumped = Parser::from_slice(&replay).unwrap();
-    jumped.combat_log.push_back(Default::default());
-    let observer = jumped.register_observer::<DotaCombatObserver>();
-    // A jump from the start resets string tables. Names are installed again
-    // after the jump, which is when a skipped entry would otherwise be delivered.
-    jumped.jump_to_tick(5).unwrap();
-    assert!(observer.borrow().values.is_empty());
-    assert!(jumped.combat_log.is_empty());
-    install_combat_log_names(&mut jumped);
-    jumped.run_to_tick(10).unwrap();
-    assert_eq!(observer.borrow().values, vec![101]);
-
-    let mut linear = Parser::from_slice(&replay).unwrap();
-    install_combat_log_names(&mut linear);
-    let observer = linear.register_observer::<DotaCombatObserver>();
-    linear.run_to_tick(10).unwrap();
-    assert_eq!(observer.borrow().values, vec![11, 101]);
-}
-
-#[cfg(feature = "deadlock")]
-#[test]
-fn jump_to_tick_drops_citadel_combat_logs_from_skipped_ticks() {
-    let early = crate::proto::CMsgCitadelCombatLogEntry {
-        r#type: Some(crate::proto::ECitadelCombatLogTypes::KECitadelCombatLogDamage as i32),
-        value: Some(11),
-        ..Default::default()
+    #[cfg(feature = "dota")]
+    fn dota_server_info() -> Vec<u8> {
+        let mut server_info = CSvcMsgServerInfo::default();
+        server_info.max_classes = Some(128);
+        server_info.game_dir = Some("/opt/srcds/dota/dota_v7777/dota".to_string());
+        server_info.encode_to_vec()
     }
-    .encode_to_vec();
-    let later = crate::proto::CMsgCitadelCombatLogEntry {
-        r#type: Some(crate::proto::ECitadelCombatLogTypes::KECitadelCombatLogDamage as i32),
-        value: Some(101),
-        ..Default::default()
+
+    #[cfg(feature = "dota")]
+    #[test]
+    fn jump_to_tick_drops_dota_combat_logs_from_skipped_ticks() {
+        let early = crate::proto::CMsgDotaCombatLogEntry {
+            value: Some(11),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        let later = crate::proto::CMsgDotaCombatLogEntry {
+            value: Some(101),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        let server_info = dota_server_info();
+        let combat = |payload: &[u8]| {
+            demo_packet_payload(&[(EDotaUserMessages::DotaUmCombatLogDataHltv as i32, payload)])
+        };
+        let replay = replay_with_playback_ticks(
+            20,
+            &[
+                (
+                    EDemoCommands::DemPacket,
+                    0,
+                    demo_packet_payload(&[(SvcMessages::SvcServerInfo as i32, &server_info)]),
+                ),
+                (EDemoCommands::DemSyncTick, 0, sync_payload()),
+                (EDemoCommands::DemPacket, 1, combat(&early)),
+                (EDemoCommands::DemPacket, 10, combat(&later)),
+            ],
+        );
+
+        let mut jumped = Parser::from_slice(&replay).unwrap();
+        jumped.combat_log.push_back(Default::default());
+        let observer = jumped.register_observer::<DotaCombatObserver>();
+        // A jump from the start resets string tables. Names are installed again
+        // after the jump, which is when a skipped entry would otherwise be delivered.
+        jumped.jump_to_tick(5).unwrap();
+        assert!(observer.borrow().values.is_empty());
+        assert!(jumped.combat_log.is_empty());
+        install_combat_log_names(&mut jumped);
+        jumped.run_to_tick(10).unwrap();
+        assert_eq!(observer.borrow().values, vec![101]);
+
+        let mut linear = Parser::from_slice(&replay).unwrap();
+        install_combat_log_names(&mut linear);
+        let observer = linear.register_observer::<DotaCombatObserver>();
+        linear.run_to_tick(10).unwrap();
+        assert_eq!(observer.borrow().values, vec![11, 101]);
     }
-    .encode_to_vec();
-    let server_info = citadel_server_info();
-    let combat = |payload: &[u8]| {
-        demo_packet_payload(&[(
-            CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
-            payload,
-        )])
-    };
-    let replay = replay_with_playback_ticks(
-        20,
-        &[
-            (
-                EDemoCommands::DemPacket,
-                0,
-                demo_packet_payload(&[(SvcMessages::SvcServerInfo as i32, &server_info)]),
-            ),
-            (EDemoCommands::DemSyncTick, 0, sync_payload()),
-            (EDemoCommands::DemPacket, 1, combat(&early)),
-            (EDemoCommands::DemPacket, 10, combat(&later)),
-        ],
-    );
 
-    let mut jumped = Parser::from_slice(&replay).unwrap();
-    jumped.citadel_combat_log.push_back(Default::default());
-    let observer = jumped.register_observer::<CitadelCombatObserver>();
-    // A jump from the start resets string tables. Names are installed again
-    // after the jump, which is when a skipped entry would otherwise be delivered.
-    jumped.jump_to_tick(5).unwrap();
-    assert!(observer.borrow().values.is_empty());
-    assert!(jumped.citadel_combat_log.is_empty());
-    install_combat_log_names(&mut jumped);
-    jumped.run_to_tick(10).unwrap();
-    assert_eq!(observer.borrow().values, vec![101]);
+    #[cfg(feature = "deadlock")]
+    #[test]
+    fn jump_to_tick_drops_citadel_combat_logs_from_skipped_ticks() {
+        let early = crate::proto::CMsgCitadelCombatLogEntry {
+            r#type: Some(crate::proto::ECitadelCombatLogTypes::KECitadelCombatLogDamage as i32),
+            value: Some(11),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        let later = crate::proto::CMsgCitadelCombatLogEntry {
+            r#type: Some(crate::proto::ECitadelCombatLogTypes::KECitadelCombatLogDamage as i32),
+            value: Some(101),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        let server_info = citadel_server_info();
+        let combat = |payload: &[u8]| {
+            demo_packet_payload(&[(
+                CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
+                payload,
+            )])
+        };
+        let replay = replay_with_playback_ticks(
+            20,
+            &[
+                (
+                    EDemoCommands::DemPacket,
+                    0,
+                    demo_packet_payload(&[(SvcMessages::SvcServerInfo as i32, &server_info)]),
+                ),
+                (EDemoCommands::DemSyncTick, 0, sync_payload()),
+                (EDemoCommands::DemPacket, 1, combat(&early)),
+                (EDemoCommands::DemPacket, 10, combat(&later)),
+            ],
+        );
 
-    let mut linear = Parser::from_slice(&replay).unwrap();
-    install_combat_log_names(&mut linear);
-    let observer = linear.register_observer::<CitadelCombatObserver>();
-    linear.run_to_tick(10).unwrap();
-    assert_eq!(observer.borrow().values, vec![11, 101]);
+        let mut jumped = Parser::from_slice(&replay).unwrap();
+        jumped.citadel_combat_log.push_back(Default::default());
+        let observer = jumped.register_observer::<CitadelCombatObserver>();
+        // A jump from the start resets string tables. Names are installed again
+        // after the jump, which is when a skipped entry would otherwise be delivered.
+        jumped.jump_to_tick(5).unwrap();
+        assert!(observer.borrow().values.is_empty());
+        assert!(jumped.citadel_combat_log.is_empty());
+        install_combat_log_names(&mut jumped);
+        jumped.run_to_tick(10).unwrap();
+        assert_eq!(observer.borrow().values, vec![101]);
+
+        let mut linear = Parser::from_slice(&replay).unwrap();
+        install_combat_log_names(&mut linear);
+        let observer = linear.register_observer::<CitadelCombatObserver>();
+        linear.run_to_tick(10).unwrap();
+        assert_eq!(observer.borrow().values, vec![11, 101]);
+    }
 }
 
 #[cfg(feature = "deadlock")]
@@ -707,73 +711,78 @@ fn indexes_unknown_and_compressed_commands_without_decoding() {
     assert!(crate::reader::commands_from_reader(Cursor::new(&file[..23])).is_err());
 }
 
-#[test]
-fn full_packet_index_skips_payloads_and_restores_reader_position() {
-    fn check(mut reader: impl crate::stream::reader::MessageReader, offsets: &[usize]) {
+mod full_packet_index {
+    use super::*;
+
+    #[test]
+    fn full_packet_index_skips_payloads_and_restores_reader_position() {
+        fn check(mut reader: impl crate::stream::reader::MessageReader, offsets: &[usize]) {
+            reader.seek_command(16).unwrap();
+            let mut index = crate::stream::reader::FullPacketIndex::default();
+            for (target, expected) in [(2, 0..0), (3, 0..1), (3842, 0..1), (6000, 0..2), (3, 0..1)]
+            {
+                assert_eq!(index.before(&mut reader, target).unwrap(), expected);
+                assert_eq!(reader.command_position(), 16);
+            }
+            assert_eq!(index.offset(0), offsets[0]);
+            assert_eq!(index.offset(1), offsets[1]);
+            reader.seek_command(offsets[1]).unwrap();
+            assert_eq!(index.before(&mut reader, 4000).unwrap(), 1..2);
+            assert_eq!(reader.command_position(), offsets[1]);
+            assert_eq!(
+                reader.next_header().unwrap().unwrap().id,
+                EDemoCommands::DemFullPacket as u32
+            );
+        }
+
+        let mut offsets = Vec::new();
+        let mut file = vec![0; 16];
+        for (kind, tick, size, compressed) in [
+            (EDemoCommands::DemPacket, 0, 70000, false),
+            (EDemoCommands::DemFullPacket, 2, 1024, true),
+            (EDemoCommands::DemFullPacket, 3842, 1, false),
+            (EDemoCommands::DemStop, 4000, 0, false),
+            (EDemoCommands::DemFullPacket, 5000, 1, false),
+        ] {
+            if kind == EDemoCommands::DemFullPacket {
+                offsets.push(file.len());
+            }
+            write_demo_message_with_compression(&mut file, kind, tick, &vec![7; size], compressed)
+                .unwrap();
+        }
+        check(SliceReader::new(&file), &offsets);
+        check(
+            crate::reader::SeekableReader::new(Cursor::new(file)).unwrap(),
+            &offsets,
+        );
+
+        let mut truncated = vec![0; 16];
+        write_demo_message(&mut truncated, EDemoCommands::DemFullPacket, 2, &[7]).unwrap();
+        let first_offset = 16;
+        let resume = truncated.len();
+        truncated.extend(write_var_u64_to_vec(EDemoCommands::DemFullPacket as u64));
+        truncated.extend(write_var_u64_to_vec(10));
+        truncated.extend(write_var_u64_to_vec(50));
+
+        let mut reader = SliceReader::new(&truncated);
         reader.seek_command(16).unwrap();
         let mut index = crate::stream::reader::FullPacketIndex::default();
-        for (target, expected) in [(2, 0..0), (3, 0..1), (3842, 0..1), (6000, 0..2), (3, 0..1)] {
-            assert_eq!(index.before(&mut reader, target).unwrap(), expected);
-            assert_eq!(reader.command_position(), 16);
-        }
-        assert_eq!(index.offset(0), offsets[0]);
-        assert_eq!(index.offset(1), offsets[1]);
-        reader.seek_command(offsets[1]).unwrap();
-        assert_eq!(index.before(&mut reader, 4000).unwrap(), 1..2);
-        assert_eq!(reader.command_position(), offsets[1]);
-        assert_eq!(
-            reader.next_header().unwrap().unwrap().id,
-            EDemoCommands::DemFullPacket as u32
-        );
+        assert_eq!(index.before(&mut reader, 2).unwrap(), 0..0);
+        assert_eq!(index.offset(0), first_offset);
+        assert_eq!(reader.command_position(), 16);
+        assert!(index.before(&mut reader, 100).is_err());
+        assert_eq!(reader.command_position(), 16);
+        assert_eq!(index.offset(0), first_offset);
+
+        let mut complete = truncated;
+        complete.resize(complete.len() + 50, 0);
+        let mut reader = SliceReader::new(&complete);
+        reader.seek_command(16).unwrap();
+        assert_eq!(index.before(&mut reader, 100).unwrap(), 0..2);
+        assert_eq!(reader.command_position(), 16);
+        assert_eq!(index.offset(0), first_offset);
+        assert_eq!(index.offset(1), resume);
     }
-
-    let mut offsets = Vec::new();
-    let mut file = vec![0; 16];
-    for (kind, tick, size, compressed) in [
-        (EDemoCommands::DemPacket, 0, 70000, false),
-        (EDemoCommands::DemFullPacket, 2, 1024, true),
-        (EDemoCommands::DemFullPacket, 3842, 1, false),
-        (EDemoCommands::DemStop, 4000, 0, false),
-        (EDemoCommands::DemFullPacket, 5000, 1, false),
-    ] {
-        if kind == EDemoCommands::DemFullPacket {
-            offsets.push(file.len());
-        }
-        write_demo_message_with_compression(&mut file, kind, tick, &vec![7; size], compressed)
-            .unwrap();
-    }
-    check(SliceReader::new(&file), &offsets);
-    check(
-        crate::reader::SeekableReader::new(Cursor::new(file)).unwrap(),
-        &offsets,
-    );
-
-    let mut truncated = vec![0; 16];
-    write_demo_message(&mut truncated, EDemoCommands::DemFullPacket, 2, &[7]).unwrap();
-    let first_offset = 16;
-    let resume = truncated.len();
-    truncated.extend(write_var_u64_to_vec(EDemoCommands::DemFullPacket as u64));
-    truncated.extend(write_var_u64_to_vec(10));
-    truncated.extend(write_var_u64_to_vec(50));
-
-    let mut reader = SliceReader::new(&truncated);
-    reader.seek_command(16).unwrap();
-    let mut index = crate::stream::reader::FullPacketIndex::default();
-    assert_eq!(index.before(&mut reader, 2).unwrap(), 0..0);
-    assert_eq!(index.offset(0), first_offset);
-    assert_eq!(reader.command_position(), 16);
-    assert!(index.before(&mut reader, 100).is_err());
-    assert_eq!(reader.command_position(), 16);
-    assert_eq!(index.offset(0), first_offset);
-
-    let mut complete = truncated;
-    complete.resize(complete.len() + 50, 0);
-    let mut reader = SliceReader::new(&complete);
-    reader.seek_command(16).unwrap();
-    assert_eq!(index.before(&mut reader, 100).unwrap(), 0..2);
-    assert_eq!(reader.command_position(), 16);
-    assert_eq!(index.offset(0), first_offset);
-    assert_eq!(index.offset(1), resume);
 }
 
 #[test]
@@ -1336,50 +1345,54 @@ fn parser_run_to_tick_stops_after_target_tick() {
     assert_eq!(observer.borrow().tick_ends, vec![5]);
 }
 
-#[test]
-fn run_to_tick_processes_every_command_at_the_target_tick() {
-    let first = demo_packet_payload(&[(1, &[1])]);
-    let second = demo_packet_payload(&[(1, &[2, 2])]);
-    let later = demo_packet_payload(&[(1, &[3])]);
-    let replay = replay_with_playback_ticks(
-        20,
-        &[
-            (EDemoCommands::DemSyncTick, 0, sync_payload()),
-            (EDemoCommands::DemPacket, 5, first),
-            (EDemoCommands::DemPacket, 5, second),
-            (EDemoCommands::DemPacket, 10, later),
-        ],
-    );
-    let mut parser = Parser::from_reader(Cursor::new(&replay)).unwrap();
-    let observer = parser.register_observer::<DemoLifecycleObserver>();
+mod tick_boundary {
+    use super::*;
 
-    parser.run_to_tick(5).unwrap();
-    let position = parser.replay_position();
-    {
-        let observer = observer.borrow();
-        assert_eq!(observer.tick_starts, vec![5]);
-        assert_eq!(observer.tick_ends, vec![5]);
-        let packets: Vec<_> = observer
-            .demo_commands
-            .iter()
-            .filter(|(kind, _, _)| *kind == EDemoCommands::DemPacket)
-            .map(|(_, _, len)| *len)
-            .collect();
-        assert_eq!(packets.len(), 2);
+    #[test]
+    fn run_to_tick_processes_every_command_at_the_target_tick() {
+        let first = demo_packet_payload(&[(1, &[1])]);
+        let second = demo_packet_payload(&[(1, &[2, 2])]);
+        let later = demo_packet_payload(&[(1, &[3])]);
+        let replay = replay_with_playback_ticks(
+            20,
+            &[
+                (EDemoCommands::DemSyncTick, 0, sync_payload()),
+                (EDemoCommands::DemPacket, 5, first),
+                (EDemoCommands::DemPacket, 5, second),
+                (EDemoCommands::DemPacket, 10, later),
+            ],
+        );
+        let mut parser = Parser::from_reader(Cursor::new(&replay)).unwrap();
+        let observer = parser.register_observer::<DemoLifecycleObserver>();
+
+        parser.run_to_tick(5).unwrap();
+        let position = parser.replay_position();
+        {
+            let observer = observer.borrow();
+            assert_eq!(observer.tick_starts, vec![5]);
+            assert_eq!(observer.tick_ends, vec![5]);
+            let packets: Vec<_> = observer
+                .demo_commands
+                .iter()
+                .filter(|(kind, _, _)| *kind == EDemoCommands::DemPacket)
+                .map(|(_, _, len)| *len)
+                .collect();
+            assert_eq!(packets.len(), 2);
+        }
+
+        parser.run_to_tick(10).unwrap();
+        assert_eq!(observer.borrow().tick_ends, vec![5, 10]);
+
+        let mut jumped = Parser::from_reader(Cursor::new(&replay)).unwrap();
+        let silent = jumped.register_observer::<DemoLifecycleObserver>();
+        jumped.jump_to_tick(5).unwrap();
+        assert!(silent.borrow().tick_starts.is_empty());
+        assert!(silent.borrow().tick_ends.is_empty());
+        assert_eq!(jumped.replay_position(), position);
+
+        jumped.run_to_tick(10).unwrap();
+        assert_eq!(silent.borrow().tick_ends, vec![10]);
     }
-
-    parser.run_to_tick(10).unwrap();
-    assert_eq!(observer.borrow().tick_ends, vec![5, 10]);
-
-    let mut jumped = Parser::from_reader(Cursor::new(&replay)).unwrap();
-    let silent = jumped.register_observer::<DemoLifecycleObserver>();
-    jumped.jump_to_tick(5).unwrap();
-    assert!(silent.borrow().tick_starts.is_empty());
-    assert!(silent.borrow().tick_ends.is_empty());
-    assert_eq!(jumped.replay_position(), position);
-
-    jumped.run_to_tick(10).unwrap();
-    assert_eq!(silent.borrow().tick_ends, vec![10]);
 }
 
 #[derive(Default)]
@@ -2760,35 +2773,37 @@ fn field_decoder_distinguishes_container_and_element_paths() {
     ));
 }
 
-#[test]
-fn property_lookup_keeps_the_canonical_field_name() {
-    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
-    use std::rc::Rc;
+mod field_names {
+    #[test]
+    fn property_lookup_keeps_the_canonical_field_name() {
+        use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
+        use std::rc::Rc;
 
-    let mut serializer = Serializer::default();
-    serializer.fields.push(Rc::new(Field {
-        var_name: "x".into(),
-        send_node: Some(Rc::from("node")),
-        field_type: Rc::new(FieldType::new("uint32")),
-        model: FieldModel::Value,
-        decoder: FieldDecoder::Boolean,
-    }));
+        let mut serializer = Serializer::default();
+        serializer.fields.push(Rc::new(Field {
+            var_name: "x".into(),
+            send_node: Some(Rc::from("node")),
+            field_type: Rc::new(FieldType::new("uint32")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
 
-    let path = serializer.get_path("node.x").unwrap();
-    assert_eq!(serializer.get_name(&path).as_ref(), "node.x");
-    assert_eq!(serializer.get_path("x").unwrap(), path);
-    assert_eq!(serializer.get_name(&path).as_ref(), "node.x");
+        let path = serializer.get_path("node.x").unwrap();
+        assert_eq!(serializer.get_name(&path).as_ref(), "node.x");
+        assert_eq!(serializer.get_path("x").unwrap(), path);
+        assert_eq!(serializer.get_name(&path).as_ref(), "node.x");
 
-    let mut alias_first = Serializer::default();
-    alias_first.fields.push(Rc::new(Field {
-        var_name: "x".into(),
-        send_node: Some(Rc::from("node")),
-        field_type: Rc::new(FieldType::new("uint32")),
-        model: FieldModel::Value,
-        decoder: FieldDecoder::Boolean,
-    }));
-    let path = alias_first.get_path("x").unwrap();
-    assert_eq!(alias_first.get_name(&path).as_ref(), "node.x");
+        let mut alias_first = Serializer::default();
+        alias_first.fields.push(Rc::new(Field {
+            var_name: "x".into(),
+            send_node: Some(Rc::from("node")),
+            field_type: Rc::new(FieldType::new("uint32")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+        let path = alias_first.get_path("x").unwrap();
+        assert_eq!(alias_first.get_name(&path).as_ref(), "node.x");
+    }
 }
 
 #[cfg(feature = "entity-field-updates")]
