@@ -373,7 +373,8 @@ fn align(
             .iter()
             .any(|c| c.id == EDemoCommands::DemFullPacket as u32)
     {
-        let tick = commands[command - 1].tick;
+        // A jump consumes the entire tick, including any later commands at that tick.
+        let tick = commands[command].tick.saturating_sub(1);
         if tick > 0 {
             parser
                 .jump_to_tick(tick as u32)
