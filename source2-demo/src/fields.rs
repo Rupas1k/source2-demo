@@ -88,13 +88,56 @@ pub const fn compile<const N: usize>(path: &'static str, indices: usize) -> [Seg
 ///
 /// With `entity-field-selection`, pass the type to `#[track_fields(MyFields)]`.
 /// The selection is static. Constructing handles is independent of selection.
-pub trait FieldSet {
+pub trait FieldSet: Sized {
     /// Property paths, including any wildcard indices, in declaration order.
     const PATHS: &'static [&'static str];
 
     /// Compiled paths used to select fields when a class is loaded.
     #[doc(hidden)]
     const COMPILED: &'static [&'static [Segment<'static>]];
+
+    /// Resolve this field set for one class and replay.
+    fn new(class: &crate::Class) -> Self;
+}
+
+/// Resolved [`FieldSet`] readers, one per class id.
+///
+/// A reader is valid for one class and one replay. Keep one cache on the
+/// observer for each field set. [`ClassFields::get`] takes `&self`, so a
+/// callback that only has a shared borrow can use it.
+#[derive(Clone)]
+pub struct ClassFields<T> {
+    slots: std::cell::RefCell<Vec<Option<T>>>,
+}
+
+impl<T> Default for ClassFields<T> {
+    fn default() -> Self {
+        Self {
+            slots: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl<T: FieldSet> ClassFields<T> {
+    /// Return the reader for `class`, resolving it the first time this class appears.
+    ///
+    /// Calling `get` again on this cache while the returned guard is still held panics.
+    #[inline]
+    pub fn get(&self, class: &crate::Class) -> std::cell::Ref<'_, T> {
+        let id = class.id() as usize;
+        if self.slots.borrow().get(id).and_then(Option::as_ref).is_none() {
+            let mut slots = self.slots.borrow_mut();
+            if id >= slots.len() {
+                slots.resize_with(id + 1, || None);
+            }
+            if slots[id].is_none() {
+                slots[id] = Some(T::new(class));
+            }
+        }
+        std::cell::Ref::map(self.slots.borrow(), |slots| {
+            slots[id].as_ref().expect("class field reader")
+        })
+    }
 }
 
 #[doc(hidden)]
@@ -129,7 +172,7 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// }
 /// ```
 ///
-/// Construct once per class per replay and reuse across ticks. The generated
+/// Store the readers in [`ClassFields`](crate::ClassFields) so each class is resolved once per replay. The generated
 /// type, constructor and accessors share the declared visibility. Handles
 /// read current values. Missing properties, untracked
 /// values, mismatched classes or replay schemas, absent indices and failed
@@ -178,14 +221,18 @@ macro_rules! fields {
             const PATHS: &'static [&'static str] = &[$($path),+];
             const COMPILED: &'static [&'static [$crate::__paths::Segment<'static>]] =
                 &[$($crate::fields!(@parts $path $($(, $index)+)?)),+];
+
+            fn new(class: &$crate::Class) -> Self {
+                Self {
+                    $($key: $crate::fields!(@resolve class, $path $($(, $index)+)?),)+
+                }
+            }
         }
 
         impl $name {
             /// Resolve the declared fields for this class and replay.
             $vis fn new(class: &$crate::Class) -> Self {
-                Self {
-                    $($key: $crate::fields!(@resolve class, $path $($(, $index)+)?),)+
-                }
+                <Self as $crate::FieldSet>::new(class)
             }
 
             $(
