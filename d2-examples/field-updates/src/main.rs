@@ -5,7 +5,10 @@ use std::io::BufReader;
 struct HeroHealth;
 
 #[observer]
-#[track_field(class = starts_with("CDOTA_Unit_Hero_"), field = "m_lifeState")]
+#[track_field(
+    class = starts_with("CDOTA_Unit_Hero_"),
+    field = "m_lifeState"
+)]
 impl HeroHealth {
     // Capture only updates to living heroes. This reads the state before the batch.
     #[should_capture_entity_fields]
@@ -14,7 +17,10 @@ impl HeroHealth {
     }
 
     // The callback adds health to the selection automatically.
-    #[on_field_update(class = starts_with("CDOTA_Unit_Hero_"), field = ends_with("m_iHealth"))]
+    #[on_field_update(
+        class = starts_with("CDOTA_Unit_Hero_"),
+        field = ends_with("m_iHealth")
+    )]
     fn health(
         &mut self,
         ctx: &Context,

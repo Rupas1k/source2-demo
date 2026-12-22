@@ -74,7 +74,10 @@ impl Default for Wards {
 
 #[allow(unused_variables)]
 #[observer]
-#[track_field(class = starts_with("CDOTA_NPC_Observer_Ward"), field = "m_lifeState")]
+#[track_field(
+    class = starts_with("CDOTA_NPC_Observer_Ward"),
+    field = "m_lifeState"
+)]
 #[uses_combat_log]
 impl Wards {
     #[on_tick_end]
