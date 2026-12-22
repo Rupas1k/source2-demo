@@ -354,14 +354,61 @@ impl App {
 }
 
 #[observer]
-#[track_field(field = any("m_pGameRules", "m_vecDataTeam", "m_vecPlayerData", "m_vecPlayerTeamData"))]
-#[track_field(field = any("m_nPlayerID", "m_iPlayerID", "m_iPlayerOwnerID", "m_hOwnerEntity", "m_iHeroFacetKey"))]
-#[track_field(field = any("m_hItems", "m_hAbilities", "m_vecAbilities", "m_iLevel", "m_pEntity"))]
-#[track_field(field = any("m_iCurrentCharges", "m_iSecondaryCharges", "m_iAccountID", "m_iItemDefinitionIndex"))]
-#[track_field(field = any("m_bIsNeutralActiveDrop", "m_bIsNeutralPassiveDrop", "m_nNeutralDropTeam"))]
 #[track_field(
-    class = any(starts_with("CDOTA_Unit_Hero_"), starts_with("CDOTA_NPC_Observer_Ward")),
+    class = "CDOTA_PlayerResource",
+    field = any("m_vecPlayerData", "m_vecPlayerTeamData")
+)]
+#[track_field(
+    class = any("CDOTA_DataRadiant", "CDOTA_DataDire"),
+    field = "m_vecDataTeam"
+)]
+#[track_field(field = any(
+    "m_nPlayerID",
+    "m_iPlayerID",
+    "m_iPlayerOwnerID"
+))]
+#[track_field(
+    class = starts_with("CDOTA_Unit_Hero_"),
+    field = any(
+        "m_hItems",
+        "m_hAbilities",
+        "m_vecAbilities",
+        "m_iHeroFacetKey"
+    )
+)]
+#[track_field(
+    class = any(
+        starts_with("CDOTA_Unit_Hero_"),
+        starts_with("CDOTA_NPC_Observer_Ward")
+    ),
     field = any("CBodyComponent", "m_lifeState")
+)]
+#[track_field(
+    class = starts_with("CDOTA_NPC_Observer_Ward"),
+    field = "m_hOwnerEntity"
+)]
+#[track_field(
+    class = "CDOTAWearableItem",
+    field = any("m_iAccountID", "m_iItemDefinitionIndex")
+)]
+#[track_field(
+    class = any("CDOTABaseAbility", starts_with("CDOTA_Ability")),
+    field = any("m_pEntity", "m_iLevel")
+)]
+#[track_field(
+    class = any(
+        "CDOTA_Item",
+        "CDOTAItem",
+        starts_with("CDOTA_Item_")
+    ),
+    field = any(
+        "m_pEntity",
+        "m_iCurrentCharges",
+        "m_iSecondaryCharges",
+        "m_bIsNeutralActiveDrop",
+        "m_bIsNeutralPassiveDrop",
+        "m_nNeutralDropTeam"
+    )
 )]
 #[uses_combat_log]
 impl App {
