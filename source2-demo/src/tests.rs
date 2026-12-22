@@ -954,7 +954,6 @@ fn string_table_updates_seed_key_history_once_and_reuse_it() {
             table_id: Some(0),
             num_changed_entries: Some(1),
             string_data: Some(data),
-            ..Default::default()
         };
         assert!(!writer
             .rewrite_update_string_table_entries(0, &mut msg)
@@ -3618,9 +3617,9 @@ mod field_rewrite {
             .classes
             .classes_vec
             .push(class.clone());
-        for index in 0..5 {
-            writer.parser.context.entities.entities_vec[index] =
-                Entity::new(index as u32, 1, class.clone(), Default::default());
+        let entities = &mut writer.parser.context.entities.entities_vec;
+        for (index, entity) in entities[..5].iter_mut().enumerate() {
+            *entity = Entity::new(index as u32, 1, class.clone(), Default::default());
         }
         writer.add_rewriter(Resize);
         let packet = CSvcMsgPacketEntities {

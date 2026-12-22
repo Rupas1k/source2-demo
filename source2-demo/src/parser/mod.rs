@@ -450,7 +450,6 @@ where
     }
 
     fn read_prologue(&mut self) -> Result<(), ParserError> {
-
         let mut message = OuterMessage::default();
         while self.reader.read_next_into(&mut message)? {
             if self.prologue_completed
