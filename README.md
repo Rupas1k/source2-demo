@@ -224,7 +224,8 @@ The crate supports the following cargo features:
 - **`dota`** - Enable Dota 2 replay parsing (includes Dota 2 protobufs)
 - **`deadlock`** - Enable Deadlock replay parsing (includes Citadel protobufs)
 - **`cs2`** - Enable Counter-Strike 2 replay parsing (includes CS2 protobufs)
-- **`entity-field-updates`** - Enable observer callbacks for entity field writes
+- **`entity-field-selection`** - Limit decoded entity state with `#[track_field]`
+- **`entity-field-updates`** - Receive field-write callbacks through `#[on_field_update]`
 - **`reflection`** - Look up protobuf message and field descriptors at runtime
 - **`mimalloc`** (default) - Use mimalloc as the global allocator for improved performance
 

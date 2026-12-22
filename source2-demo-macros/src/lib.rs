@@ -388,6 +388,17 @@ fn marker(attr: TokenStream, mut item: TokenStream) -> TokenStream {
 /// }
 /// ```
 ///
+/// # Field tracking and callbacks
+///
+/// These attributes have different jobs. Field selection matches top-level
+/// fields and keeps each matched field's whole subtree. One entity observer
+/// with no field filter turns selective tracking off for the shared entity state.
+///
+/// - `#[track_field]` chooses which entity state is retained.
+/// - `#[on_field_update]` chooses which field writes invoke a callback.
+/// - `#[should_capture_entity_fields]` chooses whether updates are captured for
+///   one entity.
+///
 /// # Interest Flags
 ///
 /// The macro automatically determines which interest flags to set based on which
@@ -421,9 +432,10 @@ pub fn observer(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   `#[rewrite_svc_create_string_table]`, and
 ///   `#[rewrite_svc_update_string_table]` target string-table data at different
 ///   levels of decoding.
-/// - `#[rewrite_field]` and `#[replace_entity_field]` replace decoded entity
-///   field values, while `#[should_rewrite_entity]` filters which entities enter
-///   that path and `#[should_track_entity]` filters which entities retain state.
+/// - `#[should_rewrite_entity]` chooses whether an entity is eligible for
+///   rewriting. `#[rewrite_field]` chooses which of its fields are rewritten.
+///   `#[replace_entity_field]` replaces one decoded value, and
+///   `#[should_track_entity]` filters which entities retain state.
 ///
 /// # Return Values
 ///
