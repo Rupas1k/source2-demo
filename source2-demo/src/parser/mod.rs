@@ -125,6 +125,9 @@ where
 
     pub(crate) prologue_completed: bool,
     pub(crate) skip_deltas: bool,
+    /// The current tick's `on_tick_end` has already run. The next tick start
+    /// must not emit it again.
+    tick_finalized: bool,
     full_packets: FullPacketIndex,
 
     pub(crate) last_tick: u32,
@@ -278,6 +281,7 @@ where
 
             prologue_completed: false,
             skip_deltas: false,
+            tick_finalized: false,
             full_packets: FullPacketIndex::default(),
 
             context: Context::new(replay_info),

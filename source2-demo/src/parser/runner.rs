@@ -47,8 +47,9 @@ pub trait DemoRunner {
 
     /// Processes the replay up to a specific tick.
     ///
-    /// Stops parsing when the specified tick is reached. All observers are
-    /// called for events up to and including the target tick.
+    /// Stops parsing when every command at the specified tick has been
+    /// processed. All observers are called for events up to and including
+    /// that tick. The reader is left at the first command of the next tick.
     ///
     /// # Arguments
     ///
@@ -126,7 +127,7 @@ where
             self.on_tick_start(message.tick)?;
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
         }
-        self.on_tick_end()?;
+        self.finish_tick()?;
 
         Ok(())
     }
@@ -139,13 +140,19 @@ where
         let target_tick = min(target_tick, self.last_tick);
 
         let mut message = OuterMessage::default();
-        while self.reader.read_next_into(&mut message)? {
-            self.on_tick_start(message.tick)?;
-            self.on_demo_command(message.msg_type, message.buf.as_slice())?;
-            if self.context.tick >= target_tick {
-                self.on_tick_end()?;
+        loop {
+            let position = self.reader.command_position();
+            if !self.reader.read_next_into(&mut message)? {
+                self.finish_tick()?;
                 break;
             }
+            if message.tick > target_tick {
+                self.reader.seek_command(position)?;
+                self.finish_tick()?;
+                break;
+            }
+            self.on_tick_start(message.tick)?;
+            self.on_demo_command(message.msg_type, message.buf.as_slice())?;
         }
 
         Ok(())
@@ -162,6 +169,7 @@ where
             self.context.last_full_packet_tick = u32::MAX;
             self.context.tick = u32::MAX;
             self.context.net_tick = u32::MAX;
+            self.tick_finalized = false;
             self.reader.seek_command(16)?;
 
             self.context.entities.entities_vec = vec![Entity::default(); 8192];
@@ -182,6 +190,16 @@ where
 }
 
 impl<R: MessageReader> Parser<'_, R> {
+    /// Emits `on_tick_end` once for the current tick. A tick that was never
+    /// started (`u32::MAX`) and a tick that already ended are left alone.
+    pub(crate) fn finish_tick(&mut self) -> Result<(), ParserError> {
+        if self.tick_finalized || self.context.tick == u32::MAX {
+            return Ok(());
+        }
+        self.tick_finalized = true;
+        self.on_tick_end()
+    }
+
     fn seek_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
         if target_tick == 0 {
             self.context.tick = 0;
@@ -198,6 +216,7 @@ impl<R: MessageReader> Parser<'_, R> {
                 }
                 self.on_demo_command(message.msg_type, message.buf.as_slice())?;
             }
+            self.tick_finalized = true;
             return Ok(());
         }
 
@@ -210,7 +229,12 @@ impl<R: MessageReader> Parser<'_, R> {
             if let Some(index) = packets.next() {
                 self.reader.seek_command(self.full_packets.offset(index))?;
             }
+            let position = self.reader.command_position();
             if !self.reader.read_next_into(&mut message)? {
+                break;
+            }
+            if message.tick > target_tick {
+                self.reader.seek_command(position)?;
                 break;
             }
             self.context.previous_tick = self.context.tick;
@@ -229,11 +253,9 @@ impl<R: MessageReader> Parser<'_, R> {
 
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
             self.skip_deltas = !packets.is_empty();
-            if self.context.tick >= target_tick {
-                break;
-            }
         }
 
+        self.tick_finalized = true;
         Ok(())
     }
 }

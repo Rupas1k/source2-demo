@@ -162,7 +162,7 @@ where
 
     fn on_tick_start(&mut self, msg_tick: u32) -> Result<(), ParserError> {
         if msg_tick > self.context.tick {
-            self.on_tick_end()?;
+            self.finish_tick()?;
         }
 
         self.context.previous_tick = self.context.tick;
@@ -172,6 +172,7 @@ where
             return Ok(());
         }
 
+        self.tick_finalized = false;
         try_observers!(self, TICK_START, on_tick_start(&self.context))?;
         Ok(())
     }

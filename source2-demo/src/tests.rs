@@ -1163,6 +1163,53 @@ fn parser_run_to_tick_stops_after_target_tick() {
 
     assert_eq!(parser.context().tick(), 5);
     assert_eq!(observer.borrow().tick_starts, vec![5]);
+    assert_eq!(observer.borrow().tick_ends, vec![5]);
+}
+
+#[test]
+fn run_to_tick_processes_every_command_at_the_target_tick() {
+    let first = demo_packet_payload(&[(1, &[1])]);
+    let second = demo_packet_payload(&[(1, &[2, 2])]);
+    let later = demo_packet_payload(&[(1, &[3])]);
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemPacket, 5, first),
+            (EDemoCommands::DemPacket, 5, second),
+            (EDemoCommands::DemPacket, 10, later),
+        ],
+    );
+    let mut parser = Parser::from_reader(Cursor::new(&replay)).unwrap();
+    let observer = parser.register_observer::<DemoLifecycleObserver>();
+
+    parser.run_to_tick(5).unwrap();
+    let position = parser.replay_position();
+    {
+        let observer = observer.borrow();
+        assert_eq!(observer.tick_starts, vec![5]);
+        assert_eq!(observer.tick_ends, vec![5]);
+        let packets: Vec<_> = observer
+            .demo_commands
+            .iter()
+            .filter(|(kind, _, _)| *kind == EDemoCommands::DemPacket)
+            .map(|(_, _, len)| *len)
+            .collect();
+        assert_eq!(packets.len(), 2);
+    }
+
+    parser.run_to_tick(10).unwrap();
+    assert_eq!(observer.borrow().tick_ends, vec![5, 10]);
+
+    let mut jumped = Parser::from_reader(Cursor::new(&replay)).unwrap();
+    let silent = jumped.register_observer::<DemoLifecycleObserver>();
+    jumped.jump_to_tick(5).unwrap();
+    assert!(silent.borrow().tick_starts.is_empty());
+    assert!(silent.borrow().tick_ends.is_empty());
+    assert_eq!(jumped.replay_position(), position);
+
+    jumped.run_to_tick(10).unwrap();
+    assert_eq!(silent.borrow().tick_ends, vec![10]);
 }
 
 #[derive(Default)]
