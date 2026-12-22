@@ -4073,6 +4073,43 @@ fn observers_share_selected_fields_unless_one_needs_full_state() {
 
 #[cfg(feature = "entity-field-selection")]
 #[test]
+fn single_field_selection_preserves_the_next_payload() {
+    use crate::entity::field::FieldState;
+
+    struct Selected;
+    #[observer]
+    #[crate::track_field(class = "CTest", field = "first")]
+    #[crate::track_field(class = "COther", field = "last")]
+    impl Selected {}
+
+    let replay = minimal_replay();
+    let mut parser = crate::Parser::from_slice(&replay).unwrap();
+    parser.add_observer(Selected);
+    load_selection_classes(&mut parser);
+
+    for class in &parser.context.classes.classes_vec {
+        let mut state = FieldState::default();
+        let mut writes = 0;
+        // PlusOne, Finish, true, then four bits belonging to the next payload.
+        let mut reader = SliceReader::new(&[0b1010_1010]);
+        parser
+            .field_reader
+            .read_fields_with(&mut reader, class, &mut state, Some(4), |_, _, _| {
+                writes += 1
+            });
+        assert_eq!(reader.read_bits(4), 0b1010);
+        let first = class.serializer.get_path("first").unwrap();
+        let retained = class.name() == "CTest";
+        assert_eq!(writes, usize::from(retained));
+        assert_eq!(
+            state.get_value(&first),
+            retained.then_some(&FieldValue::Boolean(true))
+        );
+    }
+}
+
+#[cfg(feature = "entity-field-selection")]
+#[test]
 fn selected_fields_preserve_alignment_and_capture_only_selected_writes() {
     use crate::entity::field::FieldState;
     let replay = minimal_replay();

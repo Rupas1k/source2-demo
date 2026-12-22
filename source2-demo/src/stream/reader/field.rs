@@ -80,7 +80,10 @@ impl FieldReader {
                 let paths = &self.paths_buf[..count];
                 let selected = |fp: &FieldPath| !roots.is_empty() && roots[fp.path[0] as usize];
                 let last = if end.is_some() {
-                    paths.iter().rposition(selected).map_or(0, |i| i + 1)
+                    match paths {
+                        [path] => usize::from(selected(path)),
+                        _ => paths.iter().rposition(selected).map_or(0, |i| i + 1),
+                    }
                 } else {
                     count
                 };
