@@ -1071,7 +1071,10 @@ pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// A literal such as `"m_pGameRules"` selects the root and fields under
 /// `m_pGameRules.`. A short name also matches the field after a send-node
 /// prefix. Use `exact("m_pGameRules")` to match only the full name.
-/// Repeat the attribute to include additional fields.
+/// Use `fields = MyFields` to track all roots used by a `fields!` declaration.
+/// Supply either `field` or `fields` in a single attribute. Repeat the attribute
+/// to include additional fields. A set only controls retention. Construct its
+/// readers separately with `MyFields::new(entity.class())`.
 ///
 /// ```ignore
 /// #[observer]

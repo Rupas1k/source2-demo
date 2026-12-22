@@ -35,6 +35,14 @@ impl FieldFilter {
             return Ok(filter);
         }
         attr.parse_nested_meta(|meta| {
+            if path_is(attr.path(), "track_field") && meta.path.is_ident("fields") {
+                if filter.field.is_some() {
+                    return Err(meta.error("use one field or fields filter per track_field attribute"));
+                }
+                let set: syn::Path = meta.value()?.parse()?;
+                filter.field = Some(quote!(<#set as ::source2_demo::FieldSet>::matches_root(field_name)));
+                return Ok(());
+            }
             let (slot, target) = if path_is(&meta.path, "class") {
                 (&mut filter.class, quote!(_class_name))
             } else if path_is(&meta.path, "field") {

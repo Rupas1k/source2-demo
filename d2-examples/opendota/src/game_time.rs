@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 
 use source2_demo::prelude::*;
 
@@ -29,6 +29,7 @@ impl Singleton {
 #[derive(Default)]
 pub struct GameTime {
     rules: Singleton,
+    fields: std::cell::OnceCell<crate::fields::ClockFields>,
     start_time: Option<f32>,
     observers: Vec<Rc<RefCell<dyn GameTimeObserver + 'static>>>,
 }
@@ -48,25 +49,26 @@ impl GameTime {
             bail!("No CDOTAGamerulesProxy.")
         };
 
-        if let Some(time) = try_property!(game_rules, f32, "m_pGameRules.m_fGameTime") {
+        let clock = self.fields.get_or_init(|| crate::fields::ClockFields::new(game_rules.class()));
+        if let Some(time) = clock.game_time(game_rules) {
             return Ok((time * 30.0).round() as i32);
         }
 
-        let is_paused: bool = property!(game_rules, "m_pGameRules.m_bGamePaused");
+        let is_paused: bool = clock.game_paused(game_rules).context("m_pGameRules.m_bGamePaused")?;
 
         let time_tick: i32 = match is_paused {
-            true => property!(game_rules, "m_pGameRules.m_nPauseStartTick"),
+            true => clock.pause_start_tick(game_rules).context("m_pGameRules.m_nPauseStartTick")?,
             false => ctx.net_tick() as i32,
         };
 
-        let paused_ticks: i32 = property!(game_rules, "m_pGameRules.m_nTotalPausedTicks");
+        let paused_ticks: i32 = clock.total_paused_ticks(game_rules).context("m_pGameRules.m_nTotalPausedTicks")?;
 
         Ok(time_tick - paused_ticks)
     }
 }
 
 #[observer]
-#[track_field(class = "CDOTAGamerulesProxy", field = "m_pGameRules")]
+#[track_field(class = "CDOTAGamerulesProxy", fields = crate::fields::ClockFields)]
 impl GameTime {
     #[on_tick_start]
     fn on_tick_start(&mut self, ctx: &Context) -> ObserverResult {
@@ -78,7 +80,8 @@ impl GameTime {
             return Ok(());
         };
 
-        let start_time: f32 = property!(game_rules, "m_pGameRules.m_flGameStartTime");
+        let clock = self.fields.get_or_init(|| crate::fields::ClockFields::new(game_rules.class()));
+        let start_time: f32 = clock.game_start_time(game_rules).context("m_pGameRules.m_flGameStartTime")?;
 
         if start_time > 0.0 {
             self.start_time = Some(start_time);

@@ -11,6 +11,7 @@ mod display;
 mod entity;
 pub mod error;
 mod event;
+mod fields;
 mod game;
 mod macros;
 pub mod metadata;
@@ -97,7 +98,7 @@ pub mod proto {
 /// [`crate::writer`] instead.
 pub mod prelude {
     pub use crate::entity::field::FieldValue;
-    pub use crate::entity::{Entity, EntityEvents, EntityField, FieldHandle};
+    pub use crate::entity::{Entity, EntityEvents, EntityField, FieldHandle, IndexedFieldHandle};
     pub use crate::error::ParserError;
     pub use crate::event::{EventValue, GameEvent, GameEventList};
     pub use crate::game::Game;
@@ -105,7 +106,7 @@ pub mod prelude {
     pub use crate::metadata::EntityFieldUpdate;
     pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
     pub use crate::string_table::{StringTable, StringTableRow, StringTables};
-    pub use crate::{property, try_property};
+    pub use crate::{fields, property, try_property, FieldSet};
 
     pub use source2_demo_macros::*;
 
@@ -138,6 +139,7 @@ pub mod prelude {
 pub use crate::entity::field::{FieldRewriteResult, FieldValue, IntoFieldValue};
 pub use crate::entity::*;
 pub use crate::event::*;
+pub use crate::fields::FieldSet;
 pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
 pub use crate::string_table::{StringTable, StringTableRow, StringTables};
 pub use source2_demo_macros::*;

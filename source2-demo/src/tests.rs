@@ -50,6 +50,16 @@
 //! }
 //! ```
 
+//!
+//! ```compile_fail
+//! use source2_demo::prelude::*;
+//! fields! { Stats { hp: i32 = "hp" } }
+//! struct Invalid;
+//! #[observer]
+//! #[track_field(fields = Stats, field = "other")]
+//! impl Invalid {}
+//! ```
+
 #![allow(clippy::field_reassign_with_default)]
 
 #[cfg(all(feature = "dota", feature = "deadlock"))]
@@ -2856,6 +2866,70 @@ mod field_names {
     }
 
     #[test]
+    fn declared_fields_read_scalar_and_indexed_values() {
+        use crate::{Class, Entity, FieldSet, FieldValue};
+
+        crate::fields! {
+            /// Test declaration
+            pub(super) Readers {
+                /// A fixed index
+                first: u32 = "items.0001",
+                hp[index]: u32 = "players.*.hp",
+                missing: bool = "absent",
+            }
+        }
+        assert_eq!(Readers::PATHS, &["items.0001", "players.*.hp", "absent"]);
+        let schema = schema();
+        let class = Rc::new(Class::new(1, "Team".into(), schema.clone()));
+        let readers = Readers::new(&class);
+        let mut entity = Entity::new(1, 1, class, Default::default());
+        for (name, value) in [("items.0001", 6), ("players.0002.hp", 42)] {
+            entity.state.set(
+                &schema.get_path(name).unwrap(),
+                FieldValue::Unsigned32(value),
+                false,
+            );
+        }
+        assert_eq!(readers.first(&entity), Some(6));
+        assert_eq!(readers.hp(&entity, 2), Some(42));
+        assert_eq!(readers.hp(&entity, 1), None);
+        assert_eq!(readers.missing(&entity), None);
+    }
+
+    #[test]
+    fn indexed_handles_read_arrays_and_follow_vector_shrinks() {
+        use crate::{Class, Entity, FieldValue};
+
+        let serializer = schema();
+        let class = Rc::new(Class::new(1, "Team".into(), serializer.clone()));
+        let hp = class.indexed_field::<u32>("players.*.hp").unwrap();
+        let items = class.indexed_field::<u32>("items.*").unwrap();
+        for invalid in ["players.0001.hp", "players.*", "players.*.*", "items.*.hp"] {
+            assert!(class.indexed_field::<u32>(invalid).is_err());
+        }
+        assert!(class.field::<u32>("items.*").is_err());
+
+        let mut entity = Entity::new(1, 1, class, Default::default());
+        for (name, value) in [
+            ("players.0000.hp", 90),
+            ("players.0001.hp", 42),
+            ("items.0002", 7),
+        ] {
+            let path = serializer.get_path(name).unwrap();
+            entity
+                .state
+                .set(&path, FieldValue::Unsigned32(value), false);
+        }
+        assert_eq!(entity.get_at(&items, 2), Some(7));
+        assert_eq!(entity.get_at(&hp, 1), Some(42));
+        assert_eq!(entity.get_at(&hp, 65536), None);
+        let length = serializer.get_path("players").unwrap();
+        entity.state.set(&length, FieldValue::Unsigned32(1), true);
+        assert_eq!(entity.get_at(&hp, 1), None);
+        assert_eq!(entity.get_at(&hp, 0), Some(90));
+    }
+
+    #[test]
     fn field_handles_follow_values_and_reject_other_classes_and_replays() {
         use crate::{Class, Entity, FieldValue};
 
@@ -3769,6 +3843,40 @@ fn load_selection_classes(parser: &mut Parser<'_>) {
         });
     }
     parser.dem_class_info(classes).unwrap();
+}
+
+#[cfg(feature = "entity-field-selection")]
+#[test]
+fn field_sets_combine_with_class_and_literal_filters() {
+    mod sets {
+        crate::fields! {
+            pub(super) Players {
+                hp[index]: u32 = "players.*.hp",
+                pos: f32 = "body.x",
+            }
+        }
+    }
+    struct Selected;
+    #[observer]
+    #[crate::track_field(class = starts_with("Team"), fields = sets::Players)]
+    #[crate::track_field(field = "clock")]
+    impl Selected {}
+
+    let class = crate::Class::new(1, "TeamBlue".into(), Default::default());
+    let fields = sets::Players::new(&class);
+    let entity = crate::Entity::new(1, 1, class.into(), Default::default());
+    assert_eq!(fields.hp(&entity, 0), None);
+    assert_eq!(fields.pos(&entity), None);
+
+    let keep = Selected.field_tracking_filter().unwrap();
+    for root in ["players", "node.players", "body", "body.x"] {
+        assert!(keep("TeamBlue", root, true), "{root}");
+        assert!(!keep("Other", root, true));
+    }
+    for root in ["player", "playersExtra", "body.xy", "x"] {
+        assert!(!keep("TeamBlue", root, false), "{root}");
+    }
+    assert!(keep("Other", "clock", false));
 }
 
 #[cfg(feature = "entity-field-selection")]

@@ -18,6 +18,13 @@ pub struct FieldHandle<T> {
     marker: PhantomData<fn() -> T>,
 }
 
+/// A class-specific property with one array or vector index supplied at read time.
+#[derive(Clone, Debug)]
+pub struct IndexedFieldHandle<T> {
+    pub(super) field: FieldHandle<T>,
+    pub(super) slot: usize,
+}
+
 /// Container for all entity classes in a replay.
 ///
 /// Classes define the types of entities that exist in the game. Each entity
@@ -251,6 +258,21 @@ impl Class {
         self.id
     }
 
+    /// Resolve a property with one wildcard index for [`Entity::get_at`](crate::Entity::get_at).
+    ///
+    /// For example, use `m_hItems.*` or `m_vecPlayerTeamData.*.m_iKills`.
+    /// Reuse the handle within this class and replay.
+    pub fn indexed_field<T>(&self, name: &str) -> Result<IndexedFieldHandle<T>, SerializerError> {
+        let (path, slot) = self
+            .serializer
+            .indexed_path(name)
+            .ok_or_else(|| SerializerError::NoFieldPath(name.to_owned()))?;
+        Ok(IndexedFieldHandle {
+            field: self.handle(path),
+            slot,
+        })
+    }
+
     /// Resolve a property name once for use with [`Entity::get`](crate::Entity::get).
     ///
     /// Resolution checks the path against the class schema. The conversion to
@@ -271,12 +293,16 @@ impl Class {
     /// # }
     /// ```
     pub fn field<T>(&self, name: &str) -> Result<FieldHandle<T>, SerializerError> {
-        Ok(FieldHandle {
+        Ok(self.handle(self.serializer.get_path(name)?))
+    }
+
+    fn handle<T>(&self, path: FieldPath) -> FieldHandle<T> {
+        FieldHandle {
             class_id: self.id,
             serializer: Rc::downgrade(&self.serializer),
-            path: self.serializer.get_path(name)?,
+            path,
             marker: PhantomData,
-        })
+        }
     }
 
     /// Root-field mask for selective parsing. An empty mask keeps no fields.

@@ -1,12 +1,12 @@
 // https://github.com/odota/parser/blob/master/src/main/java/opendota/Parse.java
 // Raw-event behavior checked against upstream ace1163 (2026-12-16).
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::io::{BufReader, BufWriter, Write};
 use std::rc::Rc;
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 
@@ -14,9 +14,11 @@ use source2_demo::prelude::*;
 use source2_demo::proto::*;
 
 mod combat_log;
+mod fields;
 mod game_time;
 mod wards;
 
+use crate::fields::*;
 use crate::game_time::*;
 use crate::wards::*;
 
@@ -165,24 +167,12 @@ fn assist_slots(players: &[i32], assists: &[i32]) -> Option<Vec<i32>> {
     (!slots.is_empty()).then_some(slots)
 }
 
+#[derive(Default)]
 struct PlayerCounters {
-    names: [String; 3],
     last: [Option<i32>; 3],
 }
 
 impl PlayerCounters {
-    fn new(index: i32) -> Self {
-        Self {
-            names: COUNTERS.map(|(field, _)| format!("m_vecPlayerTeamData.{index:04}.{field}")),
-            last: [None; 3],
-        }
-    }
-
-    fn increases(&mut self, resource: &Entity) -> [Option<i32>; 3] {
-        let values = std::array::from_fn(|i| resource.get_property(&self.names[i]).ok()?.try_into().ok());
-        self.record(values)
-    }
-
     fn record(&mut self, values: [Option<i32>; 3]) -> [Option<i32>; 3] {
         std::array::from_fn(|i| {
             let value = values[i]?;
@@ -206,6 +196,17 @@ struct App {
     valid_indices: [i32; 10],
     init: bool,
     counters: Vec<PlayerCounters>,
+    counter_fields: [Option<IndexedFieldHandle<i32>>; 3],
+    player_fields: OnceCell<PlayerFields>,
+    team_fields: HashMap<i32, TeamFields>,
+    positions: HashMap<i32, PositionFields>,
+    draft_fields: OnceCell<DraftFields>,
+    clock_fields: OnceCell<ClockFields>,
+    equipment: HashMap<i32, EquipmentFields>,
+    owners: HashMap<i32, OwnerFields>,
+    drops: HashMap<i32, DropFields>,
+    wards: HashMap<i32, WardFields>,
+    hero_fields: HashMap<i32, HeroFields>,
     start_time: f32,
     name_to_slot: HashMap<String, i32>,
     abilities_tracking: HashMap<String, HashMap<String, u32>>,
@@ -273,12 +274,13 @@ impl App {
         vec.filter(|v| v.is_finite()).map(|v| (cell as f32 * 128.0 + v) / 128.0)
     }
 
-    fn get_player_slot(&self, e: &Entity) -> Result<i32> {
-        let player_slot: i32 = if let Some(x) = try_property!(e, "m_nPlayerID") {
+    fn get_player_slot(&mut self, e: &Entity) -> Result<i32> {
+        let owner = self.owners.entry(e.class().id()).or_insert_with(|| OwnerFields::new(e.class()));
+        let player_slot: i32 = if let Some(x) = owner.player_id(e) {
             x
-        } else if let Some(x) = try_property!(e, "m_iPlayerID") {
+        } else if let Some(x) = owner.legacy_player_id(e) {
             x
-        } else if let Some(x) = try_property!(e, "m_iPlayerOwnerID") {
+        } else if let Some(x) = owner.player_owner_id(e) {
             x
         } else {
             bail!("No player ID found.");
@@ -286,21 +288,24 @@ impl App {
         Ok(player_slot >> 1)
     }
 
-    fn get_hero_item(&self, ctx: &Context, hero: &Entity, idx: u8) -> Result<Item> {
+    fn get_hero_item(equipment: &mut HashMap<i32, EquipmentFields>, ctx: &Context, hero: &Entity, idx: u8, item_handle: usize) -> Result<Item> {
         let entity_names = ctx.string_tables().get_by_name("EntityNames")?;
-        let item_handle: usize = property!(hero, "m_hItems.{idx:04}");
 
         if item_handle == 0xFFFFFF {
             bail!("{} slot is empty for {}", idx, hero.class().name())
         }
 
         let item_entity = ctx.entities().get_by_handle(item_handle)?;
-        let item_name_idx: usize = try_property!(item_entity, "m_pEntity.m_nameStringTableIndex")
-            .or_else(|| try_property!(item_entity, "m_pEntity.m_nameStringableIndex"))
+        let equipment = equipment
+            .entry(item_entity.class().id())
+            .or_insert_with(|| EquipmentFields::new(item_entity.class()));
+        let item_name_idx: usize = equipment
+            .name_string_table_index(item_entity)
+            .or_else(|| equipment.name_stringable_index(item_entity))
             .ok_or_else(|| anyhow::anyhow!("No item name string table index for {}", item_entity.class().name()))?;
         let item_name = entity_names.get_row(item_name_idx)?.key();
-        let num_charges = property!(item_entity, u32, "m_iCurrentCharges");
-        let num_secondary_charges = property!(item_entity, u32, "m_iSecondaryCharges");
+        let num_charges = equipment.current_charges(item_entity).context("m_iCurrentCharges")?;
+        let num_secondary_charges = equipment.secondary_charges(item_entity).context("m_iSecondaryCharges")?;
 
         Ok(Item {
             id: item_name.into(),
@@ -311,104 +316,69 @@ impl App {
     }
 
     fn get_hero_inventory(&mut self, ctx: &Context, hero: &Entity) -> Vec<Item> {
-        let mut inventory: Vec<Item> = vec![];
-        for i in 0..8 {
-            if let Ok(item) = self.get_hero_item(ctx, hero, i) {
-                inventory.push(item)
-            }
-        }
-        inventory
+        let fields = self.hero_fields.entry(hero.class().id()).or_insert_with(|| HeroFields::new(hero.class()));
+        (0..8)
+            .filter_map(|i| {
+                let handle = fields.items(hero, i)?;
+                Self::get_hero_item(&mut self.equipment, ctx, hero, i as u8, handle).ok()
+            })
+            .collect()
     }
 
-    fn get_hero_abilities(&self, ctx: &Context, hero: &Entity) -> Vec<Ability> {
-        let mut abilities: Vec<Ability> = vec![];
-        for i in 0..32 {
-            if let Ok(ability) = self.get_hero_ability(ctx, hero, i) {
-                abilities.push(ability)
-            }
-        }
-        abilities
+    fn get_hero_abilities(&mut self, ctx: &Context, hero: &Entity) -> Vec<Ability> {
+        let fields = self.hero_fields.entry(hero.class().id()).or_insert_with(|| HeroFields::new(hero.class()));
+        (0..32)
+            .filter_map(|i| {
+                let handle = fields.abilities(hero, i).or_else(|| fields.legacy_abilities(hero, i))?;
+                Self::get_hero_ability(&mut self.equipment, ctx, hero, i, handle).ok()
+            })
+            .collect()
     }
 
-    fn get_hero_ability(&self, ctx: &Context, hero: &Entity, idx: i32) -> Result<Ability> {
+    fn get_hero_ability(
+        equipment: &mut HashMap<i32, EquipmentFields>,
+        ctx: &Context,
+        hero: &Entity,
+        idx: usize,
+        ability_handle: usize,
+    ) -> Result<Ability> {
         let entity_names = ctx.string_tables().get_by_name("EntityNames")?;
-        let ability_handle: usize = try_property!(hero, "m_hAbilities.{idx:04}")
-            .or_else(|| try_property!(hero, "m_vecAbilities.{idx:04}"))
-            .unwrap_or(0xFFFFFF);
-
         if ability_handle == 0xFFFFFF {
             bail!("{} ability doesn't exist for {}", idx, hero.class().name());
         }
 
         let ability_entity = ctx.entities().get_by_handle(ability_handle)?;
-        let ability_name_idx: usize = try_property!(ability_entity, "m_pEntity.m_nameStringTableIndex")
-            .or_else(|| try_property!(ability_entity, "m_pEntity.m_nameStringableIndex"))
+        let equipment = equipment
+            .entry(ability_entity.class().id())
+            .or_insert_with(|| EquipmentFields::new(ability_entity.class()));
+        let ability_name_idx: usize = equipment
+            .name_string_table_index(ability_entity)
+            .or_else(|| equipment.name_stringable_index(ability_entity))
             .ok_or_else(|| anyhow::anyhow!("No ability name string table index for {}", ability_entity.class().name()))?;
         let ability_name = entity_names.get_row(ability_name_idx)?.key();
 
         Ok(Ability {
             id: ability_name.into(),
-            level: property!(ability_entity, "m_iLevel"),
+            level: equipment.level(ability_entity).context("m_iLevel")?,
         })
     }
 }
 
 #[observer]
+#[track_field(class = "CDOTA_PlayerResource", fields = PlayerFields)]
+#[track_field(class = any("CDOTA_DataRadiant", "CDOTA_DataDire"), fields = TeamFields)]
+#[track_field(class = "CDOTAGamerulesProxy", fields = DraftFields)]
+#[track_field(fields = OwnerFields)]
+#[track_field(class = starts_with("CDOTA_Unit_Hero_"), fields = HeroFields)]
+#[track_field(class = starts_with("CDOTA_Unit_Hero_"), fields = PositionFields)]
+#[track_field(class = starts_with("CDOTA_NPC_Observer_Ward"), fields = WardFields)]
 #[track_field(
-    class = "CDOTA_PlayerResource",
-    field = any("m_vecPlayerData", "m_vecPlayerTeamData")
+    class = any("CDOTABaseAbility", starts_with("CDOTA_Ability"), "CDOTA_Item", "CDOTAItem", starts_with("CDOTA_Item_")),
+    fields = EquipmentFields
 )]
 #[track_field(
-    class = any("CDOTA_DataRadiant", "CDOTA_DataDire"),
-    field = "m_vecDataTeam"
-)]
-#[track_field(field = any(
-    "m_nPlayerID",
-    "m_iPlayerID",
-    "m_iPlayerOwnerID"
-))]
-#[track_field(
-    class = starts_with("CDOTA_Unit_Hero_"),
-    field = any(
-        "m_hItems",
-        "m_hAbilities",
-        "m_vecAbilities",
-        "m_iHeroFacetKey"
-    )
-)]
-#[track_field(
-    class = any(
-        starts_with("CDOTA_Unit_Hero_"),
-        starts_with("CDOTA_NPC_Observer_Ward")
-    ),
-    field = any("CBodyComponent", "m_lifeState")
-)]
-#[track_field(
-    class = starts_with("CDOTA_NPC_Observer_Ward"),
-    field = "m_hOwnerEntity"
-)]
-#[track_field(
-    class = "CDOTAWearableItem",
-    field = any("m_iAccountID", "m_iItemDefinitionIndex")
-)]
-#[track_field(
-    class = any("CDOTABaseAbility", starts_with("CDOTA_Ability")),
-    field = any("m_pEntity", "m_iLevel")
-)]
-#[track_field(
-    class = any(
-        "CDOTA_Item",
-        "CDOTAItem",
-        starts_with("CDOTA_Item_")
-    ),
-    field = any(
-        "m_pEntity",
-        "m_iCurrentCharges",
-        "m_iSecondaryCharges",
-        "m_bIsNeutralActiveDrop",
-        "m_bIsNeutralPassiveDrop",
-        "m_nNeutralDropTeam"
-    )
+    class = any("CDOTAWearableItem", "CDOTA_Item", "CDOTAItem", starts_with("CDOTA_Item_")),
+    fields = DropFields
 )]
 #[uses_combat_log]
 impl App {
@@ -476,7 +446,9 @@ impl App {
             return Ok(());
         };
         for slot in 0..self.counters.len() {
-            let increases = self.counters[slot].increases(resource);
+            let index = self.valid_indices[slot] as usize;
+            let values = self.counter_fields.each_ref().map(|field| resource.get_at(field.as_ref()?, index));
+            let increases = self.counters[slot].record(values);
             for ((_, kind), increase) in COUNTERS.into_iter().zip(increases) {
                 if let Some(value) = increase {
                     let mut entry = Entry::new(self.time as f32);
@@ -498,10 +470,11 @@ impl App {
         };
         self.update_time(ctx);
 
-        let draft_stage: i32 = property!(grp, "m_pGameRules.m_nGameState");
+        let draft = self.draft_fields.get_or_init(|| DraftFields::new(grp.class()));
+        let draft_stage: i32 = draft.game_state(grp).context("m_pGameRules.m_nGameState")?;
         if draft_stage == 2 {
             if !self.is_draft_start_time_processed {
-                let x: u64 = property!(grp, "m_pGameRules.m_iPlayerIDsInControl");
+                let x: u64 = draft.player_ids_in_control(grp).context("m_pGameRules.m_iPlayerIDsInControl")?;
                 if x != 0 {
                     let mut entry = Entry::new(self.time(ctx)?);
                     entry.r#type = "draft_start".to_string().into();
@@ -510,45 +483,25 @@ impl App {
                 }
             }
 
-            let mut draft_heroes: [i32; 24] = [0; 24];
-            draft_heroes[0] = property!(grp, "m_pGameRules.m_BannedHeroes.0000");
-            draft_heroes[1] = property!(grp, "m_pGameRules.m_BannedHeroes.0001");
-            draft_heroes[2] = property!(grp, "m_pGameRules.m_BannedHeroes.0002");
-            draft_heroes[3] = property!(grp, "m_pGameRules.m_BannedHeroes.0003");
-            draft_heroes[4] = property!(grp, "m_pGameRules.m_BannedHeroes.0004");
-            draft_heroes[5] = property!(grp, "m_pGameRules.m_BannedHeroes.0005");
-            draft_heroes[6] = property!(grp, "m_pGameRules.m_BannedHeroes.0006");
-            draft_heroes[7] = property!(grp, "m_pGameRules.m_BannedHeroes.0007");
-            draft_heroes[8] = property!(grp, "m_pGameRules.m_BannedHeroes.0008");
-            draft_heroes[9] = property!(grp, "m_pGameRules.m_BannedHeroes.0009");
-            draft_heroes[10] = try_property!(grp, "m_pGameRules.m_BannedHeroes.0010").unwrap_or_default();
-            draft_heroes[11] = try_property!(grp, "m_pGameRules.m_BannedHeroes.0011").unwrap_or_default();
-            draft_heroes[12] = try_property!(grp, "m_pGameRules.m_BannedHeroes.0012").unwrap_or_default();
-            draft_heroes[13] = try_property!(grp, "m_pGameRules.m_BannedHeroes.0013").unwrap_or_default();
-            draft_heroes[14] = property!(grp, "m_pGameRules.m_SelectedHeroes.0000");
-            draft_heroes[15] = property!(grp, "m_pGameRules.m_SelectedHeroes.0001");
-            draft_heroes[16] = property!(grp, "m_pGameRules.m_SelectedHeroes.0002");
-            draft_heroes[17] = property!(grp, "m_pGameRules.m_SelectedHeroes.0003");
-            draft_heroes[18] = property!(grp, "m_pGameRules.m_SelectedHeroes.0004");
-            draft_heroes[19] = property!(grp, "m_pGameRules.m_SelectedHeroes.0005");
-            draft_heroes[20] = property!(grp, "m_pGameRules.m_SelectedHeroes.0006");
-            draft_heroes[21] = property!(grp, "m_pGameRules.m_SelectedHeroes.0007");
-            draft_heroes[22] = property!(grp, "m_pGameRules.m_SelectedHeroes.0008");
-            draft_heroes[23] = property!(grp, "m_pGameRules.m_SelectedHeroes.0009");
-
-            for (i, &hero_id) in draft_heroes.iter().enumerate() {
+            for i in 0..24 {
+                let draft = self.draft_fields.get_or_init(|| DraftFields::new(grp.class()));
+                let hero_id = match i {
+                    0..=9 => draft.ban(grp, i).context("missing ban")?,
+                    10..=13 => draft.ban(grp, i).unwrap_or_default(),
+                    _ => draft.pick(grp, i - 14).context("missing pick")?,
+                };
                 if hero_id > 0 && !self.draft_order_processed[i] {
-                    let extime0: f32 = property!(grp, "m_pGameRules.m_fExtraTimeRemaining.0000");
-                    let extime1: f32 = property!(grp, "m_pGameRules.m_fExtraTimeRemaining.0001");
+                    let extime0 = draft.extra_time(grp, 0).context("missing radiant extra time")?;
+                    let extime1 = draft.extra_time(grp, 1).context("missing dire extra time")?;
 
                     let mut entry = Entry::new(self.time(ctx)?);
                     entry.r#type = "draft_timings".to_string().into();
                     entry.draft_order = u32::from(self.order + 1).into();
                     entry.pick = (i >= 14).into();
-                    entry.hero_id = draft_heroes[i].into();
+                    entry.hero_id = hero_id.into();
                     entry.draft_extime0 = (extime0.round() as u32).into();
                     entry.draft_extime1 = (extime1.round() as u32).into();
-                    entry.draft_active_team = try_property!(grp, "m_pGameRules.m_iActiveTeam");
+                    entry.draft_active_team = draft.active_team(grp);
                     self.output(entry)?;
 
                     self.order += 1;
@@ -574,9 +527,10 @@ impl App {
 
         let rules = self.game_time.borrow().rules(ctx);
         if let Ok(game_rules) = rules {
-            let is_paused: bool = property!(game_rules, "m_pGameRules.m_bGamePaused");
+            let clock = self.clock_fields.get_or_init(|| ClockFields::new(game_rules.class()));
+            let is_paused: bool = clock.game_paused(game_rules).context("m_pGameRules.m_bGamePaused")?;
             let time_tick: i32 = if is_paused {
-                property!(game_rules, "m_pGameRules.m_nPauseStartTick")
+                clock.pause_start_tick(game_rules).context("m_pGameRules.m_nPauseStartTick")?
             } else {
                 ctx.net_tick() as i32
             };
@@ -599,20 +553,21 @@ impl App {
         }
 
         if !self.init {
+            let players = self.player_fields.get_or_init(|| PlayerFields::new(pr.class()));
             let mut added = 0;
             let mut i = 0;
             let mut waiting_for_draft_players = false;
             let mut player_entries = VecDeque::<Entry>::new();
             while added < 10 && i < 30 {
-                let Some(player_team) = try_property!(pr, i32, "m_vecPlayerData.{i:04}.m_iPlayerTeam") else {
+                let Some(player_team) = players.player_team(pr, i as usize) else {
                     i += 1;
                     continue;
                 };
-                let Some(team_slot) = try_property!(pr, i32, "m_vecPlayerTeamData.{i:04}.m_iTeamSlot") else {
+                let Some(team_slot) = players.team_slot(pr, i as usize) else {
                     i += 1;
                     continue;
                 };
-                let Some(steam_id) = try_property!(pr, u64, "m_vecPlayerData.{i:04}.m_iPlayerSteamID") else {
+                let Some(steam_id) = players.player_steam_id(pr, i as usize) else {
                     i += 1;
                     continue;
                 };
@@ -638,19 +593,25 @@ impl App {
                 while let Some(e) = player_entries.pop_front() {
                     self.output(e)?;
                 }
-                self.counters = self.valid_indices[..added as usize].iter().copied().map(PlayerCounters::new).collect();
+                self.counter_fields = COUNTERS.map(|(field, _)| pr.class().indexed_field(&format!("m_vecPlayerTeamData.*.{field}")).ok());
+                self.counters.resize_with(added as usize, PlayerCounters::default);
                 self.init = true;
             }
         }
 
         if self.init && !self.post_game && self.time(ctx)? as i32 >= self.next_interval {
+            let rules = self.game_time.borrow().rules(ctx)?;
+            let stage = self.draft_fields.get_or_init(|| DraftFields::new(rules.class())).stage(rules);
             for i in 0..10 {
-                let valid_index = self.valid_indices[i as usize];
-                let hero_id: i32 = property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_nSelectedHeroID");
-                let hero_handle: usize = property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_hSelectedHero");
-                let player_team: i32 = property!(pr, "m_vecPlayerData.{valid_index:04}.m_iPlayerTeam");
-                let team_slot: i32 = property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_iTeamSlot");
-                let mut variant: Option<i32> = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_nSelectedHeroVariant");
+                let players = self.player_fields.get_or_init(|| PlayerFields::new(pr.class()));
+                let valid_index = self.valid_indices[i as usize] as usize;
+                let hero_id: i32 = players
+                    .selected_hero_id(pr, valid_index)
+                    .context("m_vecPlayerTeamData.*.m_nSelectedHeroID")?;
+                let hero_handle: usize = players.selected_hero(pr, valid_index).context("m_vecPlayerTeamData.*.m_hSelectedHero")?;
+                let player_team: i32 = players.player_team(pr, valid_index).context("m_vecPlayerData.*.m_iPlayerTeam")?;
+                let team_slot: i32 = players.team_slot(pr, valid_index).context("m_vecPlayerTeamData.*.m_iTeamSlot")?;
+                let mut variant: Option<i32> = players.selected_hero_variant(pr, valid_index);
                 let mut facet_hero_id = None;
 
                 let data_team = if player_team == 2 {
@@ -660,49 +621,56 @@ impl App {
                 };
 
                 let mut entry = Entry::new(self.time(ctx)?);
+                let team = self
+                    .team_fields
+                    .entry(data_team.class().id())
+                    .or_insert_with(|| TeamFields::new(data_team.class()));
                 entry.r#type = "interval".to_string().into();
                 entry.slot = i.into();
-                entry.repicked = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_bHasRepicked");
-                entry.randomed = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_bHasRandomed");
-                entry.pred_vict = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_bHasPredictedVictory");
-                entry.firstblood_claimed = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_iFirstBloodClaimed");
-                entry.teamfight_participation =
-                    try_property!(pr, f32, "m_vecPlayerTeamData.{valid_index:04}.m_flTeamFightParticipation").filter(|x| x.is_finite());
-                entry.level = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_iLevel");
-                entry.kills = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_iKills");
-                entry.deaths = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_iDeaths");
-                entry.assists = try_property!(pr, "m_vecPlayerTeamData.{valid_index:04}.m_iAssists");
-                entry.denies = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iDenyCount");
-                entry.obs_placed = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iObserverWardsPlaced");
+                entry.repicked = players.has_repicked(pr, valid_index);
+                entry.randomed = players.has_randomed(pr, valid_index);
+                entry.pred_vict = players.has_predicted_victory(pr, valid_index);
+                entry.firstblood_claimed = players.first_blood_claimed(pr, valid_index);
+                entry.teamfight_participation = players.team_fight_participation(pr, valid_index).filter(|x| x.is_finite());
+                entry.level = players.level(pr, valid_index);
+                entry.kills = players.kills(pr, valid_index);
+                entry.deaths = players.deaths(pr, valid_index);
+                entry.assists = players.assists(pr, valid_index);
+                let slot = team_slot as usize;
+                entry.denies = team.deny_count(data_team, slot);
+                entry.obs_placed = team.observer_wards_placed(data_team, slot);
                 entry.observers_placed = entry.obs_placed;
-                entry.sen_placed = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iSentryWardsPlaced");
-                entry.creeps_stacked = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iCreepsStacked");
-                entry.camps_stacked = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iCampsStacked");
-                entry.rune_pickups = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iRunePickups");
-                entry.towers_killed = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTowerKills");
-                entry.roshans_killed = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iRoshanKills");
-                entry.hero_damage = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_flHeroDamage").map(|damage| damage.round() as i32);
-                entry.networth = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iNetWorth");
-                entry.stage = try_property!(self.game_time.borrow().rules(ctx)?, "m_pGameRules.m_nGameState");
+                entry.sen_placed = team.sentry_wards_placed(data_team, slot);
+                entry.creeps_stacked = team.creeps_stacked(data_team, slot);
+                entry.camps_stacked = team.camps_stacked(data_team, slot);
+                entry.rune_pickups = team.rune_pickups(data_team, slot);
+                entry.towers_killed = team.tower_kills(data_team, slot);
+                entry.roshans_killed = team.roshan_kills(data_team, slot);
+                entry.hero_damage = team.hero_damage(data_team, slot).map(|damage| damage.round() as i32);
+                entry.networth = team.net_worth(data_team, slot);
+                entry.stage = stage;
 
                 if team_slot >= 0 {
-                    entry.gold = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTotalEarnedGold");
-                    entry.lh = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iLastHitCount");
-                    entry.xp = try_property!(data_team, "m_vecDataTeam.{team_slot:04}.m_iTotalEarnedXP");
-                    entry.stuns = try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_fStuns").filter(|v| v.is_finite());
-                    entry.tower_damage =
-                        try_property!(data_team, f32, "m_vecDataTeam.{team_slot:04}.m_flTowerDamage").map(|damage| damage.round() as i32);
+                    entry.gold = team.total_earned_gold(data_team, slot);
+                    entry.lh = team.last_hit_count(data_team, slot);
+                    entry.xp = team.total_earned_xp(data_team, slot);
+                    entry.stuns = team.stuns(data_team, slot).filter(|v| v.is_finite());
+                    entry.tower_damage = team.tower_damage(data_team, slot).map(|damage| damage.round() as i32);
 
                     if let Ok(hero) = ctx.entities().get_by_handle(hero_handle) {
-                        let cell_x = try_property!(hero, u8, "CBodyComponent.m_cellX");
-                        let cell_y = try_property!(hero, u8, "CBodyComponent.m_cellY");
-                        let vec_x = try_property!(hero, f32, "CBodyComponent.m_vecX");
-                        let vec_y = try_property!(hero, f32, "CBodyComponent.m_vecY");
+                        let position = self
+                            .positions
+                            .entry(hero.class().id())
+                            .or_insert_with(|| PositionFields::new(hero.class()));
+                        let cell_x = position.cell_x(hero);
+                        let cell_y = position.cell_y(hero);
+                        let vec_x = position.vec_x(hero);
+                        let vec_y = position.vec_y(hero);
                         if let (Some(x), Some(y)) = (cell_x, cell_y) {
                             entry.x = Self::precise_location(x, vec_x);
                             entry.y = Self::precise_location(y, vec_y);
                         }
-                        if let Some(facet_key) = try_property!(hero, u64, "m_iHeroFacetKey") {
+                        if let Some(facet_key) = position.hero_facet_key(hero) {
                             facet_hero_id = ((facet_key >> 32) as i32).into();
                             variant = ((facet_key & 0xFF) as i32).into();
                         }
@@ -710,7 +678,7 @@ impl App {
                         entry.hero_id = hero_id.into();
                         entry.variant = variant;
                         entry.facet_hero_id = facet_hero_id;
-                        entry.life_state = try_property!(hero, "m_lifeState");
+                        entry.life_state = position.life_state(hero);
                         if hero_id > 0 {
                             let class = hero.class().name();
 
@@ -786,9 +754,10 @@ impl App {
         }
 
         if self.post_game && !self.is_dota_plus_processed {
+            let players = self.player_fields.get_or_init(|| PlayerFields::new(pr.class()));
             for i in 0..10 {
-                let xp: i32 = try_property!(pr, "m_vecPlayerTeamData.{i:04}.m_unSelectedHeroBadgeXP").unwrap_or_default();
-                let steam_id: u64 = property!(pr, "m_vecPlayerData.{i:04}.m_iPlayerSteamID");
+                let xp: i32 = players.selected_hero_badge_xp(pr, i as usize).unwrap_or_default();
+                let steam_id: u64 = players.player_steam_id(pr, i as usize).context("m_vecPlayerData.*.m_iPlayerSteamID")?;
                 if let Some(slot) = self.steam_id_to_player_slot.get(&steam_id) {
                     self.dota_plus_xp_map.insert(*slot, xp);
                 }
@@ -802,10 +771,11 @@ impl App {
     #[on_entity(class = any("CDOTAWearableItem", starts_with("CDOTA_Item_")))]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
         if event == EntityEvents::Created {
+            let drop_fields = self.drops.entry(entity.class().id()).or_insert_with(|| DropFields::new(entity.class()));
             let entity_name = entity.class().name();
             if entity_name == "CDOTAWearableItem" {
-                let account_id: u64 = property!(entity, "m_iAccountID");
-                let item_definition_idx: i32 = property!(entity, "m_iItemDefinitionIndex");
+                let account_id: u64 = drop_fields.account_id(entity).context("m_iAccountID")?;
+                let item_definition_idx: i32 = drop_fields.item_definition_index(entity).context("m_iItemDefinitionIndex")?;
                 if account_id > 0 {
                     let account_id64: u64 = 76561197960265728 + account_id;
                     let player_slot: i32 = *self.steam_id_to_player_slot.get(&account_id64).unwrap_or(&0);
@@ -818,9 +788,9 @@ impl App {
                 entry.key = entity_name.strip_prefix("CDOTA_Item_").unwrap_or(entity_name).to_string().into();
                 self.output(entry)?;
             } else {
-                let is_neutral_active_drop = try_property!(entity, bool, "m_bIsNeutralActiveDrop");
-                let is_neutral_passive_drop = try_property!(entity, bool, "m_bIsNeutralPassiveDrop");
-                let neutral_drop_team = try_property!(entity, i32, "m_nNeutralDropTeam").unwrap_or_default();
+                let is_neutral_active_drop = drop_fields.is_neutral_active_drop(entity);
+                let is_neutral_passive_drop = drop_fields.is_neutral_passive_drop(entity);
+                let neutral_drop_team = drop_fields.neutral_drop_team(entity).unwrap_or_default();
                 if neutral_drop_team != 0 && (is_neutral_active_drop.unwrap_or_default() || is_neutral_passive_drop.unwrap_or_default()) {
                     let mut entry = Entry::new(self.time(ctx)?);
                     entry.r#type = "neutral_item_history".to_string().into();
@@ -948,13 +918,14 @@ impl WardsObserver for App {
     fn on_ward(&mut self, ctx: &Context, ward_class: WardClass, event: WardEvent, ward: &Entity) -> ObserverResult {
         let mut entry = Entry::new(self.time(ctx)?);
 
+        let fields = self.wards.entry(ward.class().id()).or_insert_with(|| WardFields::new(ward.class()));
         let is_obs = ward_class == WardClass::Observer;
-        let x = try_property!(ward, u8, "CBodyComponent.m_cellX");
-        let y = try_property!(ward, u8, "CBodyComponent.m_cellY");
-        let z = try_property!(ward, u8, "CBodyComponent.m_cellZ");
-        let vec_x = try_property!(ward, f32, "CBodyComponent.m_vecX");
-        let vec_y = try_property!(ward, f32, "CBodyComponent.m_vecY");
-        let vec_z = try_property!(ward, f32, "CBodyComponent.m_vecZ");
+        let x = fields.cell_x(ward);
+        let y = fields.cell_y(ward);
+        let z = fields.cell_z(ward);
+        let vec_x = fields.vec_x(ward);
+        let vec_y = fields.vec_y(ward);
+        let vec_z = fields.vec_z(ward);
 
         entry.r#type = (if is_obs { "obs".to_string() } else { "sen".to_string() } + if event != WardEvent::Placed { "_left" } else { "" }).into();
         entry.entityleft = (event != WardEvent::Placed).into();
@@ -965,7 +936,7 @@ impl WardsObserver for App {
             entry.z = Self::precise_location(z, vec_z);
         }
 
-        let owner_handle: usize = property!(ward, "m_hOwnerEntity");
+        let owner_handle: usize = fields.owner_entity(ward).context("m_hOwnerEntity")?;
         if let Ok(owner) = ctx.entities().get_by_handle(owner_handle) {
             entry.slot = self.get_player_slot(owner)?.into();
         }

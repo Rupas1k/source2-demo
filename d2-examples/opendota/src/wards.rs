@@ -46,6 +46,7 @@ struct PendingEvent {
 
 pub struct Wards {
     pending_events: VecDeque<PendingEvent>,
+    life_fields: HashMap<i32, FieldHandle<i32>>,
     current_life_state: HashMap<u32, i32>,
     killers: HashMap<WardClass, VecDeque<Box<str>>>,
     observers: Vec<Rc<RefCell<dyn WardsObserver + 'static>>>,
@@ -65,6 +66,7 @@ impl Default for Wards {
 
         Wards {
             pending_events: Default::default(),
+            life_fields: HashMap::default(),
             current_life_state: HashMap::default(),
             killers,
             observers: Vec::new(),
@@ -117,16 +119,15 @@ impl Wards {
     #[on_entity(class = any("CDOTA_NPC_Observer_Ward", "CDOTA_NPC_Observer_Ward_TrueSight"))]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
         match event {
-            EntityEvents::Created => {
+            EntityEvents::Created | EntityEvents::Updated => {
+                let class = entity.class();
+                let field = match self.life_fields.entry(class.id()) {
+                    hashbrown::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    hashbrown::hash_map::Entry::Vacant(entry) => entry.insert(class.field("m_lifeState")?),
+                };
                 self.pending_events.push_back(PendingEvent {
                     entity_idx: entity.index(),
-                    life_state: property!(entity, "m_lifeState"),
-                });
-            }
-            EntityEvents::Updated => {
-                self.pending_events.push_back(PendingEvent {
-                    entity_idx: entity.index(),
-                    life_state: property!(entity, "m_lifeState"),
+                    life_state: entity.get(field).ok_or_else(|| anyhow::anyhow!("missing m_lifeState"))?,
                 });
             }
             EntityEvents::Deleted => {

@@ -284,12 +284,32 @@ impl Entity {
     where
         &'a FieldValue: TryInto<T>,
     {
+        self.read_handle(field, &field.path)
+    }
+
+    /// Read a single element using a handle from [`Class::indexed_field`].
+    /// Missing elements and indices outside the field path range return `None`.
+    #[inline]
+    pub fn get_at<'a, T>(&'a self, field: &IndexedFieldHandle<T>, index: usize) -> Option<T>
+    where
+        &'a FieldValue: TryInto<T>,
+    {
+        let mut path = field.field.path;
+        path.path[field.slot] = index.try_into().ok()?;
+        self.read_handle(&field.field, &path)
+    }
+
+    #[inline]
+    fn read_handle<'a, T>(&'a self, field: &FieldHandle<T>, path: &FieldPath) -> Option<T>
+    where
+        &'a FieldValue: TryInto<T>,
+    {
         if self.class.id != field.class_id
             || Rc::as_ptr(&self.class.serializer) != field.serializer.as_ptr()
         {
             return None;
         }
-        self.state.get_value(&field.path)?.try_into().ok()
+        self.state.get_value(path)?.try_into().ok()
     }
 
     /// Look up a value using the numeric path returned by [`Entity::fields`].

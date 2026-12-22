@@ -198,12 +198,31 @@ impl Serializer {
         if let Some(path) = self.fp_cache.borrow().get(name) {
             return path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()));
         }
-        let path = self.resolve_path(name);
+        let path = self.resolve_path(name, |_, index| index.parse().ok());
         self.fp_cache.borrow_mut().insert(name, path);
         path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()))
     }
 
-    fn resolve_path(&self, name: &str) -> Option<FieldPath> {
+    pub(crate) fn indexed_path(&self, name: &str) -> Option<(FieldPath, usize)> {
+        let mut slot = None;
+        let path = self.resolve_path(name, |depth, index| {
+            if index == "*" {
+                if slot.replace(depth).is_some() {
+                    return None;
+                }
+                Some(0)
+            } else {
+                index.parse().ok()
+            }
+        })?;
+        Some((path, slot?))
+    }
+
+    fn resolve_path(
+        &self,
+        name: &str,
+        mut parse_index: impl FnMut(usize, &str) -> Option<u16>,
+    ) -> Option<FieldPath> {
         let mut serializer = self;
         let mut fp = FieldPath::default();
         let mut offset = 0;
@@ -222,12 +241,12 @@ impl Serializer {
             fp.last += 1;
             match &field.model {
                 FieldModel::Array | FieldModel::ValueVector(_) => {
-                    *fp.path.get_mut(depth + 1)? = name[offset..].parse().ok()?;
+                    *fp.path.get_mut(depth + 1)? = parse_index(depth + 1, &name[offset..])?;
                     return Some(fp);
                 }
                 FieldModel::Vector(inner) => {
                     let (index, _) = name[offset..].split_once('.')?;
-                    *fp.path.get_mut(depth + 1)? = index.parse().ok()?;
+                    *fp.path.get_mut(depth + 1)? = parse_index(depth + 1, index)?;
                     fp.last += 1;
                     offset += index.len() + 1;
                     serializer = inner;

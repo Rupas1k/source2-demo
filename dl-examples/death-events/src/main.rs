@@ -2,27 +2,33 @@ use source2_demo::prelude::*;
 use std::io::BufReader;
 
 #[derive(Default)]
-struct DeathEvents;
+struct DeathEvents {
+    names: std::collections::HashMap<i32, NameFields>,
+}
+
+fields! {
+    NameFields {
+        name_index: usize = "m_pEntity.m_nameStringableIndex",
+    }
+}
 
 #[observer]
-#[track_field(field = "m_pEntity")]
+#[track_field(fields = NameFields)]
 #[uses_game_events]
 #[uses_string_tables]
 impl DeathEvents {
-    fn get_hero_name(
-        &self,
-        ctx: &Context,
-        handle: usize,
-    ) -> Result<String, source2_demo::error::ParserError> {
-        Ok(ctx
-            .string_tables()
-            .get_by_name("EntityNames")?
-            .get_row(property!(
-                ctx.entities().get_by_handle(handle)?,
-                "m_pEntity.m_nameStringableIndex"
-            ))?
-            .key()
-            .to_string())
+    fn get_hero_name(&mut self, ctx: &Context, handle: usize) -> anyhow::Result<String> {
+        let entity = ctx.entities().get_by_handle(handle)?;
+        let class = entity.class();
+        let fields = self
+            .names
+            .entry(class.id())
+            .or_insert_with(|| NameFields::new(class));
+        let index = fields
+            .name_index(entity)
+            .ok_or_else(|| anyhow::anyhow!("missing hero name index"))?;
+        let names = ctx.string_tables().get_by_name("EntityNames")?;
+        Ok(names.get_row(index)?.key().to_string())
     }
 
     #[on_game_event(name = "player_death")]
