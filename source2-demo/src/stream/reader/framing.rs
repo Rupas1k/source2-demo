@@ -119,8 +119,16 @@ impl FullPacketIndex {
             .is_none_or(|packet| packet.tick < target)
         {
             if let Some(offset) = self.next_offset.take() {
-                reader.seek_command(offset)?;
-                self.scan_until(reader, target)?;
+                let indexed = self.packets.len();
+                let scan = reader
+                    .seek_command(offset)
+                    .and_then(|_| self.scan_until(reader, target));
+                if let Err(error) = scan {
+                    self.packets.truncate(indexed);
+                    self.next_offset = Some(offset);
+                    reader.seek_command(position)?;
+                    return Err(error);
+                }
                 reader.seek_command(position)?;
             }
         }

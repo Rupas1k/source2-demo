@@ -747,6 +747,33 @@ fn full_packet_index_skips_payloads_and_restores_reader_position() {
         crate::reader::SeekableReader::new(Cursor::new(file)).unwrap(),
         &offsets,
     );
+
+    let mut truncated = vec![0; 16];
+    write_demo_message(&mut truncated, EDemoCommands::DemFullPacket, 2, &[7]).unwrap();
+    let first_offset = 16;
+    let resume = truncated.len();
+    truncated.extend(write_var_u64_to_vec(EDemoCommands::DemFullPacket as u64));
+    truncated.extend(write_var_u64_to_vec(10));
+    truncated.extend(write_var_u64_to_vec(50));
+
+    let mut reader = SliceReader::new(&truncated);
+    reader.seek_command(16).unwrap();
+    let mut index = crate::stream::reader::FullPacketIndex::default();
+    assert_eq!(index.before(&mut reader, 2).unwrap(), 0..0);
+    assert_eq!(index.offset(0), first_offset);
+    assert_eq!(reader.command_position(), 16);
+    assert!(index.before(&mut reader, 100).is_err());
+    assert_eq!(reader.command_position(), 16);
+    assert_eq!(index.offset(0), first_offset);
+
+    let mut complete = truncated;
+    complete.resize(complete.len() + 50, 0);
+    let mut reader = SliceReader::new(&complete);
+    reader.seek_command(16).unwrap();
+    assert_eq!(index.before(&mut reader, 100).unwrap(), 0..2);
+    assert_eq!(reader.command_position(), 16);
+    assert_eq!(index.offset(0), first_offset);
+    assert_eq!(index.offset(1), resume);
 }
 
 #[test]
