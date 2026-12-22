@@ -193,6 +193,149 @@ fn citadel_combat_log_dispatches_at_tick_end_with_names() {
     assert!(parser.citadel_combat_log.is_empty());
 }
 
+#[cfg(any(feature = "dota", feature = "deadlock"))]
+fn install_combat_log_names<R: MessageReader>(parser: &mut Parser<R>) {
+    parser.context.string_tables.tables.push(StringTable {
+        name: "CombatLogNames".into(),
+        ..Default::default()
+    });
+    parser
+        .context
+        .string_tables
+        .name_to_table
+        .insert("CombatLogNames".into(), 0);
+}
+
+#[cfg(feature = "dota")]
+#[derive(Default)]
+struct DotaCombatObserver {
+    values: Vec<u32>,
+}
+
+#[cfg(feature = "dota")]
+#[observer]
+#[source2_demo_macros::uses_combat_log]
+impl DotaCombatObserver {
+    #[source2_demo_macros::on_combat_log]
+    fn entry(&mut self, entry: &CombatLogEntry) -> ObserverResult {
+        self.values.push(entry.value()?);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "dota")]
+fn dota_server_info() -> Vec<u8> {
+    let mut server_info = CSvcMsgServerInfo::default();
+    server_info.max_classes = Some(128);
+    server_info.game_dir = Some("/opt/srcds/dota/dota_v7777/dota".to_string());
+    server_info.encode_to_vec()
+}
+
+#[cfg(feature = "dota")]
+#[test]
+fn jump_to_tick_drops_dota_combat_logs_from_skipped_ticks() {
+    let early = crate::proto::CMsgDotaCombatLogEntry {
+        value: Some(11),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let later = crate::proto::CMsgDotaCombatLogEntry {
+        value: Some(101),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let server_info = dota_server_info();
+    let combat = |payload: &[u8]| {
+        demo_packet_payload(&[(EDotaUserMessages::DotaUmCombatLogDataHltv as i32, payload)])
+    };
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (
+                EDemoCommands::DemPacket,
+                0,
+                demo_packet_payload(&[(SvcMessages::SvcServerInfo as i32, &server_info)]),
+            ),
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemPacket, 1, combat(&early)),
+            (EDemoCommands::DemPacket, 10, combat(&later)),
+        ],
+    );
+
+    let mut jumped = Parser::from_slice(&replay).unwrap();
+    jumped.combat_log.push_back(Default::default());
+    let observer = jumped.register_observer::<DotaCombatObserver>();
+    // A jump from the start resets string tables. Names are installed again
+    // after the jump, which is when a skipped entry would otherwise be delivered.
+    jumped.jump_to_tick(5).unwrap();
+    assert!(observer.borrow().values.is_empty());
+    assert!(jumped.combat_log.is_empty());
+    install_combat_log_names(&mut jumped);
+    jumped.run_to_tick(10).unwrap();
+    assert_eq!(observer.borrow().values, vec![101]);
+
+    let mut linear = Parser::from_slice(&replay).unwrap();
+    install_combat_log_names(&mut linear);
+    let observer = linear.register_observer::<DotaCombatObserver>();
+    linear.run_to_tick(10).unwrap();
+    assert_eq!(observer.borrow().values, vec![11, 101]);
+}
+
+#[cfg(feature = "deadlock")]
+#[test]
+fn jump_to_tick_drops_citadel_combat_logs_from_skipped_ticks() {
+    let early = crate::proto::CMsgCitadelCombatLogEntry {
+        r#type: Some(crate::proto::ECitadelCombatLogTypes::KECitadelCombatLogDamage as i32),
+        value: Some(11),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let later = crate::proto::CMsgCitadelCombatLogEntry {
+        r#type: Some(crate::proto::ECitadelCombatLogTypes::KECitadelCombatLogDamage as i32),
+        value: Some(101),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let server_info = citadel_server_info();
+    let combat = |payload: &[u8]| {
+        demo_packet_payload(&[(
+            CitadelUserMessageIds::KEUserMsgCombatLogEntry as i32,
+            payload,
+        )])
+    };
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (
+                EDemoCommands::DemPacket,
+                0,
+                demo_packet_payload(&[(SvcMessages::SvcServerInfo as i32, &server_info)]),
+            ),
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemPacket, 1, combat(&early)),
+            (EDemoCommands::DemPacket, 10, combat(&later)),
+        ],
+    );
+
+    let mut jumped = Parser::from_slice(&replay).unwrap();
+    jumped.citadel_combat_log.push_back(Default::default());
+    let observer = jumped.register_observer::<CitadelCombatObserver>();
+    // A jump from the start resets string tables. Names are installed again
+    // after the jump, which is when a skipped entry would otherwise be delivered.
+    jumped.jump_to_tick(5).unwrap();
+    assert!(observer.borrow().values.is_empty());
+    assert!(jumped.citadel_combat_log.is_empty());
+    install_combat_log_names(&mut jumped);
+    jumped.run_to_tick(10).unwrap();
+    assert_eq!(observer.borrow().values, vec![101]);
+
+    let mut linear = Parser::from_slice(&replay).unwrap();
+    install_combat_log_names(&mut linear);
+    let observer = linear.register_observer::<CitadelCombatObserver>();
+    linear.run_to_tick(10).unwrap();
+    assert_eq!(observer.borrow().values, vec![11, 101]);
+}
+
 #[cfg(feature = "deadlock")]
 use crate::CitadelCombatLogEntry;
 

@@ -223,7 +223,8 @@ where
         msg_type: EDotaUserMessages,
         msg: &[u8],
     ) -> Result<(), ParserError> {
-        if self.anyone_interested(Interests::COMBAT_LOG_ENTRIES)
+        if !self.seeking
+            && self.anyone_interested(Interests::COMBAT_LOG_ENTRIES)
             && msg_type == EDotaUserMessages::DotaUmCombatLogDataHltv
         {
             let entry = CMsgDotaCombatLogEntry::decode(msg)?;
@@ -258,7 +259,8 @@ where
         msg_type: CitadelUserMessageIds,
         msg: &[u8],
     ) -> Result<(), ParserError> {
-        if self.anyone_interested(Interests::CITADEL_COMBAT_LOG_ENTRIES)
+        if !self.seeking
+            && self.anyone_interested(Interests::CITADEL_COMBAT_LOG_ENTRIES)
             && msg_type == CitadelUserMessageIds::KEUserMsgCombatLogEntry
         {
             self.citadel_combat_log

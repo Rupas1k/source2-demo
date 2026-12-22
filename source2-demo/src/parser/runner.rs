@@ -165,6 +165,25 @@ where
             return Ok(());
         }
 
+        // Observers are removed for the jump, but their interests stay set.
+        // Drop anything already queued so it cannot be dispatched later.
+        #[cfg(feature = "dota")]
+        self.combat_log.clear();
+        #[cfg(feature = "deadlock")]
+        self.citadel_combat_log.clear();
+
+        self.seeking = true;
+        let result = self.jump_without_observers(target_tick);
+        self.seeking = false;
+        result
+    }
+}
+
+impl<'a, R> Parser<'a, R>
+where
+    R: MessageReader,
+{
+    fn jump_without_observers(&mut self, target_tick: u32) -> Result<(), ParserError> {
         if target_tick < self.context.tick {
             self.context.last_full_packet_tick = u32::MAX;
             self.context.tick = u32::MAX;

@@ -128,6 +128,9 @@ where
     /// The current tick's `on_tick_end` has already run. The next tick start
     /// must not emit it again.
     tick_finalized: bool,
+    /// `jump_to_tick` is applying commands without observers. Combat logs from
+    /// those commands must not be queued for a later tick.
+    seeking: bool,
     full_packets: FullPacketIndex,
 
     pub(crate) last_tick: u32,
@@ -282,6 +285,7 @@ where
             prologue_completed: false,
             skip_deltas: false,
             tick_finalized: false,
+            seeking: false,
             full_packets: FullPacketIndex::default(),
 
             context: Context::new(replay_info),
