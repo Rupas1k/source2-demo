@@ -241,10 +241,6 @@ impl Serializer {
             return Err(SerializerError::NoFieldPath(name.to_string()));
         }
 
-        unsafe {
-            (*self.name_cache.0.get()).insert(fp, Rc::from(name));
-        }
-
         self.fp_cache.borrow_mut().insert(name, Some(fp));
         Ok(fp)
     }

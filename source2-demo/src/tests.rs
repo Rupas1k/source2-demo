@@ -2733,6 +2733,37 @@ fn field_decoder_distinguishes_container_and_element_paths() {
     ));
 }
 
+#[test]
+fn property_lookup_keeps_the_canonical_field_name() {
+    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
+    use std::rc::Rc;
+
+    let mut serializer = Serializer::default();
+    serializer.fields.push(Rc::new(Field {
+        var_name: "x".into(),
+        send_node: Some(Rc::from("node")),
+        field_type: Rc::new(FieldType::new("uint32")),
+        model: FieldModel::Value,
+        decoder: FieldDecoder::Boolean,
+    }));
+
+    let path = serializer.get_path("node.x").unwrap();
+    assert_eq!(serializer.get_name(&path).as_ref(), "node.x");
+    assert_eq!(serializer.get_path("x").unwrap(), path);
+    assert_eq!(serializer.get_name(&path).as_ref(), "node.x");
+
+    let mut alias_first = Serializer::default();
+    alias_first.fields.push(Rc::new(Field {
+        var_name: "x".into(),
+        send_node: Some(Rc::from("node")),
+        field_type: Rc::new(FieldType::new("uint32")),
+        model: FieldModel::Value,
+        decoder: FieldDecoder::Boolean,
+    }));
+    let path = alias_first.get_path("x").unwrap();
+    assert_eq!(alias_first.get_name(&path).as_ref(), "node.x");
+}
+
 #[cfg(feature = "entity-field-updates")]
 mod field_capture {
     use crate::entity::field::*;
