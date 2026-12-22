@@ -43,8 +43,15 @@ struct PendingEvent {
     life_state: i32,
 }
 
+fields! {
+    LifeFields {
+        life_state: i32 = "m_lifeState",
+    }
+}
+
 pub struct Wards {
     pending_events: VecDeque<PendingEvent>,
+    life_fields: ClassFields<LifeFields>,
     current_life_state: HashMap<u32, i32>,
     killers: HashMap<WardClass, VecDeque<Box<str>>>,
 
@@ -65,6 +72,7 @@ impl Default for Wards {
 
         Wards {
             pending_events: Default::default(),
+            life_fields: ClassFields::default(),
             current_life_state: HashMap::default(),
             killers,
             observers: Vec::new(),
@@ -74,7 +82,10 @@ impl Default for Wards {
 
 #[allow(unused_variables)]
 #[observer]
-#[uses_entities]
+#[track_fields(
+    class = any("CDOTA_NPC_Observer_Ward", "CDOTA_NPC_Observer_Ward_TrueSight"),
+    fields = LifeFields
+)]
 #[uses_combat_log]
 impl Wards {
     #[on_tick_end]
@@ -123,25 +134,25 @@ impl Wards {
 
     #[on_entity(class = any("CDOTA_NPC_Observer_Ward", "CDOTA_NPC_Observer_Ward_TrueSight"))]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
+        if event == EntityEvents::Deleted {
+            self.current_life_state.remove(&entity.index());
+            return Ok(());
+        }
+        let Some(life_state) = self.life_fields.get(entity.class()).life_state(entity) else {
+            return Ok(());
+        };
         if event == EntityEvents::Created {
-            if let Ok(life_state) = entity.get_property("m_lifeState") {
-                self.current_life_state.remove(&entity.index());
-                self.pending_events.push_back(PendingEvent {
-                    entity_idx: entity.index(),
-                    life_state: life_state.try_into()?,
-                });
-            }
+            self.current_life_state.remove(&entity.index());
+            self.pending_events.push_back(PendingEvent {
+                entity_idx: entity.index(),
+                life_state,
+            });
         }
         if event == EntityEvents::Updated && self.current_life_state.contains_key(&entity.index()) {
-            if let Ok(life_state) = entity.get_property("m_lifeState") {
-                self.pending_events.push_back(PendingEvent {
-                    entity_idx: entity.index(),
-                    life_state: life_state.try_into()?,
-                });
-            }
-        }
-        if event == EntityEvents::Deleted && self.current_life_state.contains_key(&entity.index()) {
-            self.current_life_state.remove(&entity.index());
+            self.pending_events.push_back(PendingEvent {
+                entity_idx: entity.index(),
+                life_state,
+            });
         }
         Ok(())
     }
