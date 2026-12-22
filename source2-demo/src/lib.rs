@@ -11,6 +11,10 @@ mod display;
 mod entity;
 pub mod error;
 mod event;
+#[doc(hidden)]
+pub mod __paths {
+    pub use crate::fields::{compile, segment_count, Segment};
+}
 mod fields;
 mod game;
 mod macros;

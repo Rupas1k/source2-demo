@@ -1,5 +1,6 @@
 use crate::entity::field::*;
 use crate::error::SerializerError;
+use crate::fields::Segment;
 use crate::HashMap;
 use std::cell::{RefCell, UnsafeCell};
 use std::rc::Rc;
@@ -67,6 +68,14 @@ impl Default for Serializer {
             name_cache: Rc::new(CacheCell::new(HashMap::default())),
         }
     }
+}
+
+fn segments(name: &str) -> impl Iterator<Item = Segment<'_>> + Clone {
+    name.split('.').map(|text| Segment {
+        text,
+        wildcard: text == "*",
+        index: text.parse().ok(),
+    })
 }
 
 impl Serializer {
@@ -198,62 +207,77 @@ impl Serializer {
         if let Some(path) = self.fp_cache.borrow().get(name) {
             return path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()));
         }
-        let path = self.resolve_path(name, |_, index| index.parse().ok());
+        let path = self.resolve::<0>(segments(name)).map(|(path, _)| path);
         self.fp_cache.borrow_mut().insert(name, path);
         path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()))
     }
 
     pub(crate) fn indexed_path<const N: usize>(&self, name: &str) -> Option<(FieldPath, [u8; N])> {
-        let mut slots = [0; N];
-        let mut next = slots.iter_mut();
-        let path = self.resolve_path(name, |depth, index| {
-            if index == "*" {
-                *next.next()? = depth as u8;
-                Some(0)
-            } else {
-                index.parse().ok()
-            }
-        })?;
-        (N > 0 && next.len() == 0).then_some((path, slots))
+        if N == 0 {
+            return None;
+        }
+        self.resolve(segments(name))
     }
 
-    fn resolve_path(
+    pub(crate) fn resolve<'a, const N: usize>(
         &self,
-        name: &str,
-        mut parse_index: impl FnMut(usize, &str) -> Option<u16>,
-    ) -> Option<FieldPath> {
+        parts: impl Iterator<Item = Segment<'a>> + Clone,
+    ) -> Option<(FieldPath, [u8; N])> {
+        let mut parts = parts.peekable();
         let mut serializer = self;
         let mut fp = FieldPath::default();
-        let mut offset = 0;
+        let mut slots = [0; N];
+        let mut next = slots.iter_mut();
         loop {
-            let (index, field, end) = serializer.fields.iter().enumerate().find_map(|(i, f)| {
-                let end = offset + f.name_match_len(name, offset)?;
-                (end == name.len() || name.as_bytes().get(end) == Some(&b'.'))
-                    .then_some((i, f, end))
+            let first = parts.next()?.text;
+            let (index, field) = serializer.fields.iter().enumerate().find(|(_, field)| {
+                // Only consume a send-node prefix if the complete name matches.
+                if let Some(node) = field.send_node.as_deref() {
+                    let mut prefix = node.split('.');
+                    if prefix.next() == Some(first) {
+                        let mut rest = parts.clone();
+                        if prefix.all(|name| rest.next().is_some_and(|p| p.text == name))
+                            && rest
+                                .next()
+                                .is_some_and(|p| p.text == field.var_name.as_ref())
+                        {
+                            parts = rest;
+                            return true;
+                        }
+                    }
+                }
+                first == field.var_name.as_ref()
             })?;
-            let depth = fp.last_index();
-            *fp.path.get_mut(depth)? = index as u16;
-            if end == name.len() {
-                return Some(fp);
+            *fp.path.get_mut(usize::from(fp.last))? = index as u16;
+            if parts.peek().is_none() {
+                break;
             }
-            offset = end + 1;
             fp.last += 1;
             match &field.model {
-                FieldModel::Array | FieldModel::ValueVector(_) => {
-                    *fp.path.get_mut(depth + 1)? = parse_index(depth + 1, &name[offset..])?;
-                    return Some(fp);
-                }
-                FieldModel::Vector(inner) => {
-                    let (index, _) = name[offset..].split_once('.')?;
-                    *fp.path.get_mut(depth + 1)? = parse_index(depth + 1, index)?;
-                    fp.last += 1;
-                    offset += index.len() + 1;
-                    serializer = inner;
-                }
-                FieldModel::Pointer(inner) => serializer = inner,
                 FieldModel::Value => return None,
+                FieldModel::Pointer(inner) => serializer = inner,
+                FieldModel::Array | FieldModel::ValueVector(_) | FieldModel::Vector(_) => {
+                    let part = parts.next()?;
+                    let value = if part.wildcard {
+                        *next.next()? = fp.last;
+                        0
+                    } else {
+                        part.index?
+                    };
+                    *fp.path.get_mut(usize::from(fp.last))? = value;
+                    if let FieldModel::Vector(inner) = &field.model {
+                        serializer = inner;
+                        fp.last += 1;
+                    } else {
+                        if parts.next().is_some() {
+                            return None;
+                        }
+                        break;
+                    }
+                }
             }
         }
+        (next.len() == 0).then_some((fp, slots))
     }
 
     pub(crate) fn get_paths<'a>(

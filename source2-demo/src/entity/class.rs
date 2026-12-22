@@ -308,6 +308,23 @@ impl Class {
         Ok(self.handle(self.serializer.get_path(name)?))
     }
 
+    #[doc(hidden)]
+    pub fn compiled_field<T>(&self, parts: &[crate::fields::Segment]) -> Option<FieldHandle<T>> {
+        Some(self.handle(self.serializer.resolve::<0>(parts.iter().copied())?.0))
+    }
+
+    #[doc(hidden)]
+    pub fn compiled_indexed<T, const N: usize>(
+        &self,
+        parts: &[crate::fields::Segment],
+    ) -> Option<IndexedFieldHandle<T, N>> {
+        let (path, slots) = self.serializer.resolve(parts.iter().copied())?;
+        Some(IndexedFieldHandle {
+            field: self.handle(path),
+            slots,
+        })
+    }
+
     fn handle<T>(&self, path: FieldPath) -> FieldHandle<T> {
         FieldHandle {
             class_id: self.id,

@@ -60,6 +60,17 @@
 //! impl Invalid {}
 //! ```
 
+//!
+//! ```compile_fail,E0080
+//! use source2_demo::fields;
+//! fields! { WrongCount { kills[player, slot]: u32 = "players.*.kills" } }
+//! ```
+//!
+//! ```compile_fail,E0080
+//! use source2_demo::fields;
+//! fields! { PartialWildcard { kills[player]: u32 = "players.*x.kills" } }
+//! ```
+
 #![allow(clippy::field_reassign_with_default)]
 
 #[cfg(all(feature = "dota", feature = "deadlock"))]
@@ -3021,6 +3032,32 @@ mod field_names {
         assert_eq!(entity.get(&hp), None);
         entity.class = Rc::new(Class::new(1, "Team".into(), schema()));
         assert_eq!(entity.get(&hp), None);
+    }
+
+    #[test]
+    fn compiled_fields_match_qualified_names_and_short_aliases() {
+        crate::fields! {
+            Readers {
+                qualified: u32 = "body.node.位置",
+                short: u32 = "位置",
+                missing: u32 = "body.node.位置Extra",
+            }
+        }
+
+        let mut schema = Serializer::default();
+        let mut value = field("位置", FieldModel::Value);
+        Rc::get_mut(&mut value).unwrap().send_node = Some("body.node".into());
+        schema.fields.push(value);
+        let path = schema.get_path("body.node.位置").unwrap();
+        let class = crate::Class::new(1, "Test".into(), schema.into());
+        let fields = Readers::new(&class);
+        let mut entity = crate::Entity::new(1, 1, class.into(), Default::default());
+        entity
+            .state
+            .set(&path, crate::FieldValue::Unsigned32(42), false);
+        assert_eq!(fields.qualified(&entity), Some(42));
+        assert_eq!(fields.short(&entity), Some(42));
+        assert_eq!(fields.missing(&entity), None);
     }
 
     #[test]
