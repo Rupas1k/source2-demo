@@ -2826,16 +2826,17 @@ mod field_names {
     use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
     use std::rc::Rc;
 
+    fn field(name: &str, model: FieldModel) -> Rc<Field> {
+        Rc::new(Field {
+            var_name: name.into(),
+            send_node: None,
+            field_type: Rc::new(FieldType::new("uint32")),
+            model,
+            decoder: FieldDecoder::Unsigned32,
+        })
+    }
+
     fn schema() -> Rc<Serializer> {
-        let field = |name: &str, model| {
-            Rc::new(Field {
-                var_name: name.into(),
-                send_node: None,
-                field_type: Rc::new(FieldType::new("uint32")),
-                model,
-                decoder: FieldDecoder::Unsigned32,
-            })
-        };
         let mut child = Serializer::default();
         child.fields.push(field("hp", FieldModel::Value));
         let mut serializer = Serializer::default();
@@ -2844,6 +2845,72 @@ mod field_names {
             .push(field("players", FieldModel::Vector(Rc::new(child))));
         serializer.fields.push(field("items", FieldModel::Array));
         Rc::new(serializer)
+    }
+
+    #[test]
+    fn nested_player_fields_follow_wildcards_in_path_order() {
+        use crate::{Class, Entity, FieldValue, IndexedFieldHandle};
+
+        crate::fields! {
+            Players {
+                resource[player, event, slot]: u32 =
+                    "m_vecPlayerTeamData.*.m_vecPlayerEventData.*.m_vecPeriodicResources.*.m_unPeriodicResourceID",
+                fixed[player, slot]: u32 =
+                    "m_vecPlayerTeamData.*.m_vecPlayerEventData.0001.m_vecPeriodicResources.*.m_unPeriodicResourceID",
+                suggested[player, slot]: u32 = "m_vecPlayerTeamData.*.m_nSuggestedHeroes.*",
+            }
+        }
+
+        let mut resource = Serializer::default();
+        resource
+            .fields
+            .push(field("m_unPeriodicResourceID", FieldModel::Value));
+        let mut event = Serializer::default();
+        event.fields.push(field(
+            "m_vecPeriodicResources",
+            FieldModel::Vector(resource.into()),
+        ));
+        let mut player = Serializer::default();
+        player.fields.push(field(
+            "m_vecPlayerEventData",
+            FieldModel::Vector(event.into()),
+        ));
+        player
+            .fields
+            .push(field("m_nSuggestedHeroes", FieldModel::Array));
+        let mut schema = Serializer::default();
+        schema.fields.push(field(
+            "m_vecPlayerTeamData",
+            FieldModel::Vector(player.into()),
+        ));
+        let schema = Rc::new(schema);
+        let class = Rc::new(Class::new(1, "CDOTA_PlayerResource".into(), schema.clone()));
+        let readers = Players::new(&class);
+        let pattern = "m_vecPlayerTeamData.*.m_nSuggestedHeroes.*";
+        assert!(class.indexed_field::<u32>(pattern).is_err());
+        assert!(IndexedFieldHandle::<u32, 3>::new(&class, pattern).is_err());
+        assert!(IndexedFieldHandle::<u32, 0>::new(&class, "m_vecPlayerTeamData").is_err());
+        let mut entity = Entity::new(1, 1, class, Default::default());
+        let path = schema.get_path("m_vecPlayerTeamData.0003.m_vecPlayerEventData.0001.m_vecPeriodicResources.0002.m_unPeriodicResourceID").unwrap();
+        assert_eq!(path.as_slice(), &[0, 3, 0, 1, 0, 2, 0]);
+        entity.state.set(&path, FieldValue::Unsigned32(15), false);
+        assert_eq!(readers.resource(&entity, 3, 1, 2), Some(15));
+        assert_eq!(readers.fixed(&entity, 3, 2), Some(15));
+        assert_eq!(readers.resource(&entity, 3, 2, 1), None);
+        assert_eq!(readers.resource(&entity, 3, 65537, 2), None);
+        let suggestion = schema
+            .get_path("m_vecPlayerTeamData.0003.m_nSuggestedHeroes.0002")
+            .unwrap();
+        entity
+            .state
+            .set(&suggestion, FieldValue::Unsigned32(42), false);
+        assert_eq!(readers.suggested(&entity, 3, 2), Some(42));
+        let events = schema
+            .get_path("m_vecPlayerTeamData.0003.m_vecPlayerEventData")
+            .unwrap();
+        entity.state.set(&events, FieldValue::Unsigned32(1), true);
+        assert_eq!(readers.resource(&entity, 3, 1, 2), None);
+        assert_eq!(readers.suggested(&entity, 3, 2), Some(42));
     }
 
     #[test]

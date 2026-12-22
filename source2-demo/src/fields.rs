@@ -25,9 +25,12 @@ pub trait FieldSet {
 
 /// Declare reusable typed property readers for one entity class.
 ///
-/// Each entry generates an accessor returning `Option<T>`. Use `[index]`
-/// with exactly one `*` in an array or vector index position. The accessor
-/// then takes a `usize` after the entity. Fixed indices use ordinary paths.
+/// Each entry generates an accessor returning `Option<T>`. Declare one `usize`
+/// parameter for each wildcard, from left to right. For example, `[player, slot]`
+/// supplies two indices. Literal indices stay fixed and take no argument.
+/// If the wildcard count differs from the parameter count the accessor returns
+/// `None`. Use [`IndexedFieldHandle::new`](crate::IndexedFieldHandle::new) to
+/// report resolution errors explicitly.
 ///
 /// ```
 /// use source2_demo::prelude::*;
@@ -68,8 +71,13 @@ pub trait FieldSet {
 /// use source2_demo::prelude::*;
 /// fields! {
 ///     PlayerFields {
-///         kills[index]: u32 = "m_vecPlayerTeamData.*.m_iKills",
+///         event_id[player, event]: u32 = "m_vecPlayerTeamData.*.m_vecPlayerEventData.*.m_iEventID",
+///         suggested[player, slot]: i32 = "m_vecPlayerTeamData.*.m_nSuggestedHeroes.*",
 ///     }
+/// }
+/// fn read(resource: &Entity, fields: &PlayerFields) {
+///     let event = fields.event_id(resource, 2, 0);
+///     let suggestion = fields.suggested(resource, 2, 1);
 /// }
 /// struct Stats;
 /// #[observer]
@@ -81,12 +89,12 @@ pub trait FieldSet {
 macro_rules! fields {
     (
         $(#[$docs:meta])* $vis:vis $name:ident {
-            $($(#[$attr:meta])* $key:ident $([$index:ident])? : $ty:ty = $path:literal),+ $(,)?
+            $($(#[$attr:meta])* $key:ident $([$($index:ident),+])? : $ty:ty = $path:literal),+ $(,)?
         }
     ) => {
         $(#[$docs])*
         $vis struct $name {
-            $($key: ::core::option::Option<$crate::fields!(@type $ty $(, $index)?)>,)+
+            $($key: ::core::option::Option<$crate::fields!(@type $ty $($(, $index)+)?)>,)+
         }
 
         impl $crate::FieldSet for $name {
@@ -97,7 +105,7 @@ macro_rules! fields {
             /// Resolve the declared fields for this class and replay.
             $vis fn new(class: &$crate::Class) -> Self {
                 Self {
-                    $($key: $crate::fields!(@resolve class, $path $(, $index)?).ok(),)+
+                    $($key: $crate::fields!(@resolve class, $path $($(, $index)+)?).ok(),)+
                 }
             }
 
@@ -105,16 +113,22 @@ macro_rules! fields {
                 $(#[$attr])*
                 #[doc = concat!("Read `", $path, "` from the current entity state.")]
                 #[inline]
-                $vis fn $key(&self, entity: &$crate::Entity $(, $index: usize)?) -> ::core::option::Option<$ty> {
-                    $crate::fields!(@read entity, self.$key.as_ref()? $(, $index)?)
+                $vis fn $key(&self, entity: &$crate::Entity $($(, $index: usize)+)?) -> ::core::option::Option<$ty> {
+                    $crate::fields!(@read entity, self.$key.as_ref()? $($(, $index)+)?)
                 }
             )+
         }
     };
     (@type $ty:ty) => { $crate::FieldHandle<$ty> };
-    (@type $ty:ty, $index:ident) => { $crate::IndexedFieldHandle<$ty> };
+    (@type $ty:ty, $($index:ident),+) => {
+        $crate::IndexedFieldHandle<$ty, { [$(stringify!($index)),+].len() }>
+    };
     (@resolve $class:ident, $path:literal) => { $class.field($path) };
-    (@resolve $class:ident, $path:literal, $index:ident) => { $class.indexed_field($path) };
+    (@resolve $class:ident, $path:literal, $($index:ident),+) => {
+        $crate::IndexedFieldHandle::new($class, $path)
+    };
     (@read $entity:ident, $field:expr) => { $entity.get($field) };
-    (@read $entity:ident, $field:expr, $index:ident) => { $entity.get_at($field, $index) };
+    (@read $entity:ident, $field:expr, $($index:ident),+) => {
+        $entity.get_at_indices($field, [$($index),+])
+    };
 }
