@@ -68,7 +68,7 @@ impl GameTime {
 }
 
 #[observer]
-#[track_field(class = "CDOTAGamerulesProxy", fields = crate::fields::ClockFields)]
+#[track_fields(class = "CDOTAGamerulesProxy", fields = crate::fields::ClockFields)]
 impl GameTime {
     #[on_tick_start]
     fn on_tick_start(&mut self, ctx: &Context) -> ObserverResult {

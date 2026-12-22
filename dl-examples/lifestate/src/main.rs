@@ -3,7 +3,14 @@ use std::collections::HashMap;
 use std::io::BufReader;
 use std::io::Write;
 
+fields! {
+    LifeFields {
+        life_state: i32 = "m_lifeState",
+    }
+}
+
 struct LifeState {
+    fields: HashMap<i32, LifeFields>,
     current_life_state: HashMap<u32, i32>,
     output: Box<dyn Write>,
 }
@@ -11,6 +18,7 @@ struct LifeState {
 impl Default for LifeState {
     fn default() -> Self {
         LifeState {
+            fields: HashMap::default(),
             current_life_state: HashMap::default(),
             output: Box::new(std::io::stdout()),
         }
@@ -18,12 +26,16 @@ impl Default for LifeState {
 }
 
 #[observer]
-#[track_field(field = "m_lifeState")]
+#[track_fields(LifeFields)]
 impl LifeState {
     #[on_entity]
     fn handle_entities(&mut self, ctx: &Context, entity: &Entity) -> ObserverResult {
-        if let Ok(life_state) = entity.get_property("m_lifeState") {
-            let new_state: i32 = life_state.try_into()?;
+        let class = entity.class();
+        let fields = self
+            .fields
+            .entry(class.id())
+            .or_insert_with(|| LifeFields::new(class));
+        if let Some(new_state) = fields.life_state(entity) {
             let old_state: i32 = *self.current_life_state.get(&entity.index()).unwrap_or(&2);
             if old_state != new_state {
                 match new_state {

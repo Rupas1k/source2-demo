@@ -56,7 +56,7 @@
 //! fields! { Stats { hp: i32 = "hp" } }
 //! struct Invalid;
 //! #[observer]
-//! #[track_field(fields = Stats, field = "other")]
+//! #[track_fields(fields = Stats, field = "other")]
 //! impl Invalid {}
 //! ```
 
@@ -4011,7 +4011,7 @@ fn load_selection_classes(parser: &mut Parser<'_>) {
 
 #[cfg(feature = "entity-field-selection")]
 #[test]
-fn field_sets_combine_with_class_and_literal_filters() {
+fn field_sets_accept_qualified_types_and_class_predicates() {
     mod sets {
         crate::fields! {
             pub(super) Players {
@@ -4022,8 +4022,7 @@ fn field_sets_combine_with_class_and_literal_filters() {
     }
     struct Selected;
     #[observer]
-    #[crate::track_field(class = starts_with("Team"), fields = sets::Players)]
-    #[crate::track_field(field = "clock")]
+    #[crate::track_fields(class = starts_with("Team"), fields = sets::Players)]
     impl Selected {}
 
     let class = crate::Class::new(1, "TeamBlue".into(), Default::default());
@@ -4038,56 +4037,31 @@ fn field_sets_combine_with_class_and_literal_filters() {
     assert!(matches("TeamBlue"));
     assert!(!matches("Other"));
     assert_eq!(paths.len(), 2);
-    let keep = Selected.field_tracking_filter().unwrap();
-    assert!(keep("Other", "clock", false));
+    assert!(Selected.field_tracking_filter().is_none());
 }
 
 #[cfg(feature = "entity-field-selection")]
-#[test]
-fn tracking_literals_match_roots_and_unqualified_fields_at_dot_boundaries() {
-    struct Selected;
-    #[observer]
-    #[crate::track_field(class = "CTest", field = any("rules", "body.x", exact("health")))]
-    impl Selected {}
-
-    let keep = Selected.field_tracking_filter().unwrap();
-    for name in [
-        "rules",
-        "rules.clock.time",
-        "node.rules",
-        "body.x",
-        "body.x.y",
-        "health",
-    ] {
-        assert!(keep("CTest", name, false), "{name}");
-    }
-    for name in [
-        "rulesExtra",
-        "old_rules",
-        "body.xy",
-        "node.body.x",
-        "node.health",
-        "health.current",
-    ] {
-        assert!(!keep("CTest", name, false), "{name}");
-    }
-    assert!(!keep("CTest.Other", "rules", true));
-}
+crate::fields! { pub FirstFields { first: bool = "first" } }
+#[cfg(feature = "entity-field-selection")]
+crate::fields! { pub LastFields { last: bool = "last" } }
+#[cfg(feature = "entity-field-selection")]
+crate::fields! { pub TargetFields { target: bool = "target" } }
 
 #[cfg(feature = "entity-field-selection")]
 #[test]
 fn observers_share_selected_fields_unless_one_needs_full_state() {
-    use source2_demo_macros::{track_field, uses_entities};
+    use source2_demo_macros::{track_fields, uses_entities};
 
     struct First;
     #[observer]
-    #[track_field(class = "CTest", field = starts_with("fir"))]
-    #[track_field(class = "COther")]
+    #[track_fields(class = "CTest", fields = FirstFields)]
+    #[track_fields(class = "COther", fields = FirstFields)]
+    #[track_fields(class = "COther", fields = TargetFields)]
     impl First {}
 
     struct Last;
     #[observer]
-    #[track_field(field = ends_with("ast"))]
+    #[track_fields(LastFields)]
     impl Last {}
 
     struct Full;
@@ -4107,7 +4081,12 @@ fn observers_share_selected_fields_unless_one_needs_full_state() {
     assert!(parser.global_mask.contains(Interests::ENTITY_STATE));
     load_selection_classes(&mut parser);
     let classes = &parser.context.classes.classes_vec;
-    assert_eq!(selected_roots(&classes[0]), [true, false, true]);
+    let class = &classes[0];
+    let entity = crate::Entity::new(1, 1, class.clone(), Default::default());
+    assert_eq!(FirstFields::new(class).first(&entity), None);
+    assert_eq!(LastFields::new(class).last(&entity), None);
+    assert_eq!(TargetFields::new(class).target(&entity), None);
+    assert_eq!(selected_roots(class), [true, false, true]);
     assert_eq!(selected_roots(&classes[1]), [true; 3]);
 
     for full_first in [true, false] {
@@ -4137,8 +4116,8 @@ fn single_field_selection_preserves_the_next_payload() {
 
     struct Selected;
     #[observer]
-    #[crate::track_field(class = "CTest", field = "first")]
-    #[crate::track_field(class = "COther", field = "last")]
+    #[crate::track_fields(class = "CTest", fields = FirstFields)]
+    #[crate::track_fields(class = "COther", fields = LastFields)]
     impl Selected {}
 
     let replay = minimal_replay();
@@ -4175,7 +4154,7 @@ fn selected_fields_preserve_alignment_and_capture_only_selected_writes() {
     let mut parser = crate::Parser::from_slice(&replay).unwrap();
     struct Selected;
     #[observer]
-    #[source2_demo_macros::track_field(class = "CTest", field = "target")]
+    #[source2_demo_macros::track_fields(class = "CTest", fields = TargetFields)]
     impl Selected {}
     parser.add_observer(Selected);
     load_selection_classes(&mut parser);
@@ -4222,7 +4201,7 @@ fn tracked_state_includes_callback_fields_without_broadening_callbacks() {
 
     struct Combined(Vec<String>);
     #[observer]
-    #[track_field(field = "first")]
+    #[track_fields(FirstFields)]
     impl Combined {
         #[on_field_update(class = "CTest", field = any("target", "items.0001.health"))]
         fn changed(&mut self, update: &EntityFieldUpdate) -> ObserverResult {
@@ -4264,7 +4243,7 @@ fn unrestricted_callbacks_require_full_state_and_updates_alone_never_limit_state
 
     struct All;
     #[observer]
-    #[track_field(field = "first")]
+    #[track_fields(FirstFields)]
     impl All {
         #[on_field_update]
         fn all(&mut self, _: &[EntityFieldUpdate]) -> ObserverResult {

@@ -86,7 +86,7 @@ pub const fn compile<const N: usize>(path: &'static str, indices: usize) -> [Seg
 
 /// Paths declared by a [`fields!`](crate::fields!) type.
 ///
-/// With `entity-field-selection`, pass the type to `#[track_field(fields = MyFields)]`.
+/// With `entity-field-selection`, pass the type to `#[track_fields(MyFields)]`.
 /// The selection is static. Constructing handles is independent of selection.
 pub trait FieldSet {
     /// Property paths, including any wildcard indices, in declaration order.
@@ -139,7 +139,7 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// With the `entity-field-selection` feature, the same declaration can select
 /// state. Nested paths retain their ancestors and the requested children. A
 /// wildcard selects every index at that level. Repeat the
-/// attribute to combine sets or individual filters. Tracking does not create
+/// attribute to combine sets. Tracking does not create
 /// handles or subscribe to updates.
 ///
 /// ```
@@ -158,7 +158,7 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// }
 /// struct Stats;
 /// #[observer]
-/// #[track_field(class = "CDOTA_PlayerResource", fields = PlayerFields)]
+/// #[track_fields(class = "CDOTA_PlayerResource", fields = PlayerFields)]
 /// impl Stats {}
 /// # }
 /// ```

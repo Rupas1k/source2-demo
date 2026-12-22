@@ -365,18 +365,18 @@ impl App {
 }
 
 #[observer]
-#[track_field(class = "CDOTA_PlayerResource", fields = PlayerFields)]
-#[track_field(class = any("CDOTA_DataRadiant", "CDOTA_DataDire"), fields = TeamFields)]
-#[track_field(class = "CDOTAGamerulesProxy", fields = DraftFields)]
-#[track_field(fields = OwnerFields)]
-#[track_field(class = starts_with("CDOTA_Unit_Hero_"), fields = HeroFields)]
-#[track_field(class = starts_with("CDOTA_Unit_Hero_"), fields = PositionFields)]
-#[track_field(class = starts_with("CDOTA_NPC_Observer_Ward"), fields = WardFields)]
-#[track_field(
+#[track_fields(class = "CDOTA_PlayerResource", fields = PlayerFields)]
+#[track_fields(class = any("CDOTA_DataRadiant", "CDOTA_DataDire"), fields = TeamFields)]
+#[track_fields(class = "CDOTAGamerulesProxy", fields = DraftFields)]
+#[track_fields(OwnerFields)]
+#[track_fields(class = starts_with("CDOTA_Unit_Hero_"), fields = HeroFields)]
+#[track_fields(class = starts_with("CDOTA_Unit_Hero_"), fields = PositionFields)]
+#[track_fields(class = starts_with("CDOTA_NPC_Observer_Ward"), fields = WardFields)]
+#[track_fields(
     class = any("CDOTABaseAbility", starts_with("CDOTA_Ability"), "CDOTA_Item", "CDOTAItem", starts_with("CDOTA_Item_")),
     fields = EquipmentFields
 )]
-#[track_field(
+#[track_fields(
     class = any("CDOTAWearableItem", "CDOTA_Item", "CDOTAItem", starts_with("CDOTA_Item_")),
     fields = DropFields
 )]

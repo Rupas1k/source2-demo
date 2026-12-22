@@ -2,27 +2,33 @@ use source2_demo::prelude::*;
 use source2_demo::proto::*;
 use std::io::BufReader;
 
+fields! {
+    NameFields {
+        name_index: usize = "m_pEntity.m_nameStringableIndex",
+    }
+}
+
 #[derive(Default)]
-struct DamageEvents;
+struct DamageEvents {
+    names: std::collections::HashMap<i32, NameFields>,
+}
 
 #[observer]
-#[track_field(field = "m_pEntity")]
+#[track_fields(NameFields)]
 #[uses_string_tables]
 impl DamageEvents {
-    fn get_entity_name(
-        &self,
-        ctx: &Context,
-        index: usize,
-    ) -> Result<String, source2_demo::error::ParserError> {
-        Ok(ctx
-            .string_tables()
-            .get_by_name("EntityNames")?
-            .get_row(property!(
-                ctx.entities().get_by_index(index)?,
-                "m_pEntity.m_nameStringableIndex"
-            ))?
-            .key()
-            .to_string())
+    fn get_entity_name(&mut self, ctx: &Context, index: usize) -> anyhow::Result<String> {
+        let entity = ctx.entities().get_by_index(index)?;
+        let class = entity.class();
+        let fields = self
+            .names
+            .entry(class.id())
+            .or_insert_with(|| NameFields::new(class));
+        let index = fields
+            .name_index(entity)
+            .ok_or_else(|| anyhow::anyhow!("missing entity name index"))?;
+        let names = ctx.string_tables().get_by_name("EntityNames")?;
+        Ok(names.get_row(index)?.key().to_string())
     }
 
     #[on_message]

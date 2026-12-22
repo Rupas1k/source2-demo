@@ -9,7 +9,6 @@ use syn::{Expr, Lit, Token};
 
 pub(super) enum Predicate {
     Equal(syn::LitStr),
-    TrackRoot(syn::LitStr),
     StartsWith(syn::LitStr),
     EndsWith(syn::LitStr),
     Contains(syn::LitStr),
@@ -18,21 +17,17 @@ pub(super) enum Predicate {
     Not(Box<Predicate>),
 }
 
-pub(super) fn string_predicate(target: &TokenStream, expr: &Expr, track_root: bool) -> syn::Result<TokenStream> {
-    Ok(emit_predicate(target, &parse_predicate(expr, track_root)?))
+pub(super) fn string_predicate(target: &TokenStream, expr: &Expr) -> syn::Result<TokenStream> {
+    Ok(emit_predicate(target, &parse_predicate(expr)?))
 }
 
-fn parse_predicate(expr: &Expr, track_root: bool) -> syn::Result<Predicate> {
+fn parse_predicate(expr: &Expr) -> syn::Result<Predicate> {
     match expr {
         Expr::Lit(expr_lit) => {
             let Lit::Str(value) = &expr_lit.lit else {
                 return Err(syn::Error::new_spanned(expr, "expected string literal"));
             };
-            Ok(if track_root {
-                Predicate::TrackRoot(value.clone())
-            } else {
-                Predicate::Equal(value.clone())
-            })
+            Ok(Predicate::Equal(value.clone()))
         }
         Expr::Call(call) => {
             let Expr::Path(path) = call.func.as_ref() else {
@@ -51,23 +46,13 @@ fn parse_predicate(expr: &Expr, track_root: bool) -> syn::Result<Predicate> {
                     if call.args.is_empty() {
                         return Err(syn::Error::new_spanned(expr, "`any` needs at least one argument"));
                     }
-                    Ok(Predicate::Any(
-                        call.args
-                            .iter()
-                            .map(|arg| parse_predicate(arg, track_root))
-                            .collect::<syn::Result<Vec<_>>>()?,
-                    ))
+                    Ok(Predicate::Any(call.args.iter().map(parse_predicate).collect::<syn::Result<Vec<_>>>()?))
                 }
                 "all" => {
                     if call.args.is_empty() {
                         return Err(syn::Error::new_spanned(expr, "`all` needs at least one argument"));
                     }
-                    Ok(Predicate::All(
-                        call.args
-                            .iter()
-                            .map(|arg| parse_predicate(arg, track_root))
-                            .collect::<syn::Result<Vec<_>>>()?,
-                    ))
+                    Ok(Predicate::All(call.args.iter().map(parse_predicate).collect::<syn::Result<Vec<_>>>()?))
                 }
                 "not" => {
                     if call.args.len() != 1 {
@@ -76,7 +61,7 @@ fn parse_predicate(expr: &Expr, track_root: bool) -> syn::Result<Predicate> {
                     let Some(arg) = call.args.first() else {
                         return Err(syn::Error::new_spanned(expr, "`not` needs exactly one argument"));
                     };
-                    Ok(Predicate::Not(Box::new(parse_predicate(arg, track_root)?)))
+                    Ok(Predicate::Not(Box::new(parse_predicate(arg)?)))
                 }
                 _ => Err(syn::Error::new_spanned(
                     ident,

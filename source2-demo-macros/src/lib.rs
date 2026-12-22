@@ -390,11 +390,10 @@ fn marker(attr: TokenStream, mut item: TokenStream) -> TokenStream {
 ///
 /// # Field tracking and callbacks
 ///
-/// These attributes have different jobs. Field selection matches top-level
-/// fields and keeps each matched field's whole subtree. One entity observer
+/// Field selection follows the nested paths declared in a field set. One entity observer
 /// with no field filter turns selective tracking off for the shared entity state.
 ///
-/// - `#[track_field]` chooses which entity state is retained.
+/// - `#[track_fields]` chooses which entity state is retained.
 /// - `#[on_field_update]` chooses which field writes invoke a callback.
 /// - `#[should_capture_entity_fields]` chooses whether updates are captured for
 ///   one entity.
@@ -1066,33 +1065,35 @@ pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
 }
 
-/// Limit shared entity state to matching top-level fields and their subtrees.
-/// Place below `#[observer]` on the impl. This enables entity parsing.
-/// A literal such as `"m_pGameRules"` selects the root and fields under
-/// `m_pGameRules.`. A short name also matches the field after a send-node
-/// prefix. Use `exact("m_pGameRules")` to match only the full name.
-/// Use `fields = MyFields` to track all roots used by a `fields!` declaration.
-/// Supply either `field` or `fields` in a single attribute. Repeat the attribute
-/// to include additional fields. A set only controls retention. Construct its
-/// readers separately with `MyFields::new(entity.class())`.
+/// Retain the paths declared by a `fields!` type. Place below `#[observer]`
+/// on the impl. Use the short form for all classes, or supply a class predicate.
+/// Repeat the attribute to combine sets. Construct readers separately with
+/// `MyFields::new(entity.class())` once per class per replay.
 ///
 /// ```ignore
+/// fields! { Life { state: i32 = "m_lifeState" } }
+/// fields! { Position { x: u32 = "CBodyComponent.m_cellX" } }
 /// #[observer]
-/// #[track_field(class = starts_with("CDOTA_"), field = "m_iHealth")]
-/// #[track_field(field = "m_lifeState")]
+/// #[track_fields(Life)]
+/// #[track_fields(class = starts_with("CDOTA_"), fields = Position)]
 /// impl Stats {}
 /// ```
 ///
+/// Selecting a child retains its ancestors, including vector lengths and pointer
+/// state. Siblings are skipped. A wildcard selects all elements at its level.
+/// Selecting a container itself retains all its descendants. Paths absent from
+/// the replay schema are ignored.
+///
 /// The parser tracks the union requested by all entity observers. An entity
 /// observer without a selection requires full state. Untracked fields are
-/// absent from baselines and entity state. When combined with `#[track_field]`,
+/// absent from baselines and entity state. When combined with `#[track_fields]`,
 /// `#[on_field_update]` automatically includes any fields its handler may need.
-/// A nested match retains the entire root. Broad predicates such as `ends_with`
+/// A nested callback match retains the entire root. Broad predicates such as `ends_with`
 /// may retain every container in a matching class. An unrestricted callback
 /// requests full state. Tracking a field alone does not trigger a callback.
 #[cfg(feature = "entity-field-selection")]
 #[proc_macro_attribute]
-pub fn track_field(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn track_fields(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
 }
 
@@ -1106,7 +1107,7 @@ pub fn track_field(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// `#[on_field_update(class = starts_with("CDOTA_"), field = any("m_iHealth", ends_with("m_lifeState")))]`.
 ///
 /// The parser captures metadata for writes needed by active handlers. With
-/// `#[track_field]`, callback fields are included in the selection automatically.
+/// `#[track_fields]`, callback fields are included in the selection automatically.
 /// A batch handler needs every write for its matching classes.
 /// Explicit capture predicates further restrict all handlers on that observer.
 #[cfg(feature = "entity-field-updates")]

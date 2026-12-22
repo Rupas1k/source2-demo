@@ -22,7 +22,7 @@ pub(crate) fn name_filter(attr: &Attribute, key: &str, target: TokenStream) -> s
         if !meta.path.is_ident(key) || predicate.is_some() {
             return Err(meta.error(format!("expected a single `{key} = ...` filter")));
         }
-        predicate = Some(string_predicate(&target, &meta.value()?.parse()?, false)?);
+        predicate = Some(string_predicate(&target, &meta.value()?.parse()?)?);
         Ok(())
     })?;
     predicate.ok_or_else(|| syn::Error::new_spanned(attr, "expected a name filter"))
@@ -35,14 +35,6 @@ impl FieldFilter {
             return Ok(filter);
         }
         attr.parse_nested_meta(|meta| {
-            if path_is(attr.path(), "track_field") && meta.path.is_ident("fields") {
-                if filter.set.is_some() || filter.field.is_some() {
-                    return Err(meta.error("use one field or fields filter per track_field attribute"));
-                }
-                let set: syn::Path = meta.value()?.parse()?;
-                filter.set = Some(set);
-                return Ok(());
-            }
             let (slot, target) = if path_is(&meta.path, "class") {
                 (&mut filter.class, quote!(_class_name))
             } else if path_is(&meta.path, "field") {
@@ -54,13 +46,36 @@ impl FieldFilter {
                 return Err(meta.error("duplicate filter"));
             }
             let expr = meta.value()?.parse()?;
-            let track_root = path_is(attr.path(), "track_field") && path_is(&meta.path, "field");
-            *slot = Some(string_predicate(&target, &expr, track_root)?);
+            *slot = Some(string_predicate(&target, &expr)?);
             if path_is(&meta.path, "field") {
                 filter.descendants = Some(may_match_descendant(&expr)?);
             }
             Ok(())
         })?;
         Ok(filter)
+    }
+}
+
+impl super::Tracking {
+    pub(crate) fn parse(attr: &Attribute) -> syn::Result<Self> {
+        if let Ok(set) = attr.parse_args::<syn::Path>() {
+            return Ok(Self { class: quote!(true), set });
+        }
+        let mut class = None;
+        let mut set = None;
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("class") && class.is_none() {
+                class = Some(string_predicate(&quote!(_class_name), &meta.value()?.parse()?)?);
+            } else if meta.path.is_ident("fields") && set.is_none() {
+                set = Some(meta.value()?.parse()?);
+            } else {
+                return Err(meta.error("expected one field set and an optional class predicate"));
+            }
+            Ok(())
+        })?;
+        Ok(Self {
+            class: class.unwrap_or_else(|| quote!(true)),
+            set: set.ok_or_else(|| syn::Error::new_spanned(attr, "expected fields = MyFields"))?,
+        })
     }
 }

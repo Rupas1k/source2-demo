@@ -11,9 +11,13 @@ pub(crate) use parse::name_filter;
 use proc_macro2::TokenStream;
 use quote::quote;
 
+pub(crate) struct Tracking {
+    class: TokenStream,
+    set: syn::Path,
+}
+
 #[derive(Default)]
 pub(crate) struct FieldFilter {
-    set: Option<syn::Path>,
     class: Option<TokenStream>,
     field: Option<TokenStream>,
     descendants: Option<TokenStream>,

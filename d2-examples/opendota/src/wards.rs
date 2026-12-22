@@ -7,6 +7,12 @@ use hashbrown::HashMap;
 use source2_demo::prelude::*;
 use source2_demo::proto::DotaCombatlogTypes;
 
+fields! {
+    LifeFields {
+        life_state: i32 = "m_lifeState",
+    }
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum WardClass {
     Observer,
@@ -46,7 +52,7 @@ struct PendingEvent {
 
 pub struct Wards {
     pending_events: VecDeque<PendingEvent>,
-    life_fields: HashMap<i32, FieldHandle<i32>>,
+    life_fields: HashMap<i32, LifeFields>,
     current_life_state: HashMap<u32, i32>,
     killers: HashMap<WardClass, VecDeque<Box<str>>>,
     observers: Vec<Rc<RefCell<dyn WardsObserver + 'static>>>,
@@ -76,9 +82,9 @@ impl Default for Wards {
 
 #[allow(unused_variables)]
 #[observer]
-#[track_field(
+#[track_fields(
     class = starts_with("CDOTA_NPC_Observer_Ward"),
-    field = "m_lifeState"
+    fields = LifeFields
 )]
 #[uses_combat_log]
 impl Wards {
@@ -121,13 +127,10 @@ impl Wards {
         match event {
             EntityEvents::Created | EntityEvents::Updated => {
                 let class = entity.class();
-                let field = match self.life_fields.entry(class.id()) {
-                    hashbrown::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                    hashbrown::hash_map::Entry::Vacant(entry) => entry.insert(class.field("m_lifeState")?),
-                };
+                let fields = self.life_fields.entry(class.id()).or_insert_with(|| LifeFields::new(class));
                 self.pending_events.push_back(PendingEvent {
                     entity_idx: entity.index(),
-                    life_state: entity.get(field).ok_or_else(|| anyhow::anyhow!("missing m_lifeState"))?,
+                    life_state: fields.life_state(entity).ok_or_else(|| anyhow::anyhow!("missing m_lifeState"))?,
                 });
             }
             EntityEvents::Deleted => {

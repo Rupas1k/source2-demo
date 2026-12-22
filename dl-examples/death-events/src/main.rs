@@ -13,7 +13,7 @@ fields! {
 }
 
 #[observer]
-#[track_field(fields = NameFields)]
+#[track_fields(NameFields)]
 #[uses_game_events]
 #[uses_string_tables]
 impl DeathEvents {

@@ -8,14 +8,6 @@ use quote::quote;
 pub(super) fn emit_predicate(target: &TokenStream, predicate: &Predicate) -> TokenStream {
     match predicate {
         Predicate::Equal(value) => quote! { #target == #value },
-        Predicate::TrackRoot(value) => {
-            let short_name = !value.value().contains('.');
-            quote! {
-                (#target == #value
-                    || #target.starts_with(::core::concat!(#value, "."))
-                    || (#short_name && #target.ends_with(::core::concat!(".", #value))))
-            }
-        }
         Predicate::StartsWith(value) => quote! { #target.starts_with(#value) },
         Predicate::EndsWith(value) => quote! { #target.ends_with(#value) },
         Predicate::Contains(value) => quote! { #target.contains(#value) },
@@ -34,21 +26,13 @@ pub(super) fn emit_predicate(target: &TokenStream, predicate: &Predicate) -> Tok
     }
 }
 
-pub(crate) fn tracking_method(filters: &[FieldFilter], callbacks: &[FieldFilter]) -> TokenStream {
-    if filters.is_empty()
-        || filters
-            .iter()
-            .chain(callbacks)
-            .any(|f| f.class.is_none() && f.set.is_none() && !f.has_field())
-    {
+pub(crate) fn tracking_method(filters: &[super::Tracking], callbacks: &[FieldFilter]) -> TokenStream {
+    if filters.is_empty() || callbacks.iter().any(|f| f.class.is_none() && !f.has_field()) {
         return TokenStream::new();
     }
-    let sets = filters.iter().filter_map(|f| {
-        let set = f.set.as_ref()?;
-        let class = f.class.clone().unwrap_or_else(|| quote!(true));
-        Some(quote!((|_class_name| #class, <#set as ::source2_demo::FieldSet>::COMPILED)))
-    });
-    let tracked = filters.iter().filter(|f| f.set.is_none()).map(|f| f.matches_pair(f.matches_field()));
+    let sets = filters
+        .iter()
+        .map(|super::Tracking { class, set }| quote!((|_class_name| #class, <#set as ::source2_demo::FieldSet>::COMPILED)));
     let required = callbacks.iter().map(|f| {
         let field = f.matches_field();
         f.matches_pair(match &f.descendants {
@@ -61,13 +45,13 @@ pub(crate) fn tracking_method(filters: &[FieldFilter], callbacks: &[FieldFilter]
             &[#(#sets),*]
         }
     };
-    if callbacks.is_empty() && filters.iter().all(|f| f.set.is_some()) {
+    if callbacks.is_empty() {
         return paths;
     }
     quote! {
         #paths
         fn field_tracking_filter(&self) -> ::core::option::Option<fn(&str, &str, bool) -> bool> {
-            ::core::option::Option::Some(|_class_name, field_name, _has_children| false #( || (#tracked) )* #( || (#required) )*)
+            ::core::option::Option::Some(|_class_name, field_name, _has_children| false #( || (#required) )*)
         }
     }
 }
