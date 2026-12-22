@@ -92,6 +92,28 @@ impl EntityRewriteState {
     }
 }
 
+/// Copies serialized-entity length varints up to `length_index` and replaces
+/// that entry with the rewritten bit length.
+fn adjust_serialized_entity_length(
+    lengths: &mut Vec<u8>,
+    remaining: &mut &[u8],
+    next_index: &mut usize,
+    length_index: usize,
+    written: u64,
+    consumed: u64,
+) -> Result<(), ParserError> {
+    let before = *remaining;
+    while *next_index < length_index {
+        decode_varint(remaining)?;
+        *next_index += 1;
+    }
+    lengths.extend_from_slice(&before[..before.len() - remaining.len()]);
+    let bits = decode_varint(remaining)?;
+    encode_varint(bits + written - consumed, lengths);
+    *next_index += 1;
+    Ok(())
+}
+
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
     R: MessageReader,
@@ -181,15 +203,14 @@ where
             let consumed = copy_start - input_start;
             if written != consumed && !original.is_empty() {
                 // Only creates and updates have lengths. Copy untouched varints verbatim.
-                let before = remaining;
-                while next_index < group[0].length_index {
-                    decode_varint(&mut remaining)?;
-                    next_index += 1;
-                }
-                lengths.extend_from_slice(&before[..before.len() - remaining.len()]);
-                let bits = decode_varint(&mut remaining)?;
-                encode_varint(bits + written as u64 - consumed as u64, &mut lengths);
-                next_index += 1;
+                adjust_serialized_entity_length(
+                    &mut lengths,
+                    &mut remaining,
+                    &mut next_index,
+                    group[0].length_index,
+                    written as u64,
+                    consumed as u64,
+                )?;
             }
         }
         if !lengths.is_empty() {
