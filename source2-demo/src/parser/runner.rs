@@ -140,22 +140,11 @@ where
         let target_tick = min(target_tick, self.last_tick);
 
         let mut message = OuterMessage::default();
-        loop {
-            let position = self.reader.command_position();
-            if !self.reader.read_next_into(&mut message)? {
-                self.finish_tick()?;
-                break;
-            }
-            if message.tick > target_tick {
-                self.reader.seek_command(position)?;
-                self.finish_tick()?;
-                break;
-            }
+        while self.reader.read_next_through(&mut message, target_tick)? {
             self.on_tick_start(message.tick)?;
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
         }
-
-        Ok(())
+        self.finish_tick()
     }
 
     fn jump_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
@@ -219,15 +208,7 @@ impl<R: MessageReader> Parser<'_, R> {
             self.context.tick = 0;
             self.context.previous_tick = 0;
             let mut message = OuterMessage::default();
-            loop {
-                let position = self.reader.command_position();
-                if !self.reader.read_next_into(&mut message)? {
-                    break;
-                }
-                if (message.tick as i32) > 0 {
-                    self.reader.seek_command(position)?;
-                    break;
-                }
+            while self.reader.read_next_through(&mut message, 0)? {
                 self.on_demo_command(message.msg_type, message.buf.as_slice())?;
             }
             self.tick_finalized = true;
@@ -243,12 +224,7 @@ impl<R: MessageReader> Parser<'_, R> {
             if let Some(index) = packets.next() {
                 self.reader.seek_command(self.full_packets.offset(index))?;
             }
-            let position = self.reader.command_position();
-            if !self.reader.read_next_into(&mut message)? {
-                break;
-            }
-            if message.tick > target_tick {
-                self.reader.seek_command(position)?;
+            if !self.reader.read_next_through(&mut message, target_tick)? {
                 break;
             }
             self.context.previous_tick = self.context.tick;

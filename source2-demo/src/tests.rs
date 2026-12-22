@@ -2636,6 +2636,13 @@ fn command_readers_agree_across_short_reads_and_seeks() {
     let mut stream = SeekableReader::new(Chunked(Cursor::new(&data))).unwrap();
     let mut message = OuterMessage::default();
     for (i, (tick, compressed, payload)) in cases.into_iter().enumerate() {
+        if tick != u32::MAX {
+            let previous = message.buf.clone();
+            assert!(!stream.read_next_through(&mut message, tick - 1).unwrap());
+            assert!(!slice.read_next_through(&mut message, tick - 1).unwrap());
+            assert_eq!(message.buf, previous);
+            assert_eq!(slice.command_position(), offsets[i]);
+        }
         assert_eq!(stream.command_position(), offsets[i]);
         assert!(stream.read_next_into(&mut message).unwrap());
         let expected = slice.read_next_message().unwrap().unwrap();

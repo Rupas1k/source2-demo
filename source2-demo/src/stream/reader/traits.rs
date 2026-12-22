@@ -20,7 +20,15 @@ pub trait MessageReader: Sized {
     fn read_frame_into(&mut self, size: u32, output: &mut Vec<u8>) -> Result<(), ParserError>;
 
     fn read_next_into(&mut self, message: &mut OuterMessage) -> Result<bool, ParserError> {
-        super::message::read_next_into(self, message)
+        self.read_next_through(message, u32::MAX)
+    }
+
+    fn read_next_through(
+        &mut self,
+        message: &mut OuterMessage,
+        target_tick: u32,
+    ) -> Result<bool, ParserError> {
+        super::message::read_next_into(self, message, target_tick)
     }
 
     fn read_next_message(&mut self) -> Result<Option<OuterMessage>, ParserError> {

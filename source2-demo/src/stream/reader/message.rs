@@ -51,13 +51,21 @@ pub(crate) fn read_raw_command(
     }))
 }
 
+#[inline]
 pub(super) fn read_next_into(
     reader: &mut impl MessageReader,
     message: &mut OuterMessage,
+    target_tick: u32,
 ) -> Result<bool, ParserError> {
+    let position = reader.command_position();
     let Some(header) = reader.next_header()? else {
         return Ok(false);
     };
+    // Sign-on commands use tick -1 and precede tick zero.
+    if header.tick > target_tick && header.tick != u32::MAX {
+        reader.seek_command(position)?;
+        return Ok(false);
+    }
     message.msg_type = EDemoCommands::try_from(header.id as i32)?;
     message.tick = header.tick;
     message.compressed = header.compressed;

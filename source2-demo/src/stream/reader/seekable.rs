@@ -51,6 +51,10 @@ impl<R: Read + Seek> MessageReader for SeekableReader<R> {
             .filter(|&n| n <= self.input.buffer().len())
         {
             self.input.consume(skip);
+        } else if offset < self.position {
+            // Rewinding a command header usually stays inside the read buffer.
+            self.input
+                .seek_relative(-((self.position - offset) as i64))?;
         } else {
             self.input.seek(SeekFrom::Start(offset as u64))?;
         }
