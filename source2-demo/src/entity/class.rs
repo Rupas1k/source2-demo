@@ -1,5 +1,5 @@
 #[cfg(feature = "entity-field-selection")]
-use crate::entity::field::FieldModel;
+use crate::entity::field::Selection;
 use crate::entity::field::{FieldPath, Serializer};
 use crate::error::{ClassError, SerializerError};
 use crate::HashMap;
@@ -224,7 +224,7 @@ pub struct Class {
     pub(crate) name: Box<str>,
     pub(crate) serializer: Rc<Serializer>,
     #[cfg(feature = "entity-field-selection")]
-    pub(crate) selected: Option<Box<[bool]>>,
+    pub(crate) selected: Option<Box<[Selection]>>,
 }
 
 impl Class {
@@ -332,29 +332,5 @@ impl Class {
             path,
             marker: PhantomData,
         }
-    }
-
-    /// Root-field mask for selective parsing. An empty mask keeps no fields.
-    /// Each kept root retains its whole subtree.
-    #[cfg(feature = "entity-field-selection")]
-    pub(crate) fn selection_mask(&self, filters: &[fn(&str, &str, bool) -> bool]) -> Box<[bool]> {
-        let mut name = String::new();
-        let mut selected: Vec<bool> = self
-            .serializer
-            .fields
-            .iter()
-            .map(|field| {
-                name.clear();
-                field.append_name(&mut name);
-                let has_children = !matches!(field.model, FieldModel::Value);
-                filters
-                    .iter()
-                    .any(|select| select(self.name.as_ref(), &name, has_children))
-            })
-            .collect();
-        if !selected.iter().any(|&keep| keep) {
-            selected.clear();
-        }
-        selected.into_boxed_slice()
     }
 }

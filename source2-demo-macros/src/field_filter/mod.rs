@@ -13,6 +13,7 @@ use quote::quote;
 
 #[derive(Default)]
 pub(crate) struct FieldFilter {
+    set: Option<syn::Path>,
     class: Option<TokenStream>,
     field: Option<TokenStream>,
     descendants: Option<TokenStream>,

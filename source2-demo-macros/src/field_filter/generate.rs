@@ -35,10 +35,20 @@ pub(super) fn emit_predicate(target: &TokenStream, predicate: &Predicate) -> Tok
 }
 
 pub(crate) fn tracking_method(filters: &[FieldFilter], callbacks: &[FieldFilter]) -> TokenStream {
-    if filters.is_empty() || filters.iter().chain(callbacks).any(|f| f.class.is_none() && !f.has_field()) {
+    if filters.is_empty()
+        || filters
+            .iter()
+            .chain(callbacks)
+            .any(|f| f.class.is_none() && f.set.is_none() && !f.has_field())
+    {
         return TokenStream::new();
     }
-    let tracked = filters.iter().map(|f| f.matches_pair(f.matches_field()));
+    let sets = filters.iter().filter_map(|f| {
+        let set = f.set.as_ref()?;
+        let class = f.class.clone().unwrap_or_else(|| quote!(true));
+        Some(quote!((|_class_name| #class, <#set as ::source2_demo::FieldSet>::COMPILED)))
+    });
+    let tracked = filters.iter().filter(|f| f.set.is_none()).map(|f| f.matches_pair(f.matches_field()));
     let required = callbacks.iter().map(|f| {
         let field = f.matches_field();
         f.matches_pair(match &f.descendants {
@@ -46,7 +56,16 @@ pub(crate) fn tracking_method(filters: &[FieldFilter], callbacks: &[FieldFilter]
             None => field,
         })
     });
+    let paths = quote! {
+        fn tracked_field_sets(&self) -> &'static [::source2_demo::__paths::TrackedFields] {
+            &[#(#sets),*]
+        }
+    };
+    if callbacks.is_empty() && filters.iter().all(|f| f.set.is_some()) {
+        return paths;
+    }
     quote! {
+        #paths
         fn field_tracking_filter(&self) -> ::core::option::Option<fn(&str, &str, bool) -> bool> {
             ::core::option::Option::Some(|_class_name, field_name, _has_children| false #( || (#tracked) )* #( || (#required) )*)
         }

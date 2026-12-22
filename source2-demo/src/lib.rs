@@ -13,7 +13,7 @@ pub mod error;
 mod event;
 #[doc(hidden)]
 pub mod __paths {
-    pub use crate::fields::{compile, segment_count, Segment};
+    pub use crate::fields::{compile, segment_count, Segment, TrackedFields};
 }
 mod fields;
 mod game;

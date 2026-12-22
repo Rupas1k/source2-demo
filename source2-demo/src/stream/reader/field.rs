@@ -78,7 +78,9 @@ impl FieldReader {
             if !roots.is_empty() || end.is_none() {
                 let count = self.read_paths(reader);
                 let paths = &self.paths_buf[..count];
-                let selected = |fp: &FieldPath| !roots.is_empty() && roots[fp.path[0] as usize];
+                let selected = |fp: &FieldPath| {
+                    !roots.is_empty() && roots[fp.path[0] as usize].retains(&fp.as_slice()[1..])
+                };
                 let last = if end.is_some() {
                     match paths {
                         [path] => usize::from(selected(path)),

@@ -401,12 +401,17 @@ pub trait Observer {
     /// Select top-level fields by class and field name, including the send node.
     /// The third argument indicates whether the field can have descendants.
     /// Each match keeps that root and its whole subtree. Entity observers share
-    /// the union of their selections. Returning None, or registering one entity
-    /// observer with no field filter, requests full state and disables selective
-    /// tracking for that shared state.
+    /// the union of their selections. An entity observer without either a root filter
+    /// or tracked field sets requests full state for all observers.
     #[cfg(feature = "entity-field-selection")]
     fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
         None
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[doc(hidden)]
+    fn tracked_field_sets(&self) -> &'static [crate::__paths::TrackedFields] {
+        &[]
     }
 
     #[doc(hidden)]
@@ -675,6 +680,12 @@ where
     #[cfg(feature = "entity-field-selection")]
     fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
         self.borrow().field_tracking_filter()
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[doc(hidden)]
+    fn tracked_field_sets(&self) -> &'static [crate::__paths::TrackedFields] {
+        self.borrow().tracked_field_sets()
     }
 
     #[cfg(feature = "entity-field-updates")]

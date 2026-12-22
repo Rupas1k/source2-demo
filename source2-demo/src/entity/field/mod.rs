@@ -3,6 +3,10 @@ mod encoder;
 mod model;
 mod path;
 mod properties;
+#[cfg(feature = "entity-field-selection")]
+mod selection;
+#[cfg(feature = "entity-field-selection")]
+pub(crate) use selection::Selection;
 mod serializer;
 mod state;
 mod r#type;

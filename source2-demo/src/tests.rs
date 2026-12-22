@@ -2858,6 +2858,55 @@ mod field_names {
         Rc::new(serializer)
     }
 
+    #[cfg(feature = "entity-field-selection")]
+    #[test]
+    fn nested_selection_combines_wildcards_fixed_indices_and_pointer_state() {
+        use crate::parser::FieldSelection;
+        use crate::{Class, FieldSet};
+        crate::fields! {
+            pub Players {
+                health[player]: u32 = "players.*.body.hp",
+                slot[player]: u32 = "players.*.items.0003",
+                special[slot]: u32 = "players.0002.items.*",
+                missing: u32 = "players.0001.unknown",
+            }
+        }
+        let mut body = Serializer::default();
+        body.fields.push(field("hp", FieldModel::Value));
+        body.fields.push(field("other", FieldModel::Value));
+        let mut player = Serializer::default();
+        player
+            .fields
+            .push(field("body", FieldModel::Pointer(body.into())));
+        player.fields.push(field("items", FieldModel::Array));
+        player.fields.push(field("untracked", FieldModel::Value));
+        let mut schema = Serializer::default();
+        schema
+            .fields
+            .push(field("players", FieldModel::Vector(player.into())));
+        let class = Class::new(1, "Team".into(), schema.into());
+        let mask = class.selection_mask(&[FieldSelection {
+            roots: None,
+            sets: &[(|_| true, Players::COMPILED)],
+        }]);
+        let readers = Players::new(&class);
+        let entity = crate::Entity::new(0, 1, class.into(), Default::default());
+        assert_eq!(readers.health(&entity, 0), None);
+        assert_eq!(readers.slot(&entity, 0), None);
+        assert_eq!(readers.special(&entity, 0), None);
+        assert_eq!(readers.missing(&entity), None);
+        let players = &mask[0];
+        assert!(players.retains(&[]));
+        for player in [0, 2, 500] {
+            assert!(players.retains(&[player, 0]));
+            assert!(players.retains(&[player, 0, 0]));
+            assert!(!players.retains(&[player, 0, 1]));
+            assert!(players.retains(&[player, 1, 3]));
+            assert_eq!(players.retains(&[player, 1, 4]), player == 2);
+            assert!(!players.retains(&[player, 2]));
+        }
+    }
+
     #[test]
     fn nested_player_fields_follow_wildcards_in_path_order() {
         use crate::{Class, Entity, FieldValue, IndexedFieldHandle};
@@ -3917,6 +3966,17 @@ mod path_reader {
 }
 
 #[cfg(feature = "entity-field-selection")]
+fn selected_roots(class: &crate::Class) -> Vec<bool> {
+    class
+        .selected
+        .as_deref()
+        .unwrap()
+        .iter()
+        .map(|root| root.retains(&[]))
+        .collect()
+}
+
+#[cfg(feature = "entity-field-selection")]
 fn load_selection_classes(parser: &mut Parser<'_>) {
     use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
     use crate::parser::DemoCommands;
@@ -3972,14 +4032,13 @@ fn field_sets_combine_with_class_and_literal_filters() {
     assert_eq!(fields.hp(&entity, 0), None);
     assert_eq!(fields.pos(&entity), None);
 
+    let [(matches, paths)] = Selected.tracked_field_sets() else {
+        panic!()
+    };
+    assert!(matches("TeamBlue"));
+    assert!(!matches("Other"));
+    assert_eq!(paths.len(), 2);
     let keep = Selected.field_tracking_filter().unwrap();
-    for root in ["players", "node.players", "body", "body.x"] {
-        assert!(keep("TeamBlue", root, true), "{root}");
-        assert!(!keep("Other", root, true));
-    }
-    for root in ["player", "playersExtra", "body.xy", "x"] {
-        assert!(!keep("TeamBlue", root, false), "{root}");
-    }
     assert!(keep("Other", "clock", false));
 }
 
@@ -4048,8 +4107,8 @@ fn observers_share_selected_fields_unless_one_needs_full_state() {
     assert!(parser.global_mask.contains(Interests::ENTITY_STATE));
     load_selection_classes(&mut parser);
     let classes = &parser.context.classes.classes_vec;
-    assert_eq!(classes[0].selected.as_deref().unwrap(), [true, false, true]);
-    assert_eq!(classes[1].selected.as_deref().unwrap(), [true; 3]);
+    assert_eq!(selected_roots(&classes[0]), [true, false, true]);
+    assert_eq!(selected_roots(&classes[1]), [true; 3]);
 
     for full_first in [true, false] {
         let mut parser = Parser::from_slice(&replay).unwrap();
@@ -4182,8 +4241,8 @@ fn tracked_state_includes_callback_fields_without_broadening_callbacks() {
     let observer = parser.add_observer(Combined(Vec::new()));
     load_selection_classes(&mut parser);
     let classes = &parser.context.classes.classes_vec;
-    assert_eq!(classes[0].selected.as_deref().unwrap(), [true, true, false]);
-    assert_eq!(classes[1].selected.as_deref().unwrap(), [true, false, true]);
+    assert_eq!(selected_roots(&classes[0]), [true, true, false]);
+    assert_eq!(selected_roots(&classes[1]), [true, false, true]);
     let keep = observer.borrow().field_tracking_filter().unwrap();
     assert!(keep("CTest", "items", true));
     assert!(!keep("CTest", "item", true));

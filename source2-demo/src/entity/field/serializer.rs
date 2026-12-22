@@ -223,11 +223,23 @@ impl Serializer {
         &self,
         parts: impl Iterator<Item = Segment<'a>> + Clone,
     ) -> Option<(FieldPath, [u8; N])> {
+        let mut slots = [0; N];
+        let mut next = slots.iter_mut();
+        let fp = self.resolve_path(parts, |slot| {
+            *next.next()? = slot;
+            Some(())
+        })?;
+        (next.len() == 0).then_some((fp, slots))
+    }
+
+    pub(crate) fn resolve_path<'a>(
+        &self,
+        parts: impl Iterator<Item = Segment<'a>> + Clone,
+        mut wildcard: impl FnMut(u8) -> Option<()>,
+    ) -> Option<FieldPath> {
         let mut parts = parts.peekable();
         let mut serializer = self;
         let mut fp = FieldPath::default();
-        let mut slots = [0; N];
-        let mut next = slots.iter_mut();
         loop {
             let first = parts.next()?.text;
             let (index, field) = serializer.fields.iter().enumerate().find(|(_, field)| {
@@ -259,7 +271,7 @@ impl Serializer {
                 FieldModel::Array | FieldModel::ValueVector(_) | FieldModel::Vector(_) => {
                     let part = parts.next()?;
                     let value = if part.wildcard {
-                        *next.next()? = fp.last;
+                        wildcard(fp.last)?;
                         0
                     } else {
                         part.index?
@@ -277,7 +289,7 @@ impl Serializer {
                 }
             }
         }
-        (next.len() == 0).then_some((fp, slots))
+        Some(fp)
     }
 
     pub(crate) fn get_paths<'a>(

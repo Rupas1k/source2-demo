@@ -34,7 +34,10 @@ pub(crate) struct FieldUpdateRecipient {
 }
 
 #[cfg(feature = "entity-field-selection")]
-type FieldSelection = fn(&str, &str, bool) -> bool;
+pub(crate) struct FieldSelection {
+    pub(crate) roots: Option<fn(&str, &str, bool) -> bool>,
+    pub(crate) sets: &'static [crate::__paths::TrackedFields],
+}
 
 /// Main parser for Source 2 demo files.
 ///
@@ -418,9 +421,13 @@ where
                 );
             } else if first || !self.field_selection.is_empty() {
                 // An empty selection after the first entity observer means full state.
-                match rc.borrow().field_tracking_filter() {
-                    Some(filter) => self.field_selection.push(filter),
-                    None => self.field_selection.clear(),
+                let observer = rc.borrow();
+                let roots = observer.field_tracking_filter();
+                let sets = observer.tracked_field_sets();
+                if roots.is_none() && sets.is_empty() {
+                    self.field_selection.clear();
+                } else {
+                    self.field_selection.push(FieldSelection { roots, sets });
                 }
             }
         }

@@ -92,20 +92,13 @@ pub trait FieldSet {
     /// Property paths, including any wildcard indices, in declaration order.
     const PATHS: &'static [&'static str];
 
-    /// Whether a serializer root can contain a declared property.
-    ///
-    /// A root may include a send-node prefix omitted by the caller.
-    fn matches_root(root: &str) -> bool {
-        let short = root.rsplit_once('.').map(|(_, name)| name);
-        Self::PATHS.iter().any(|path| {
-            let matches = |name: &str| {
-                path.strip_prefix(name)
-                    .is_some_and(|tail| tail.is_empty() || tail.starts_with('.'))
-            };
-            matches(root) || short.is_some_and(matches)
-        })
-    }
+    /// Compiled paths used to select fields when a class is loaded.
+    #[doc(hidden)]
+    const COMPILED: &'static [&'static [Segment<'static>]];
 }
+
+#[doc(hidden)]
+pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>]]);
 
 /// Declare reusable typed property readers for one entity class.
 ///
@@ -144,8 +137,8 @@ pub trait FieldSet {
 /// [`Class::indexed_field`](crate::Class::indexed_field) for resolution errors.
 ///
 /// With the `entity-field-selection` feature, the same declaration can select
-/// state. Tracking a nested path retains the entire top-level subtree, including
-/// all vector elements. Class filters apply to the whole set. Repeat the
+/// state. Nested paths retain their ancestors and the requested children. A
+/// wildcard selects every index at that level. Repeat the
 /// attribute to combine sets or individual filters. Tracking does not create
 /// handles or subscribe to updates.
 ///
@@ -183,6 +176,8 @@ macro_rules! fields {
 
         impl $crate::FieldSet for $name {
             const PATHS: &'static [&'static str] = &[$($path),+];
+            const COMPILED: &'static [&'static [$crate::__paths::Segment<'static>]] =
+                &[$($crate::fields!(@parts $path $($(, $index)+)?)),+];
         }
 
         impl $name {
@@ -207,12 +202,17 @@ macro_rules! fields {
     (@type $ty:ty, $($index:ident),+) => {
         $crate::IndexedFieldHandle<$ty, { [$(stringify!($index)),+].len() }>
     };
+    (@parts $path:literal $(, $index:ident)*) => {
+        &$crate::__paths::compile::<{ $crate::__paths::segment_count($path) }>(
+            $path, [$(stringify!($index),)* ""].len() - 1
+        )
+    };
     (@resolve $class:ident, $path:literal) => {{
-        const PARTS: &[$crate::__paths::Segment<'static>] = &$crate::__paths::compile::<{ $crate::__paths::segment_count($path) }>($path, 0);
+        const PARTS: &[$crate::__paths::Segment<'static>] = $crate::fields!(@parts $path);
         $class.compiled_field(PARTS)
     }};
     (@resolve $class:ident, $path:literal, $($index:ident),+) => {{
-        const PARTS: &[$crate::__paths::Segment<'static>] = &$crate::__paths::compile::<{ $crate::__paths::segment_count($path) }>($path, [$(stringify!($index)),+].len());
+        const PARTS: &[$crate::__paths::Segment<'static>] = $crate::fields!(@parts $path, $($index),+);
         $class.compiled_indexed(PARTS)
     }};
     (@read $entity:ident, $field:expr) => { $entity.get($field) };
