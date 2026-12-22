@@ -1,3 +1,5 @@
+#[cfg(feature = "entity-field-selection")]
+use crate::entity::field::FieldModel;
 use crate::entity::field::Serializer;
 use crate::error::ClassError;
 use crate::HashMap;
@@ -234,5 +236,29 @@ impl Class {
     /// ```
     pub fn id(&self) -> i32 {
         self.id
+    }
+
+    /// Root-field mask for selective parsing. An empty mask keeps no fields.
+    /// Each kept root retains its whole subtree.
+    #[cfg(feature = "entity-field-selection")]
+    pub(crate) fn selection_mask(&self, filters: &[fn(&str, &str, bool) -> bool]) -> Box<[bool]> {
+        let mut name = String::new();
+        let mut selected: Vec<bool> = self
+            .serializer
+            .fields
+            .iter()
+            .map(|field| {
+                name.clear();
+                field.append_name(&mut name);
+                let has_children = !matches!(field.model, FieldModel::Value);
+                filters
+                    .iter()
+                    .any(|select| select(self.name.as_ref(), &name, has_children))
+            })
+            .collect();
+        if !selected.iter().any(|&keep| keep) {
+            selected.clear();
+        }
+        selected.into_boxed_slice()
     }
 }

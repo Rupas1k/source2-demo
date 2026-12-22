@@ -159,24 +159,7 @@ where
             #[cfg(feature = "entity-field-selection")]
             let class = if !self.field_selection.is_empty() {
                 let mut class = class;
-                let mut name = String::new();
-                let mut selected: Vec<bool> = class
-                    .serializer
-                    .fields
-                    .iter()
-                    .map(|field| {
-                        name.clear();
-                        field.append_name(&mut name);
-                        let has_children = !matches!(field.model, FieldModel::Value);
-                        self.field_selection
-                            .iter()
-                            .any(|select| select(network_name, &name, has_children))
-                    })
-                    .collect();
-                if !selected.iter().any(|&keep| keep) {
-                    selected.clear();
-                }
-                class.selected = Some(selected.into_boxed_slice());
+                class.selected = Some(class.selection_mask(&self.field_selection));
                 class
             } else {
                 class
