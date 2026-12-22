@@ -9,7 +9,7 @@ fields! {
 }
 
 struct LifeState {
-    fields: HashMap<i32, LifeFields>,
+    fields: Vec<Option<LifeFields>>,
     current_life_state: HashMap<u32, i32>,
     output: Box<dyn Write>,
 }
@@ -17,7 +17,7 @@ struct LifeState {
 impl Default for LifeState {
     fn default() -> Self {
         LifeState {
-            fields: HashMap::default(),
+            fields: Vec::new(),
             current_life_state: HashMap::default(),
             output: Box::new(std::io::stdout()),
         }
@@ -30,10 +30,11 @@ impl LifeState {
     #[on_entity]
     fn handle_entities(&mut self, ctx: &Context, entity: &Entity) -> ObserverResult {
         let class = entity.class();
-        let fields = self
-            .fields
-            .entry(class.id())
-            .or_insert_with(|| LifeFields::new(class));
+        let id = class.id() as usize;
+        if id >= self.fields.len() {
+            self.fields.resize_with(id + 1, || None);
+        }
+        let fields = self.fields[id].get_or_insert_with(|| LifeFields::new(class));
         if let Some(new_state) = fields.life_state(entity) {
             let old_state: i32 = *self.current_life_state.get(&entity.index()).unwrap_or(&2);
             if old_state != new_state {
