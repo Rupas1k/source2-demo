@@ -1413,12 +1413,17 @@ mod tick_boundary {
         let mut jumped = Parser::from_reader(Cursor::new(&replay)).unwrap();
         let silent = jumped.register_observer::<DemoLifecycleObserver>();
         jumped.jump_to_tick(5).unwrap();
+        assert!(silent.borrow().demo_commands.is_empty());
         assert!(silent.borrow().tick_starts.is_empty());
         assert!(silent.borrow().tick_ends.is_empty());
         assert_eq!(jumped.replay_position(), position);
 
         jumped.run_to_tick(10).unwrap();
         assert_eq!(silent.borrow().tick_ends, vec![10]);
+
+        silent.borrow_mut().demo_commands.clear();
+        jumped.jump_to_tick(5).unwrap();
+        assert!(silent.borrow().demo_commands.is_empty());
     }
 }
 

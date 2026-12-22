@@ -172,17 +172,17 @@ where
         #[cfg(feature = "deadlock")]
         self.citadel_combat_log.clear();
 
+        let observers = mem::take(&mut self.observers);
         self.seeking = true;
         let result = self.jump_without_observers(target_tick);
         self.seeking = false;
+        self.skip_deltas = false;
+        self.observers = observers;
         result
     }
 }
 
-impl<'a, R> Parser<'a, R>
-where
-    R: MessageReader,
-{
+impl<R: MessageReader> Parser<'_, R> {
     fn jump_without_observers(&mut self, target_tick: u32) -> Result<(), ParserError> {
         if self.context.tick != u32::MAX && target_tick < self.context.tick {
             self.context.last_full_packet_tick = u32::MAX;
@@ -201,15 +201,9 @@ where
             self.prologue()?;
         }
 
-        let observers = mem::take(&mut self.observers);
-        let result = self.seek_to_tick(target_tick);
-        self.skip_deltas = false;
-        self.observers = observers;
-        result
+        self.seek_to_tick(target_tick)
     }
-}
 
-impl<R: MessageReader> Parser<'_, R> {
     /// Emits `on_tick_end` once for the current tick. A tick that was never
     /// started (`u32::MAX`) and a tick that already ended are left alone.
     pub(crate) fn finish_tick(&mut self) -> Result<(), ParserError> {
