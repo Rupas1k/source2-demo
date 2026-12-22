@@ -203,19 +203,18 @@ impl Serializer {
         path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()))
     }
 
-    pub(crate) fn indexed_path(&self, name: &str) -> Option<(FieldPath, usize)> {
-        let mut slot = None;
+    pub(crate) fn indexed_path<const N: usize>(&self, name: &str) -> Option<(FieldPath, [u8; N])> {
+        let mut slots = [0; N];
+        let mut next = slots.iter_mut();
         let path = self.resolve_path(name, |depth, index| {
             if index == "*" {
-                if slot.replace(depth).is_some() {
-                    return None;
-                }
+                *next.next()? = depth as u8;
                 Some(0)
             } else {
                 index.parse().ok()
             }
         })?;
-        Some((path, slot?))
+        (N > 0 && next.len() == 0).then_some((path, slots))
     }
 
     fn resolve_path(

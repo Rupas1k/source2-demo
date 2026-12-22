@@ -18,11 +18,30 @@ pub struct FieldHandle<T> {
     marker: PhantomData<fn() -> T>,
 }
 
-/// A class-specific property with one array or vector index supplied at read time.
+/// A property with `N` array or vector indices supplied at read time.
+///
+/// Indices replace wildcards from left to right. Fixed indices stay unchanged.
+/// Handles are specific to one class and replay.
 #[derive(Clone, Debug)]
-pub struct IndexedFieldHandle<T> {
+pub struct IndexedFieldHandle<T, const N: usize = 1> {
     pub(super) field: FieldHandle<T>,
-    pub(super) slot: usize,
+    pub(super) slots: [u8; N],
+}
+
+impl<T, const N: usize> IndexedFieldHandle<T, N> {
+    /// Resolve a path with exactly `N` wildcard indices, where `N` is positive.
+    /// Use [`Entity::get_at_indices`](crate::Entity::get_at_indices) to read it.
+    /// Invalid paths and mismatched wildcard counts return an error.
+    pub fn new(class: &Class, name: &str) -> Result<Self, SerializerError> {
+        let (path, slots) = class
+            .serializer
+            .indexed_path(name)
+            .ok_or_else(|| SerializerError::NoFieldPath(name.to_owned()))?;
+        Ok(Self {
+            field: class.handle(path),
+            slots,
+        })
+    }
 }
 
 /// Container for all entity classes in a replay.
@@ -261,16 +280,9 @@ impl Class {
     /// Resolve a property with one wildcard index for [`Entity::get_at`](crate::Entity::get_at).
     ///
     /// For example, use `m_hItems.*` or `m_vecPlayerTeamData.*.m_iKills`.
-    /// Reuse the handle within this class and replay.
+    /// For multiple wildcards use [`IndexedFieldHandle::new`].
     pub fn indexed_field<T>(&self, name: &str) -> Result<IndexedFieldHandle<T>, SerializerError> {
-        let (path, slot) = self
-            .serializer
-            .indexed_path(name)
-            .ok_or_else(|| SerializerError::NoFieldPath(name.to_owned()))?;
-        Ok(IndexedFieldHandle {
-            field: self.handle(path),
-            slot,
-        })
+        IndexedFieldHandle::new(self, name)
     }
 
     /// Resolve a property name once for use with [`Entity::get`](crate::Entity::get).

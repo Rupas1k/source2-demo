@@ -294,8 +294,35 @@ impl Entity {
     where
         &'a FieldValue: TryInto<T>,
     {
+        self.get_at_indices(field, [index])
+    }
+
+    /// Read a nested property, replacing each `*` in order with one index.
+    /// Missing elements or indices outside the field path range return `None`.
+    ///
+    /// ```
+    /// use source2_demo::prelude::*;
+    /// # fn example(resource: &Entity) -> anyhow::Result<()> {
+    /// let event_id = IndexedFieldHandle::<u32, 2>::new(
+    ///     resource.class(), "m_vecPlayerTeamData.*.m_vecPlayerEventData.*.m_iEventID",
+    /// )?;
+    /// let id = resource.get_at_indices(&event_id, [2, 0]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[inline]
+    pub fn get_at_indices<'a, T, const N: usize>(
+        &'a self,
+        field: &IndexedFieldHandle<T, N>,
+        indices: [usize; N],
+    ) -> Option<T>
+    where
+        &'a FieldValue: TryInto<T>,
+    {
         let mut path = field.field.path;
-        path.path[field.slot] = index.try_into().ok()?;
+        for (slot, index) in field.slots.into_iter().zip(indices) {
+            path.path[usize::from(slot)] = index.try_into().ok()?;
+        }
         self.read_handle(&field.field, &path)
     }
 
