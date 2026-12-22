@@ -436,9 +436,13 @@ where
     }
 
     pub(crate) fn prologue(&mut self) -> Result<(), ParserError> {
-        if self.prologue_completed && self.context.tick != u32::MAX {
+        if self.prologue_completed {
             return Ok(());
         }
+        self.read_prologue()
+    }
+
+    fn read_prologue(&mut self) -> Result<(), ParserError> {
 
         let mut message = OuterMessage::default();
         while self.reader.read_next_into(&mut message)? {

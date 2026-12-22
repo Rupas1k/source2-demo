@@ -1349,6 +1349,33 @@ mod tick_boundary {
     use super::*;
 
     #[test]
+    fn resume_before_the_first_gameplay_tick() {
+        let replay = replay_with_playback_ticks(
+            20,
+            &[
+                (EDemoCommands::DemSyncTick, 0, sync_payload()),
+                (EDemoCommands::DemPacket, 5, demo_packet_payload(&[])),
+                (EDemoCommands::DemStop, 20, vec![]),
+            ],
+        );
+        for jump in [false, true] {
+            let mut parser = Parser::from_slice(&replay).unwrap();
+            let observer = parser.register_observer::<DemoLifecycleObserver>();
+            if jump {
+                parser.jump_to_tick(2).unwrap();
+            } else {
+                parser.run_to_tick(2).unwrap();
+            }
+            parser.run_to_tick(5).unwrap();
+            assert_eq!(parser.context().tick(), 5);
+            let observer = observer.borrow();
+            assert_eq!(observer.tick_starts, [5]);
+            assert_eq!(observer.tick_ends, [5]);
+            assert_eq!(observer.stops, 0);
+        }
+    }
+
+    #[test]
     fn run_to_tick_processes_every_command_at_the_target_tick() {
         let first = demo_packet_payload(&[(1, &[1])]);
         let second = demo_packet_payload(&[(1, &[2, 2])]);
