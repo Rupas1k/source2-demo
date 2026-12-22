@@ -1,6 +1,4 @@
 use source2_demo::prelude::*;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::io::BufReader;
 
 fields! {
@@ -11,7 +9,7 @@ fields! {
 
 #[derive(Default)]
 struct HeroHealth {
-    fields: RefCell<HashMap<i32, LifeFields>>,
+    fields: ClassFields<LifeFields>,
 }
 
 #[observer]
@@ -26,13 +24,7 @@ impl HeroHealth {
         if event != EntityEvents::Updated {
             return false;
         }
-        let class = entity.class();
-        self.fields
-            .borrow_mut()
-            .entry(class.id())
-            .or_insert_with(|| LifeFields::new(class))
-            .life_state(entity)
-            == Some(0)
+        self.fields.get(entity.class()).life_state(entity) == Some(0)
     }
 
     // The callback adds health to the selection automatically.

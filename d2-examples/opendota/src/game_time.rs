@@ -29,7 +29,7 @@ impl Singleton {
 #[derive(Default)]
 pub struct GameTime {
     rules: Singleton,
-    fields: std::cell::OnceCell<crate::fields::ClockFields>,
+    fields: ClassFields<crate::fields::ClockFields>,
     start_time: Option<f32>,
     observers: Vec<Rc<RefCell<dyn GameTimeObserver + 'static>>>,
 }
@@ -49,7 +49,7 @@ impl GameTime {
             bail!("No CDOTAGamerulesProxy.")
         };
 
-        let clock = self.fields.get_or_init(|| crate::fields::ClockFields::new(game_rules.class()));
+        let clock = self.fields.get(game_rules.class());
         if let Some(time) = clock.game_time(game_rules) {
             return Ok((time * 30.0).round() as i32);
         }
@@ -80,8 +80,10 @@ impl GameTime {
             return Ok(());
         };
 
-        let clock = self.fields.get_or_init(|| crate::fields::ClockFields::new(game_rules.class()));
-        let start_time: f32 = clock.game_start_time(game_rules).context("m_pGameRules.m_flGameStartTime")?;
+        let start_time: f32 = {
+            let clock = self.fields.get(game_rules.class());
+            clock.game_start_time(game_rules).context("m_pGameRules.m_flGameStartTime")?
+        };
 
         if start_time > 0.0 {
             self.start_time = Some(start_time);

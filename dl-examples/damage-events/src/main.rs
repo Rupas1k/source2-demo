@@ -10,7 +10,7 @@ fields! {
 
 #[derive(Default)]
 struct DamageEvents {
-    names: std::collections::HashMap<i32, NameFields>,
+    names: ClassFields<NameFields>,
 }
 
 #[observer]
@@ -19,12 +19,9 @@ struct DamageEvents {
 impl DamageEvents {
     fn get_entity_name(&mut self, ctx: &Context, index: usize) -> anyhow::Result<String> {
         let entity = ctx.entities().get_by_index(index)?;
-        let class = entity.class();
-        let fields = self
+        let index = self
             .names
-            .entry(class.id())
-            .or_insert_with(|| NameFields::new(class));
-        let index = fields
+            .get(entity.class())
             .name_index(entity)
             .ok_or_else(|| anyhow::anyhow!("missing entity name index"))?;
         let names = ctx.string_tables().get_by_name("EntityNames")?;

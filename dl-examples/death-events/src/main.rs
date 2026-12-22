@@ -3,7 +3,7 @@ use std::io::BufReader;
 
 #[derive(Default)]
 struct DeathEvents {
-    names: std::collections::HashMap<i32, NameFields>,
+    names: ClassFields<NameFields>,
 }
 
 fields! {
@@ -19,12 +19,9 @@ fields! {
 impl DeathEvents {
     fn get_hero_name(&mut self, ctx: &Context, handle: usize) -> anyhow::Result<String> {
         let entity = ctx.entities().get_by_handle(handle)?;
-        let class = entity.class();
-        let fields = self
+        let index = self
             .names
-            .entry(class.id())
-            .or_insert_with(|| NameFields::new(class));
-        let index = fields
+            .get(entity.class())
             .name_index(entity)
             .ok_or_else(|| anyhow::anyhow!("missing hero name index"))?;
         let names = ctx.string_tables().get_by_name("EntityNames")?;
