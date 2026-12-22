@@ -72,15 +72,13 @@ impl FieldReader {
     ) {
         let serializer = &class.serializer;
         #[cfg(feature = "entity-field-selection")]
-        if let Some(roots) = &class.selected {
+        if let Some(mask) = &class.selected {
             let mut on_write = on_write;
             let end = _bits.map(|n| bit_position(reader) + n);
-            if !roots.is_empty() || end.is_none() {
+            if !mask.roots.is_empty() || end.is_none() {
                 let count = self.read_paths(reader);
                 let paths = &self.paths_buf[..count];
-                let selected = |fp: &FieldPath| {
-                    !roots.is_empty() && roots[fp.path[0] as usize].retains(&fp.as_slice()[1..])
-                };
+                let selected = |fp: &FieldPath| mask.retains(fp);
                 let last = if end.is_some() {
                     match paths {
                         [path] => usize::from(selected(path)),

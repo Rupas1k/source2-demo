@@ -2895,15 +2895,77 @@ mod field_names {
         assert_eq!(readers.slot(&entity, 0), None);
         assert_eq!(readers.special(&entity, 0), None);
         assert_eq!(readers.missing(&entity), None);
-        let players = &mask[0];
-        assert!(players.retains(&[]));
+        let players = |path: &[u16]| {
+            let mut fp = crate::entity::field::FieldPath::default();
+            fp.path[0] = 0;
+            for &index in path {
+                fp.push(index);
+            }
+            mask.retains(&fp)
+        };
+        assert!(players(&[]));
         for player in [0, 2, 500] {
-            assert!(players.retains(&[player, 0]));
-            assert!(players.retains(&[player, 0, 0]));
-            assert!(!players.retains(&[player, 0, 1]));
-            assert!(players.retains(&[player, 1, 3]));
-            assert_eq!(players.retains(&[player, 1, 4]), player == 2);
-            assert!(!players.retains(&[player, 2]));
+            assert!(players(&[player, 0]));
+            assert!(players(&[player, 0, 0]));
+            assert!(!players(&[player, 0, 1]));
+            assert!(players(&[player, 1, 3]));
+            assert_eq!(players(&[player, 1, 4]), player == 2);
+            assert!(!players(&[player, 2]));
+        }
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[test]
+    fn nested_selection_skips_siblings_and_preserves_payload_alignment() {
+        use crate::entity::field::FieldState;
+        use crate::parser::FieldSelection;
+        use crate::stream::reader::{BitsReader, FieldReader, SliceReader};
+        use crate::{Class, Entity, FieldSet};
+
+        crate::fields! { Position { y: u32 = "body.y" } }
+        let mut body = Serializer::default();
+        for name in ["x", "y", "z"] {
+            body.fields.push(field(name, FieldModel::Value));
+        }
+        let mut schema = Serializer::default();
+        schema
+            .fields
+            .push(field("body", FieldModel::Pointer(body.into())));
+        let mut class = Class::new(1, "Pawn".into(), schema.into());
+        let position = || FieldSelection {
+            roots: None,
+            sets: &[(|_| true, Position::COMPILED)],
+        };
+        let entire = || FieldSelection {
+            roots: Some(|_, name, _| name == "body"),
+            sets: &[],
+        };
+        let z = class.serializer.get_path("body.z").unwrap();
+        for filters in [[position(), entire()], [entire(), position()]] {
+            assert!(class.selection_mask(&filters).retains(&z));
+        }
+        class.selected = Some(class.selection_mask(&[position()]));
+        let class = Rc::new(class);
+        let fields = Position::new(&class);
+        let mut decoder = FieldReader::default();
+        for bits in [None, Some(36)] {
+            // PushOneLeftDeltaOneRightZero, two PlusOne codes, Finish, three varints.
+            let mut reader = SliceReader::new(&[0x5b, 0x14, 0x20, 0x30, 0x50]);
+            let mut state = FieldState::default();
+            let mut writes = Vec::new();
+            decoder.read_fields_with(&mut reader, &class, &mut state, bits, |path, _, _| {
+                writes.push(path.as_slice().to_vec())
+            });
+            assert_eq!(writes, [vec![0, 1]]);
+            assert_eq!(reader.read_bits(4), 5);
+            assert!(state
+                .get_value(&class.serializer.get_path("body.x").unwrap())
+                .is_none());
+            assert!(state
+                .get_value(&class.serializer.get_path("body.z").unwrap())
+                .is_none());
+            let entity = Entity::new(0, 1, class.clone(), state);
+            assert_eq!(fields.y(&entity), Some(2));
         }
     }
 
@@ -3966,14 +4028,8 @@ mod path_reader {
 }
 
 #[cfg(feature = "entity-field-selection")]
-fn selected_roots(class: &crate::Class) -> Vec<bool> {
-    class
-        .selected
-        .as_deref()
-        .unwrap()
-        .iter()
-        .map(|root| root.retains(&[]))
-        .collect()
+fn selected_roots(class: &crate::Class) -> &[bool] {
+    &class.selected.as_ref().unwrap().roots
 }
 
 #[cfg(feature = "entity-field-selection")]

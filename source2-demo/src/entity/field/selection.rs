@@ -3,7 +3,7 @@ use crate::parser::FieldSelection;
 use crate::Class;
 
 #[derive(Clone, Default)]
-pub(crate) enum Selection {
+enum Node {
     #[default]
     Skip,
     All,
@@ -11,13 +11,13 @@ pub(crate) enum Selection {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Children {
+struct Children {
     // Fixed array indices can be large, so store only selected entries.
-    fixed: Vec<(u16, Selection)>,
-    any: Selection,
+    fixed: Vec<(u16, Node)>,
+    any: Node,
 }
 
-impl Selection {
+impl Node {
     fn insert(&mut self, path: &[u16], wildcards: u8) {
         let Some((&index, rest)) = path.split_first() else {
             *self = Self::All;
@@ -45,7 +45,7 @@ impl Selection {
     }
 
     #[inline]
-    pub(crate) fn retains(&self, path: &[u16]) -> bool {
+    fn retains(&self, path: &[u16]) -> bool {
         match self {
             Self::Skip => false,
             Self::All => true,
@@ -68,9 +68,52 @@ impl Children {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct Selection {
+    pub(crate) roots: Box<[bool]>,
+    nested: Vec<(u16, Node)>,
+}
+
+impl Selection {
+    fn insert(&mut self, count: usize, root: u16, path: &[u16], wildcards: u8) {
+        if self.roots.is_empty() {
+            self.roots = vec![false; count].into_boxed_slice();
+        }
+        let selected = &mut self.roots[root as usize];
+        // A selected root without a nested mask retains its entire subtree.
+        if path.is_empty() {
+            self.nested.retain(|(index, _)| *index != root);
+        } else if !*selected {
+            let mut node = Node::Skip;
+            node.insert(path, wildcards);
+            self.nested.push((root, node));
+        } else if let Some((_, node)) = self.nested.iter_mut().find(|(index, _)| *index == root) {
+            node.insert(path, wildcards);
+        }
+        *selected = true;
+    }
+
+    #[inline]
+    pub(crate) fn retains(&self, fp: &super::FieldPath) -> bool {
+        let root = fp.path[0];
+        self.roots.get(root as usize).copied().unwrap_or(false)
+            && (fp.last == 0
+                || self.nested.is_empty()
+                || self.retains_child(root, &fp.as_slice()[1..]))
+    }
+
+    fn retains_child(&self, root: u16, path: &[u16]) -> bool {
+        self.nested
+            .iter()
+            .find(|(index, _)| *index == root)
+            .is_none_or(|(_, node)| node.retains(path))
+    }
+}
+
 impl Class {
-    pub(crate) fn selection_mask(&self, filters: &[FieldSelection]) -> Box<[Selection]> {
-        let mut roots = vec![Selection::Skip; self.serializer.fields.len()];
+    pub(crate) fn selection_mask(&self, filters: &[FieldSelection]) -> Selection {
+        let mut mask = Selection::default();
+        let count = self.serializer.fields.len();
         let mut name = String::new();
         for filter in filters {
             for &(matches, paths) in filter.sets {
@@ -85,12 +128,11 @@ impl Class {
                     }) else {
                         continue;
                     };
-                    let (root, rest) = path.as_slice().split_first().unwrap();
-                    roots[*root as usize].insert(rest, wildcards >> 1);
+                    mask.insert(count, path.path[0], &path.as_slice()[1..], wildcards >> 1);
                 }
             }
             if let Some(keep) = filter.roots {
-                for (root, field) in roots.iter_mut().zip(&self.serializer.fields) {
+                for (index, field) in self.serializer.fields.iter().enumerate() {
                     name.clear();
                     field.append_name(&mut name);
                     if keep(
@@ -98,14 +140,11 @@ impl Class {
                         &name,
                         !matches!(field.model, FieldModel::Value),
                     ) {
-                        *root = Selection::All;
+                        mask.insert(count, index as u16, &[], 0);
                     }
                 }
             }
         }
-        if roots.iter().all(|root| matches!(root, Selection::Skip)) {
-            roots.clear();
-        }
-        roots.into_boxed_slice()
+        mask
     }
 }

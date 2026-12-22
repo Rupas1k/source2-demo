@@ -224,7 +224,7 @@ pub struct Class {
     pub(crate) name: Box<str>,
     pub(crate) serializer: Rc<Serializer>,
     #[cfg(feature = "entity-field-selection")]
-    pub(crate) selected: Option<Box<[Selection]>>,
+    pub(crate) selected: Option<Selection>,
 }
 
 impl Class {
