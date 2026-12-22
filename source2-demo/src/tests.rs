@@ -2813,11 +2813,50 @@ fn field_decoder_distinguishes_container_and_element_paths() {
 }
 
 mod field_names {
+    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
+    use std::rc::Rc;
+
+    fn schema() -> Rc<Serializer> {
+        let field = |name: &str, model| {
+            Rc::new(Field {
+                var_name: name.into(),
+                send_node: None,
+                field_type: Rc::new(FieldType::new("uint32")),
+                model,
+                decoder: FieldDecoder::Unsigned32,
+            })
+        };
+        let mut child = Serializer::default();
+        child.fields.push(field("hp", FieldModel::Value));
+        let mut serializer = Serializer::default();
+        serializer
+            .fields
+            .push(field("players", FieldModel::Vector(Rc::new(child))));
+        serializer.fields.push(field("items", FieldModel::Array));
+        Rc::new(serializer)
+    }
+
+    #[test]
+    fn invalid_property_paths_return_errors() {
+        let serializer = schema();
+        for name in [
+            "players.",
+            "players.0001",
+            "players.abcd.hp",
+            "players.0001.hp.extra",
+            "items.65536",
+            "items.x",
+        ] {
+            assert!(serializer.get_path(name).is_err(), "{name}");
+        }
+        assert_eq!(
+            serializer.get_path("players.0001.hp").unwrap().as_slice(),
+            &[0, 1, 0]
+        );
+    }
+
     #[test]
     fn property_lookup_keeps_the_canonical_field_name() {
-        use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
-        use std::rc::Rc;
-
         let mut serializer = Serializer::default();
         serializer.fields.push(Rc::new(Field {
             var_name: "x".into(),

@@ -198,51 +198,44 @@ impl Serializer {
         if let Some(path) = self.fp_cache.borrow().get(name) {
             return path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()));
         }
-        let mut current_serializer = self;
+        let path = self.resolve_path(name);
+        self.fp_cache.borrow_mut().insert(name, path);
+        path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()))
+    }
+
+    fn resolve_path(&self, name: &str) -> Option<FieldPath> {
+        let mut serializer = self;
         let mut fp = FieldPath::default();
         let mut offset = 0;
-        'outer: loop {
-            for (i, f) in current_serializer.fields.iter().enumerate() {
-                let Some(field_name_len) = f.name_match_len(name, offset) else {
-                    continue;
-                };
-
-                if name.len() == offset + field_name_len {
-                    fp.path[fp.last_index()] = i as u16;
-                    break 'outer;
-                }
-
-                if name.as_bytes().get(offset + field_name_len) == Some(&b'.') {
-                    fp.path[fp.last_index()] = i as u16;
-                    fp.last += 1;
-                    offset += field_name_len + 1;
-                    match &f.model {
-                        FieldModel::Array | FieldModel::ValueVector(_) => {
-                            fp.path[fp.last_index()] = name[offset..].parse::<u16>().unwrap();
-                            break 'outer;
-                        }
-                        FieldModel::Vector(serializer) => {
-                            fp.path[fp.last_index()] =
-                                name[offset..(offset + 4)].parse::<u16>().unwrap();
-                            fp.last += 1;
-                            offset += 5;
-                            current_serializer = serializer;
-                            continue 'outer;
-                        }
-                        FieldModel::Pointer(serializer) => {
-                            current_serializer = serializer;
-                            continue 'outer;
-                        }
-                        FieldModel::Value => unreachable!(),
-                    }
-                }
+        loop {
+            let (index, field, end) = serializer.fields.iter().enumerate().find_map(|(i, f)| {
+                let end = offset + f.name_match_len(name, offset)?;
+                (end == name.len() || name.as_bytes().get(end) == Some(&b'.'))
+                    .then_some((i, f, end))
+            })?;
+            let depth = fp.last_index();
+            *fp.path.get_mut(depth)? = index as u16;
+            if end == name.len() {
+                return Some(fp);
             }
-            self.fp_cache.borrow_mut().insert(name, None);
-            return Err(SerializerError::NoFieldPath(name.to_string()));
+            offset = end + 1;
+            fp.last += 1;
+            match &field.model {
+                FieldModel::Array | FieldModel::ValueVector(_) => {
+                    *fp.path.get_mut(depth + 1)? = name[offset..].parse().ok()?;
+                    return Some(fp);
+                }
+                FieldModel::Vector(inner) => {
+                    let (index, _) = name[offset..].split_once('.')?;
+                    *fp.path.get_mut(depth + 1)? = index.parse().ok()?;
+                    fp.last += 1;
+                    offset += index.len() + 1;
+                    serializer = inner;
+                }
+                FieldModel::Pointer(inner) => serializer = inner,
+                FieldModel::Value => return None,
+            }
         }
-
-        self.fp_cache.borrow_mut().insert(name, Some(fp));
-        Ok(fp)
     }
 
     pub(crate) fn get_paths<'a>(
