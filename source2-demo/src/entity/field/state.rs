@@ -80,8 +80,8 @@ impl FieldState {
     #[inline]
     fn node<'a>(children: &'a mut Vec<Self>, fp: &FieldPath) -> &'a mut Self {
         let mut node = Self::child_mut(children, fp.path[0] as usize);
-        for i in 1..=fp.last_index() {
-            node = Self::child_mut(node.children.make_mut(), fp.path[i] as usize);
+        for &index in &fp.as_slice()[1..] {
+            node = Self::child_mut(node.children.make_mut(), index as usize);
         }
         node
     }
