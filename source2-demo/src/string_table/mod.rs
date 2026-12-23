@@ -78,7 +78,7 @@ pub(crate) use rewrite::{
 
 use crate::entity::BaselineContainer;
 use crate::error::StringTableError;
-use crate::reader::{BitsReader, SliceReader};
+use crate::stream::reader::{BitsReader, SliceReader};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -170,13 +170,6 @@ impl StringTable {
     /// ```
     pub fn iter(&self) -> impl Iterator<Item = &StringTableRow> {
         self.items.iter()
-    }
-
-    /// See [`get_row`](StringTable::get_row) - this method is deprecated in
-    /// favor of the more clearly named `get_row`.
-    #[deprecated]
-    pub fn get_row_by_index(&self, idx: usize) -> Result<&StringTableRow, StringTableError> {
-        self.get_row(idx)
     }
 
     /// Gets a specific row by its index in the string table.

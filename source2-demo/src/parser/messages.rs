@@ -1,7 +1,7 @@
 use crate::error::ParserError;
-use crate::parser::demo::svc::SvcMsg;
+use crate::parser::svc::SvcMsg;
 use crate::proto::*;
-use crate::reader::{BitsReader, MessageReader};
+use crate::stream::reader::MessageReader;
 use crate::{try_observers, GameEvent, GameEventList};
 use crate::{Interests, Parser};
 
@@ -70,7 +70,7 @@ pub trait DemoMessages {
 
 impl<'a, R> DemoMessages for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn on_base_user_message(
         &mut self,
@@ -134,7 +134,7 @@ where
                 }
             }
             SvcMessages::SvcPacketEntities if self.anyone_interested(Interests::ENTITY_STATE) => {
-                self.packet_entities(CSvcMsgPacketEntities::decode(msg)?)?
+                self.packet_entities(msg)?
             }
             _ => {}
         }
@@ -162,7 +162,7 @@ where
 
     fn on_tick_start(&mut self, msg_tick: u32) -> Result<(), ParserError> {
         if msg_tick > self.context.tick {
-            self.on_tick_end()?;
+            self.finish_tick()?;
         }
 
         self.context.previous_tick = self.context.tick;
@@ -172,6 +172,7 @@ where
             return Ok(());
         }
 
+        self.tick_finalized = false;
         try_observers!(self, TICK_START, on_tick_start(&self.context))?;
         Ok(())
     }
@@ -222,7 +223,8 @@ where
         msg_type: EDotaUserMessages,
         msg: &[u8],
     ) -> Result<(), ParserError> {
-        if self.anyone_interested(Interests::COMBAT_LOG_ENTRIES)
+        if !self.seeking
+            && self.anyone_interested(Interests::COMBAT_LOG_ENTRIES)
             && msg_type == EDotaUserMessages::DotaUmCombatLogDataHltv
         {
             let entry = CMsgDotaCombatLogEntry::decode(msg)?;
@@ -257,7 +259,8 @@ where
         msg_type: CitadelUserMessageIds,
         msg: &[u8],
     ) -> Result<(), ParserError> {
-        if self.anyone_interested(Interests::CITADEL_COMBAT_LOG_ENTRIES)
+        if !self.seeking
+            && self.anyone_interested(Interests::CITADEL_COMBAT_LOG_ENTRIES)
             && msg_type == CitadelUserMessageIds::KEUserMsgCombatLogEntry
         {
             self.citadel_combat_log

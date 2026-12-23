@@ -1,8 +1,9 @@
 use crate::field_filter::{self, FieldFilter};
 use crate::protobuf_map::get_enum_from_struct;
 use crate::type_utils::{
-    is_context_type, is_demo_command_type, is_entity_events_type, is_entity_type, is_field_value_ref_type, is_field_value_type,
-    is_packet_messages_type, is_raw_field_value_type, is_rewrite_field_value_type, is_string_table_entry_type, stringify_type,
+    is_context_type, is_demo_command_type, is_entity_events_type, is_entity_type, is_field_value_ref_type, is_field_value_type, is_i32,
+    is_owned_string, is_packet_messages_type, is_payload_type, is_raw_field_value_type, is_rewrite_field_value_type, is_shared_str, is_shared_string,
+    is_string_table_entry_type, is_u32,
 };
 use proc_macro::TokenStream;
 use quote::{quote, ToTokens};
@@ -12,6 +13,7 @@ use syn::{FnArg, Ident, ItemImpl, Type};
 pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as ItemImpl);
     let struct_name = &input.self_ty;
+    let (impl_generics, _, where_clause) = input.generics.split_for_impl();
 
     let mut interests = quote!(::source2_demo::writer::RewriteInterests::empty());
     macro_rules! add_flag {
@@ -168,7 +170,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 }
                 "should_rewrite_entity" => {
                     add_flag!(ENTITY_FIELDS);
-                    let args = should_rewrite_entity_method_args(method);
+                    let args = crate::type_utils::entity_args(method, "should_rewrite_entity").unwrap_or_else(|e| e.to_compile_error());
                     should_rewrite_entity_body.extend(quote! {
                         if !self.#method_name(#args) {
                             return false;
@@ -177,7 +179,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 }
                 "should_track_entity" => {
                     add_flag!(ENTITY_FIELDS);
-                    let args = should_entity_method_args(method, "should_track_entity");
+                    let args = crate::type_utils::entity_args(method, "should_track_entity").unwrap_or_else(|e| e.to_compile_error());
                     should_track_entity_body.extend(quote! {
                         if !self.#method_name(#args) {
                             return false;
@@ -189,9 +191,10 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
         }
     }
 
+    let filter_only = !raw_field_handler && field_filters.is_empty();
     let filter_method = field_filter::rewrite_method(&field_filters, raw_field_handler);
     let ret = quote! {
-        impl ::source2_demo::writer::DemoRewriter for #struct_name {
+        impl #impl_generics ::source2_demo::writer::DemoRewriter for #struct_name #where_clause {
             fn interests(&self) -> ::source2_demo::writer::RewriteInterests {
                 #interests
             }
@@ -269,6 +272,10 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 Ok(::source2_demo::writer::MessageRewrite::Keep)
             }
 
+            fn is_entity_filter_only(&self) -> bool {
+                #filter_only
+            }
+
             #filter_method
 
             fn replace_entity_field(
@@ -277,6 +284,18 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 event: ::source2_demo::EntityEvents,
                 entity: &::source2_demo::Entity,
                 field_name: &str,
+                value: &::source2_demo::FieldValue,
+            ) -> Option<::source2_demo::FieldValue> {
+                self.replace_entity_field_by_path(ctx, event, entity, field_name, None, value)
+            }
+
+            fn replace_entity_field_by_path(
+                &mut self,
+                ctx: &::source2_demo::Context,
+                event: ::source2_demo::EntityEvents,
+                entity: &::source2_demo::Entity,
+                field_name: &str,
+                _field_path: Option<&::source2_demo::__paths::FieldPath>,
                 value: &::source2_demo::FieldValue,
             ) -> Option<::source2_demo::FieldValue> {
                 #replace_entity_field_body
@@ -317,7 +336,7 @@ fn rewrite_field_body(attr: &syn::Attribute, method: &syn::ImplItemFn, filters: 
         ensure_rewrite_field_raw_value(method)?;
     }
     let class_predicate = filter.matches_entity();
-    let field_predicate = filter.matches_field();
+    let field_predicate = filter.matches_rewrite_field();
     filters.push(filter);
     let value_predicate = rewrite_field_value_predicate(method)?;
     let args = rewrite_field_method_args(method)?;
@@ -345,16 +364,16 @@ fn rewrite_field_method_args(method: &syn::ImplItemFn) -> syn::Result<proc_macro
             continue;
         }
 
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_entity_events_type(&type_string) {
+        let ty = pat_type.ty.as_ref();
+        let arg = if is_entity_events_type(ty) {
             quote! { event }
-        } else if is_context_type(&type_string) {
+        } else if is_context_type(ty) {
             quote! { ctx }
-        } else if is_entity_type(&type_string) {
+        } else if is_entity_type(ty) {
             quote! { entity }
-        } else if type_string == "& str" {
+        } else if is_shared_str(ty) {
             quote! { field_name }
-        } else if is_field_value_ref_type(&type_string) {
+        } else if is_field_value_ref_type(ty) {
             quote! { value }
         } else {
             return Err(syn::Error::new_spanned(pat_type, "unsupported #[rewrite_field] argument"));
@@ -372,47 +391,19 @@ fn replace_entity_field_method_args(method: &syn::ImplItemFn) -> proc_macro2::To
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_context_type(&type_string) {
+        let ty = pat_type.ty.as_ref();
+        let arg = if is_context_type(ty) {
             quote! { ctx }
-        } else if is_entity_events_type(&type_string) {
+        } else if is_entity_events_type(ty) {
             quote! { event }
-        } else if is_entity_type(&type_string) {
+        } else if is_entity_type(ty) {
             quote! { entity }
-        } else if type_string == "& str" {
+        } else if is_shared_str(ty) {
             quote! { field_name }
-        } else if is_field_value_ref_type(&type_string) {
+        } else if is_field_value_ref_type(ty) {
             quote! { value }
         } else {
             quote! { compile_error!("unsupported #[replace_entity_field] argument") }
-        };
-        args.push(arg);
-    }
-
-    quote! { #(#args),* }
-}
-
-fn should_rewrite_entity_method_args(method: &syn::ImplItemFn) -> proc_macro2::TokenStream {
-    should_entity_method_args(method, "should_rewrite_entity")
-}
-
-fn should_entity_method_args(method: &syn::ImplItemFn, attribute: &str) -> proc_macro2::TokenStream {
-    let mut args = Vec::new();
-
-    for input in method.sig.inputs.iter().skip(1) {
-        let FnArg::Typed(pat_type) = input else {
-            continue;
-        };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_context_type(&type_string) {
-            quote! { ctx }
-        } else if is_entity_events_type(&type_string) {
-            quote! { event }
-        } else if is_entity_type(&type_string) {
-            quote! { entity }
-        } else {
-            let message = format!("unsupported #[{attribute}] argument");
-            quote! { compile_error!(#message) }
         };
         args.push(arg);
     }
@@ -425,8 +416,7 @@ fn rewrite_field_value_arg_index(method: &syn::ImplItemFn) -> syn::Result<usize>
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        if is_rewrite_field_value_type(&type_string) {
+        if is_rewrite_field_value_type(pat_type.ty.as_ref()) {
             return Ok(index);
         }
     }
@@ -439,8 +429,7 @@ fn ensure_rewrite_field_raw_value(method: &syn::ImplItemFn) -> syn::Result<()> {
     let Some(FnArg::Typed(pat_type)) = method.sig.inputs.iter().nth(value_arg_index) else {
         return Ok(());
     };
-    let type_string = stringify_type(pat_type.ty.as_ref());
-    if is_raw_field_value_type(&type_string) {
+    if is_raw_field_value_type(pat_type.ty.as_ref()) {
         Ok(())
     } else {
         Err(syn::Error::new_spanned(
@@ -451,14 +440,18 @@ fn ensure_rewrite_field_raw_value(method: &syn::ImplItemFn) -> syn::Result<()> {
 }
 
 fn rewrite_field_value_arg(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
-    let type_string = stringify_type(ty);
-    match type_string.as_str() {
-        "& str" => Ok(quote! { <&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).ok()?.as_str() }),
-        "String" => Ok(quote! { <&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).ok()? }),
-        "& String" => Ok(quote! { &<&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).ok()? }),
-        value if is_field_value_ref_type(value) => Ok(quote! { value }),
-        value if is_field_value_type(value) => Ok(quote! { value.clone() }),
-        _ => Ok(quote! { <&::source2_demo::FieldValue as ::std::convert::TryInto<#ty>>::try_into(value).ok()? }),
+    if is_shared_str(ty) {
+        Ok(quote! { <&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).ok()?.as_str() })
+    } else if is_owned_string(ty) {
+        Ok(quote! { <&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).ok()? })
+    } else if is_shared_string(ty) {
+        Ok(quote! { &<&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).ok()? })
+    } else if is_field_value_ref_type(ty) {
+        Ok(quote! { value })
+    } else if is_field_value_type(ty) {
+        Ok(quote! { value.clone() })
+    } else {
+        Ok(quote! { <&::source2_demo::FieldValue as ::std::convert::TryInto<#ty>>::try_into(value).ok()? })
     }
 }
 
@@ -468,15 +461,16 @@ fn rewrite_field_value_predicate(method: &syn::ImplItemFn) -> syn::Result<proc_m
         return Ok(quote! { true });
     };
     let ty = pat_type.ty.as_ref();
-    let type_string = stringify_type(ty);
-    match type_string.as_str() {
-        value if is_raw_field_value_type(value) => Ok(quote! { true }),
-        "& str" | "String" | "& String" => Ok(quote! {
+    if is_raw_field_value_type(ty) {
+        Ok(quote! { true })
+    } else if is_shared_str(ty) || is_owned_string(ty) || is_shared_string(ty) {
+        Ok(quote! {
             <&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).is_ok()
-        }),
-        _ => Ok(quote! {
+        })
+    } else {
+        Ok(quote! {
             <&::source2_demo::FieldValue as ::std::convert::TryInto<#ty>>::try_into(value).is_ok()
-        }),
+        })
     }
 }
 
@@ -487,28 +481,27 @@ fn writer_callback_method_args(method: &syn::ImplItemFn, message_arg: proc_macro
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = writer_callback_arg(&type_string, message_arg.clone());
+        let arg = writer_callback_arg(pat_type.ty.as_ref(), message_arg.clone());
         args.push(arg);
     }
 
     quote! { #(#args),* }
 }
 
-fn writer_callback_arg(type_string: &str, message_arg: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
-    if is_context_type(type_string) {
+fn writer_callback_arg(ty: &Type, message_arg: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    if is_context_type(ty) {
         quote! { ctx }
-    } else if type_string == "u32" {
+    } else if is_u32(ty) {
         quote! { tick }
-    } else if type_string == "i32" || is_demo_command_type(type_string) {
+    } else if is_i32(ty) || is_demo_command_type(ty) {
         quote! { msg_type }
-    } else if type_string == "& [u8]" {
+    } else if is_payload_type(ty) {
         quote! { payload }
-    } else if type_string == "& str" {
+    } else if is_shared_str(ty) {
         quote! { table_name }
-    } else if is_packet_messages_type(type_string) {
+    } else if is_packet_messages_type(ty) {
         quote! { messages }
-    } else if is_string_table_entry_type(type_string) {
+    } else if is_string_table_entry_type(ty) {
         quote! { entry }
     } else {
         message_arg
@@ -516,7 +509,7 @@ fn writer_callback_arg(type_string: &str, message_arg: proc_macro2::TokenStream)
 }
 
 fn packet_message_method_is_raw(method: &syn::ImplItemFn) -> bool {
-    packet_message_first_payload_arg(method).is_some_and(|type_string| type_string == "i32" || type_string == "& [u8]")
+    packet_message_first_payload_arg(method).is_some_and(|ty| is_i32(ty) || is_payload_type(ty))
 }
 
 fn packet_message_method_type(method: &syn::ImplItemFn) -> syn::Result<(Type, bool, bool)> {
@@ -524,8 +517,8 @@ fn packet_message_method_type(method: &syn::ImplItemFn) -> syn::Result<(Type, bo
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        if is_context_type(&type_string) || type_string == "u32" {
+        let ty = pat_type.ty.as_ref();
+        if is_context_type(ty) || is_u32(ty) {
             continue;
         }
         if let Type::Reference(reference) = pat_type.ty.as_ref() {
@@ -536,16 +529,16 @@ fn packet_message_method_type(method: &syn::ImplItemFn) -> syn::Result<(Type, bo
     Err(syn::Error::new_spanned(&method.sig, "#[rewrite_packet_message] needs a message argument"))
 }
 
-fn packet_message_first_payload_arg(method: &syn::ImplItemFn) -> Option<String> {
+fn packet_message_first_payload_arg(method: &syn::ImplItemFn) -> Option<&Type> {
     method.sig.inputs.iter().skip(1).find_map(|input| {
         let FnArg::Typed(pat_type) = input else {
             return None;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        if is_context_type(&type_string) || type_string == "u32" {
+        let ty = pat_type.ty.as_ref();
+        if is_context_type(ty) || is_u32(ty) {
             None
         } else {
-            Some(type_string)
+            Some(ty)
         }
     })
 }
@@ -573,7 +566,7 @@ fn extend_rewrite_packet_message_body(
 
     if is_ref {
         body.extend(quote! {
-            if msg_type == #enum_type as i32 {
+            if msg_type == ::source2_demo::proto::#enum_type as i32 {
                 let mut message = <#arg_type as ::source2_demo::proto::Message>::decode(payload)?;
                 match self.#method_name(#method_args)? {
                     ::source2_demo::writer::MessageRewrite::Keep => {}
@@ -588,7 +581,7 @@ fn extend_rewrite_packet_message_body(
         });
     } else {
         body.extend(quote! {
-            if msg_type == #enum_type as i32 {
+            if msg_type == ::source2_demo::proto::#enum_type as i32 {
                 let message = <#arg_type as ::source2_demo::proto::Message>::decode(payload)?;
                 match self.#method_name(#method_args)? {
                     ::source2_demo::writer::MessageRewrite::Keep

@@ -32,24 +32,69 @@ impl FieldState {
         Some(state)
     }
 
-    /// Sets the value at the path. Writing the length of a vector also drops
+    /// Writing a disabled pointer clears its descendants. A shorter vector drops
     /// the elements past the new length.
     #[inline]
-    pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue, vector_length: bool) {
-        let length = vector_length.then(|| v.u32() as usize);
-        let mut current_state = self;
-        for i in 0..=fp.last {
-            let index = fp.path[i] as usize;
-            let children = current_state.children.make_mut();
-            while children.len() <= index {
-                children.push(FieldState::default());
+    pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue, container: bool) {
+        Self::node(self.children.make_mut(), fp).store(v, container);
+    }
+
+    #[inline(always)]
+    fn store(&mut self, value: FieldValue, container: bool) {
+        let stored = self.value.insert(value);
+        if container {
+            match stored {
+                FieldValue::Boolean(false) => self.children.truncate(0),
+                FieldValue::Boolean(true) => {}
+                value => self.children.truncate(value.u32() as usize),
             }
-            current_state = &mut children[index];
         }
-        current_state.value = Some(v);
-        if let Some(length) = length {
-            current_state.children.truncate(length);
+    }
+
+    #[inline]
+    pub(crate) fn set_fields(
+        &mut self,
+        paths: &[FieldPath],
+        decode: impl FnMut(&FieldPath) -> (FieldValue, bool),
+    ) {
+        self.set_fields_with(paths, decode, |_, _, _| {});
+    }
+
+    #[inline]
+    pub(crate) fn set_fields_with(
+        &mut self,
+        paths: &[FieldPath],
+        mut decode: impl FnMut(&FieldPath) -> (FieldValue, bool),
+        mut on_write: impl FnMut(&FieldPath, &mut Option<FieldValue>, &FieldValue),
+    ) {
+        if paths.is_empty() {
+            return;
         }
+        // Detach a shared baseline only once for the entire update.
+        let children = self.children.make_mut();
+        for fp in paths {
+            let (value, container) = decode(fp);
+            let node = Self::node(children, fp);
+            on_write(fp, &mut node.value, &value);
+            node.store(value, container);
+        }
+    }
+
+    #[inline]
+    fn node<'a>(children: &'a mut Vec<Self>, fp: &FieldPath) -> &'a mut Self {
+        let mut node = Self::child_mut(children, fp.path[0] as usize);
+        for &index in &fp.as_slice()[1..] {
+            node = Self::child_mut(node.children.make_mut(), index as usize);
+        }
+        node
+    }
+
+    #[inline]
+    fn child_mut(children: &mut Vec<Self>, index: usize) -> &mut Self {
+        if index >= children.len() {
+            children.resize_with(index + 1, Self::default);
+        }
+        &mut children[index]
     }
 }
 

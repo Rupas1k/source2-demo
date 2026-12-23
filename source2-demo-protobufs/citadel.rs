@@ -1790,6 +1790,9 @@ pub enum CitadelMusicMsgType {
     KEMusicQueueKothAnnounce = 2,
     KEMusicQueueRejuvDrop = 3,
     KEMusicQueueCorruptedItemShopAnnounce = 4,
+    KEMusicQueueNyeCelebration = 5,
+    KEMusicQueueRejuvDrop6s = 6,
+    KEMusicQueueRejuvDrop5s = 7,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -2016,6 +2019,7 @@ pub enum ECitadelMatchMode {
     KECitadelMatchModeTutorial = 6,
     KECitadelMatchModeHeroLabs = 7,
     KECitadelMatchModeNewPlayerPlacement = 8,
+    KECitadelMatchModeDevMm1 = 9,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -2981,6 +2985,10 @@ pub mod c_msg_match_meta_data_contents {
         KEItemCultistSacrifice = 11,
         KEBreakable = 12,
         KEItemGooseEgg = 13,
+        KEItemScroogesLedger = 14,
+        KEItemCharityKettle = 15,
+        KEItemSixGeeseALaying = 16,
+        KEItemNaughtyList = 17,
     }
 }
 
@@ -3194,6 +3202,14 @@ pub mod cso_citadel_hideout_lobby {
         pub hideout_holiday_award_2025: ::core::option::Option<bool>,
         #[prost(uint32, optional, tag = "33")]
         pub ranked_season_1_season_rank: ::core::option::Option<u32>,
+        #[prost(uint32, optional, tag = "34")]
+        pub hideout_xmas_2026_present1: ::core::option::Option<u32>,
+        #[prost(uint32, optional, tag = "35")]
+        pub hideout_xmas_2026_present2: ::core::option::Option<u32>,
+        #[prost(uint32, optional, tag = "36")]
+        pub hideout_xmas_2026_present3: ::core::option::Option<u32>,
+        #[prost(uint32, optional, tag = "37")]
+        pub hideout_xmas_2026_naughty: ::core::option::Option<u32>,
     }
     #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
     #[repr(i32)]
@@ -3239,6 +3255,8 @@ pub mod cso_citadel_party {
         pub duplicate_heroes_enabled: ::core::option::Option<bool>,
         #[prost(uint32, optional, tag = "10")]
         pub corrupted_item_shop_spawn_minutes: ::core::option::Option<u32>,
+        #[prost(bool, optional, tag = "11")]
+        pub christmas_broker_disabled: ::core::option::Option<bool>,
     }
     #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct RankedScores {

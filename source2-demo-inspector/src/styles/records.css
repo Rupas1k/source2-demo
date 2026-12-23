@@ -123,6 +123,19 @@
   font: 13px/17px system-ui;
   white-space: pre-wrap;
 }
+.entity-references .sheet-row {
+  cursor: pointer;
+}
+.entity-references .sheet-row:hover {
+  background-color: var(--hover);
+}
+.entity-references .sheet-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.entity-references .message-select {
+  width: 100%;
+}
 .sheet-grid {
   display: grid;
   grid-template-columns: var(--columns);
@@ -242,6 +255,7 @@
   min-width: var(--sheet-min-width);
 }
 .field-tools {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -255,6 +269,19 @@
   flex: 1;
   height: 100%;
   background: transparent;
+}
+.field-tools .search-clear {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 0;
+  width: var(--heading-gutter-start, 20px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--fg-subtle));
+  display: grid;
+  place-items: center;
 }
 .field-tools button {
   flex: none;

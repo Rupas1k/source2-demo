@@ -1,15 +1,17 @@
 use crate::entity::field::*;
 use crate::entity::*;
-use crate::game::Game;
 use crate::error::{ParserError, StringTableError};
+use crate::game::Game;
 #[cfg(feature = "entity-field-updates")]
 use crate::metadata::EntityFieldUpdate;
 use crate::proto::*;
-use crate::reader::*;
+use crate::stream::reader::{BitsReader, MessageReader, PacketEntities, SliceReader};
 #[cfg(feature = "entity-field-updates")]
 use crate::Interests;
 use crate::{try_observers, Parser, StringTable};
 use std::cell::RefCell;
+#[cfg(feature = "entity-field-updates")]
+use std::fmt::Write;
 
 pub trait SvcMsg {
     fn server_info(&mut self, server_info: CSvcMsgServerInfo) -> Result<(), ParserError>;
@@ -24,23 +26,28 @@ pub trait SvcMsg {
         string_table: CSvcMsgUpdateStringTable,
     ) -> Result<(), ParserError>;
 
-    fn packet_entities(
+    fn packet_entities(&mut self, msg: &[u8]) -> Result<(), ParserError>;
+
+    fn entity_created(
         &mut self,
-        packet_entities: CSvcMsgPacketEntities,
+        reader: &mut SliceReader,
+        index: usize,
+        bits: Option<usize>,
     ) -> Result<(), ParserError>;
 
-    fn entity_created(&mut self, reader: &mut SliceReader, index: usize)
-        -> Result<(), ParserError>;
-
-    fn entity_updated(&mut self, reader: &mut SliceReader, index: usize)
-        -> Result<(), ParserError>;
+    fn entity_updated<const SELECT: bool>(
+        &mut self,
+        reader: &mut SliceReader,
+        index: usize,
+        bits: Option<usize>,
+    ) -> Result<(), ParserError>;
 
     fn entity_deleted(&mut self, index: usize) -> Result<(), ParserError>;
 }
 
 impl<'a, R> SvcMsg for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn server_info(&mut self, server_info: CSvcMsgServerInfo) -> Result<(), ParserError> {
         self.context.classes.class_id_size =
@@ -146,39 +153,30 @@ where
         Ok(())
     }
 
-    fn packet_entities(
-        &mut self,
-        packet_entities: CSvcMsgPacketEntities,
-    ) -> Result<(), ParserError> {
-        let mut reader = SliceReader::new(packet_entities.entity_data());
-
-        let mut index = usize::MAX;
-
-        for _ in 0..packet_entities.updated_entries() {
-            index = index.wrapping_add((reader.read_ubit_var() + 1) as usize);
-
-            let cmd = reader.read_bits(2);
-
-            match EntityEvents::from_cmd(cmd) {
-                EntityEvents::Created => self.entity_created(&mut reader, index)?,
-                EntityEvents::Updated => self.entity_updated(&mut reader, index)?,
-                EntityEvents::Deleted => self.entity_deleted(index)?,
-            }
+    fn packet_entities(&mut self, msg: &[u8]) -> Result<(), ParserError> {
+        let packet_entities = PacketEntities::parse(msg)?;
+        #[cfg(feature = "entity-field-selection")]
+        if !self.field_selection.is_empty() {
+            return self.decode_entities::<true>(&packet_entities);
         }
-
-        Ok(())
+        self.decode_entities::<false>(&packet_entities)
     }
 
     fn entity_created(
         &mut self,
         reader: &mut SliceReader,
         index: usize,
+        bits: Option<usize>,
     ) -> Result<(), ParserError> {
         let class_id = reader.read_bits_unchecked(self.context.classes.class_id_size) as i32;
         let serial = reader.read_bits_unchecked(17);
         let _ = reader.read_var_u32();
 
-        let class = self.context.classes.get_by_id_rc(class_id as usize)?.clone();
+        let class = self
+            .context
+            .classes
+            .get_by_id_rc(class_id as usize)?
+            .clone();
 
         let entity_baseline = self
             .context
@@ -188,10 +186,11 @@ where
             .or_insert_with(|| {
                 let mut state = FieldState::default();
                 if let Some(baseline) = self.context.baselines.baselines.get(&class_id) {
-                    self.field_reader.read_fields(
+                    self.field_reader.read_class_fields(
                         &mut SliceReader::new(baseline.as_ref()),
-                        &class.serializer,
+                        &class,
                         &mut state,
+                        None,
                     );
                 }
                 state
@@ -210,10 +209,10 @@ where
         entity.state = entity_baseline;
 
         #[cfg(feature = "entity-field-updates")]
-        self.read_entity_fields(reader, index)?;
+        self.read_entity_fields(reader, index, bits, EntityEvents::Created)?;
         #[cfg(not(feature = "entity-field-updates"))]
         self.field_reader
-            .read_fields(reader, &entity.class.serializer, &mut entity.state);
+            .read_class_fields(reader, &entity.class, &mut entity.state, bits);
 
         try_observers!(
             self,
@@ -228,18 +227,24 @@ where
         Ok(())
     }
 
-    fn entity_updated(
+    fn entity_updated<const SELECT: bool>(
         &mut self,
         reader: &mut SliceReader,
         index: usize,
+        bits: Option<usize>,
     ) -> Result<(), ParserError> {
         #[cfg(feature = "entity-field-updates")]
-        self.read_entity_fields(reader, index)?;
+        self.read_entity_fields(reader, index, bits, EntityEvents::Updated)?;
         #[cfg(not(feature = "entity-field-updates"))]
         {
             let entity = &mut self.context.entities.entities_vec[index];
-            self.field_reader
-                .read_fields(reader, &entity.class.serializer, &mut entity.state);
+            if SELECT {
+                self.field_reader
+                    .read_class_fields(reader, &entity.class, &mut entity.state, bits);
+            } else {
+                self.field_reader
+                    .read_fields(reader, &entity.class.serializer, &mut entity.state);
+            }
         }
 
         try_observers!(
@@ -272,15 +277,51 @@ where
     }
 }
 
+impl<R: MessageReader> Parser<'_, R> {
+    // Choose the decoding path once per packet so full state needs no per-entity filter checks.
+    fn decode_entities<const SELECT: bool>(
+        &mut self,
+        packet_entities: &PacketEntities<'_>,
+    ) -> Result<(), ParserError> {
+        let mut reader = SliceReader::new(packet_entities.entity_data);
+        let mut lengths = packet_entities.serialized_entities;
+        let use_lengths = SELECT && !lengths.is_empty();
+
+        let mut index = usize::MAX;
+
+        for _ in 0..packet_entities.updated_entries {
+            index = index.wrapping_add((reader.read_ubit_var() + 1) as usize);
+
+            let cmd = reader.read_bits(2);
+
+            // Creates and updates each have one length. Deletes have none.
+            let bits = if use_lengths && cmd & 1 == 0 {
+                Some(source2_demo_protobufs::prost::encoding::decode_varint(&mut lengths)? as usize)
+            } else {
+                None
+            };
+            match EntityEvents::from_cmd(cmd) {
+                EntityEvents::Created => self.entity_created(&mut reader, index, bits)?,
+                EntityEvents::Updated => self.entity_updated::<SELECT>(&mut reader, index, bits)?,
+                EntityEvents::Deleted => self.entity_deleted(index)?,
+            }
+        }
+
+        Ok(())
+    }
+}
+
 #[cfg(feature = "entity-field-updates")]
 impl<'a, R> Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     pub(crate) fn read_entity_fields(
         &mut self,
         reader: &mut SliceReader,
         index: usize,
+        bits: Option<usize>,
+        event: EntityEvents,
     ) -> Result<(), ParserError> {
         self.field_recipients.clear();
         if self.anyone_interested(Interests::ENTITY_FIELD_UPDATES) {
@@ -288,58 +329,91 @@ where
             for (i, (observer, mask)) in self.observers.iter().zip(&self.observer_masks).enumerate()
             {
                 if mask.contains(Interests::ENTITY_FIELD_UPDATES)
-                    && observer.wants_entity_field_updates()
-                    && observer.should_capture_entity_fields(entity)
+                    && observer.should_capture_entity_fields_with_context(
+                        &self.context,
+                        event,
+                        entity,
+                    )
                 {
                     self.field_recipients
                         .push(crate::parser::FieldUpdateRecipient {
                             observer: i,
-                            filter: observer.field_capture_filter(),
+                            names: observer.field_capture_filter(),
+                            paths: observer.field_path_filter(),
                         });
                 }
             }
         }
         let entity = &mut self.context.entities.entities_vec[index];
-        let serializer = &entity.class.serializer;
+        let class = &entity.class;
+        let serializer = &class.serializer;
         if self.field_recipients.is_empty() {
             self.field_reader
-                .read_fields(reader, serializer, &mut entity.state);
+                .read_class_fields(reader, class, &mut entity.state, bits);
             return Ok(());
         }
 
-        let class_name = entity.class.name();
-        let capture_all = self.field_recipients.iter().any(|r| r.filter.is_none());
-        let mut updates = Vec::new();
+        let class_name = class.name();
+        let capture_all = self
+            .field_recipients
+            .iter()
+            .any(|recipient| recipient.names.is_none() && recipient.paths.is_none());
+
+        let mut updates = std::mem::take(&mut self.field_updates);
+        let mut count = 0;
         self.field_reader.read_fields_with(
             reader,
-            serializer,
+            class,
             &mut entity.state,
-            |path, state, value| {
-                let name = serializer.get_name(path);
-                if !capture_all
-                    && !self
-                        .field_recipients
-                        .iter()
-                        .any(|r| r.filter.is_some_and(|matches| matches(class_name, &name)))
-                {
-                    return;
+            bits,
+            |path, previous, value| {
+                let mut resolved = None;
+                if !capture_all {
+                    let matched = self.field_recipients.iter().any(|recipient| {
+                        if recipient.paths.is_some_and(|matches| matches(class, path)) {
+                            return true;
+                        }
+                        let Some(matches) = recipient.names else {
+                            return false;
+                        };
+                        let name = resolved.get_or_insert_with(|| serializer.get_name(path));
+                        matches(class_name, name)
+                    });
+                    if !matched {
+                        return;
+                    }
                 }
-                updates.push(EntityFieldUpdate {
-                    path: path.as_slice().to_vec(),
-                    name: name.to_string(),
-                    field_type: serializer.get_type(path).to_string(),
-                    before: state.get_value(path).cloned(),
-                    after: value.clone(),
-                });
+                let name = resolved.unwrap_or_else(|| serializer.get_name(path));
+                let field_type = serializer.get_type(path);
+                if let Some(update) = updates.get_mut(count) {
+                    path.as_slice().clone_into(&mut update.path);
+                    name.as_ref().clone_into(&mut update.name);
+                    update.field_type.clear();
+                    write!(update.field_type, "{field_type}").unwrap();
+                    update.before = previous.take();
+                    update.after = value.clone();
+                } else {
+                    updates.push(EntityFieldUpdate {
+                        path: path.as_slice().to_vec(),
+                        name: name.to_string(),
+                        field_type: field_type.to_string(),
+                        before: previous.take(),
+                        after: value.clone(),
+                    });
+                }
+                count += 1;
             },
         );
         for recipient in &self.field_recipients {
             self.observers[recipient.observer].on_entity_field_updates(
                 &self.context,
                 &self.context.entities.entities_vec[index],
-                &updates,
+                &updates[..count],
             )?;
         }
+        // Reuse small batches without retaining every field from a large snapshot.
+        updates.truncate(32);
+        self.field_updates = updates;
         Ok(())
     }
 }

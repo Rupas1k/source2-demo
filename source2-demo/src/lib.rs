@@ -2,7 +2,7 @@
 #![warn(missing_docs)]
 #![allow(clippy::too_many_arguments)]
 
-#[cfg(test)]
+#[cfg(any(test, doctest))]
 extern crate self as source2_demo;
 
 #[cfg(any(feature = "dota", feature = "deadlock"))]
@@ -11,14 +11,20 @@ mod display;
 mod entity;
 pub mod error;
 mod event;
+#[doc(hidden)]
+pub mod __paths {
+    pub use crate::entity::field::{FieldPath, FieldSet, NameCompare, ResolvedField, Segment};
+    pub use crate::macros::fields::{compile, segment_count, TrackedFields};
+}
 mod game;
 mod macros;
 pub mod metadata;
 mod parser;
+mod rewrite;
 mod stream;
 mod string_table;
 
-#[cfg(test)]
+#[cfg(any(test, doctest))]
 mod tests;
 
 /// Binary readers and replay framing utilities.
@@ -31,10 +37,6 @@ pub mod reader {
         commands, commands_from_reader, packet_data, packet_message_ids, packet_messages, Command,
         PacketMessage as RawPacketMessage, SeekableReader, SliceReader,
     };
-    pub(crate) use crate::stream::reader::{
-        read_raw_command, BitsReader, FieldPathCodec, FieldReader, MessageReader, RawDemoMessage,
-        ReplayInfoReader,
-    };
 }
 
 /// Demo rewriting APIs and lower-level bitstream writer utilities.
@@ -45,7 +47,7 @@ pub mod reader {
 /// the bitstream writer utilities used by advanced rewrites.
 pub mod writer {
     pub use crate::error::ParserError;
-    pub use crate::parser::{
+    pub use crate::rewrite::{
         rewrite_protobuf_message, DemoRewriter, DemoWriter, MessageRewrite, PacketMessage,
         RewriteInterests,
     };
@@ -93,12 +95,13 @@ pub mod proto {
 ///
 /// This includes:
 /// - Core types: [`Parser`], [`Context`], [`Entity`], [`Observer`]
-/// - Traits and macros: [`observer`], [`on_message`], [`property!`]
+/// - Traits and macros: [`observer`], [`on_message`], [`fields!`], [`property!`]
 /// - Protobuf enums: Message type enumerations for each game
 ///
 /// Demo writing APIs are intentionally not included. Import them from
 /// [`crate::writer`] instead.
 pub mod prelude {
+    pub use crate::entity::field::Field;
     pub use crate::entity::field::FieldValue;
     pub use crate::entity::{Entity, EntityEvents, EntityField};
     pub use crate::error::ParserError;
@@ -108,7 +111,7 @@ pub mod prelude {
     pub use crate::metadata::EntityFieldUpdate;
     pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
     pub use crate::string_table::{StringTable, StringTableRow, StringTables};
-    pub use crate::{property, try_property};
+    pub use crate::{fields, property, try_property};
 
     pub use source2_demo_macros::*;
 
@@ -138,6 +141,7 @@ pub mod prelude {
 }
 
 // Re-export commonly used types at the crate root
+pub use crate::entity::field::Field;
 pub use crate::entity::field::{FieldRewriteResult, FieldValue, IntoFieldValue};
 pub use crate::entity::*;
 pub use crate::event::*;

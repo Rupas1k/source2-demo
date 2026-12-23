@@ -2,6 +2,8 @@
 use crate::metadata::EntityFieldUpdate;
 use crate::parser::Context;
 use crate::proto::*;
+#[cfg(feature = "entity-field-updates")]
+use crate::Class;
 use crate::{Entity, EntityEvents, GameEvent, StringTable};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -376,26 +378,57 @@ pub trait Observer {
         Ok(())
     }
 
-    /// Controls whether to capture field writes for the current entity operation.
-    #[cfg(feature = "entity-field-updates")]
-    fn wants_entity_field_updates(&self) -> bool {
-        true
-    }
-
-    /// Per-entity variant of [`Observer::wants_entity_field_updates`], checked
-    /// before allocating field update metadata.
+    /// Controls whether this observer receives field writes for one entity.
     ///
-    /// Returning false skips capture and delivery for this observer only; entity
+    /// Returning false skips capture and delivery for this observer only. Entity
     /// state is still decoded. The decision uses the state before this write
     /// batch and is reused for delivery.
     #[cfg(feature = "entity-field-updates")]
-    fn should_capture_entity_fields(&self, entity: &Entity) -> bool {
+    fn should_capture_entity_fields(&self, _entity: &Entity) -> bool {
         true
+    }
+
+    /// Decide before a creation or update using the current replay context.
+    /// By default this delegates to [`Self::should_capture_entity_fields`].
+    #[cfg(feature = "entity-field-updates")]
+    fn should_capture_entity_fields_with_context(
+        &self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+    ) -> bool {
+        self.should_capture_entity_fields(entity)
+    }
+
+    /// Select top-level fields by class and field name, including the send node.
+    /// The third argument indicates whether the field can have descendants.
+    /// Each match keeps that root and its whole subtree. Entity observers share
+    /// the union of their selections. An entity observer without either a root filter
+    /// or tracked field sets requests full state for all observers. A field-update
+    /// callback filters delivery and does not, by itself, select state.
+    #[cfg(feature = "entity-field-selection")]
+    fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
+        None
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[doc(hidden)]
+    fn tracked_field_sets(&self) -> &'static [crate::__paths::TrackedFields] {
+        &[]
     }
 
     #[doc(hidden)]
     #[cfg(feature = "entity-field-updates")]
     fn field_capture_filter(&self) -> Option<fn(&str, &str) -> bool> {
+        None
+    }
+
+    /// Accept a write by its numeric path. `None` leaves matching to
+    /// [`Self::field_capture_filter`]. A path-only observer skips name lookup
+    /// for writes this returns false.
+    #[doc(hidden)]
+    #[cfg(feature = "entity-field-updates")]
+    fn field_path_filter(&self) -> Option<fn(&Class, &crate::__paths::FieldPath) -> bool> {
         None
     }
 
@@ -641,18 +674,40 @@ where
     }
 
     #[cfg(feature = "entity-field-updates")]
-    fn wants_entity_field_updates(&self) -> bool {
-        self.borrow().wants_entity_field_updates()
-    }
-
-    #[cfg(feature = "entity-field-updates")]
     fn should_capture_entity_fields(&self, entity: &Entity) -> bool {
         self.borrow().should_capture_entity_fields(entity)
     }
 
     #[cfg(feature = "entity-field-updates")]
+    fn should_capture_entity_fields_with_context(
+        &self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+    ) -> bool {
+        self.borrow()
+            .should_capture_entity_fields_with_context(ctx, event, entity)
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
+        self.borrow().field_tracking_filter()
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[doc(hidden)]
+    fn tracked_field_sets(&self) -> &'static [crate::__paths::TrackedFields] {
+        self.borrow().tracked_field_sets()
+    }
+
+    #[cfg(feature = "entity-field-updates")]
     fn field_capture_filter(&self) -> Option<fn(&str, &str) -> bool> {
         self.borrow().field_capture_filter()
+    }
+
+    #[cfg(feature = "entity-field-updates")]
+    fn field_path_filter(&self) -> Option<fn(&Class, &crate::__paths::FieldPath) -> bool> {
+        self.borrow().field_path_filter()
     }
 
     #[cfg(feature = "entity-field-updates")]

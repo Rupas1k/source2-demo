@@ -3,6 +3,12 @@ use std::collections::HashMap;
 use std::io::BufReader;
 use std::io::Write;
 
+fields! {
+    LifeFields {
+        life_state: i32 = "m_lifeState",
+    }
+}
+
 struct LifeState {
     current_life_state: HashMap<u32, i32>,
     output: Box<dyn Write>,
@@ -18,12 +24,10 @@ impl Default for LifeState {
 }
 
 #[observer]
-#[uses_entities]
 impl LifeState {
-    #[on_entity]
+    #[on_entity(fields = LifeFields)]
     fn handle_entities(&mut self, ctx: &Context, entity: &Entity) -> ObserverResult {
-        if let Ok(life_state) = entity.get_property("m_lifeState") {
-            let new_state: i32 = life_state.try_into()?;
+        if let Some(new_state) = LifeFields::get(entity).life_state() {
             let old_state: i32 = *self.current_life_state.get(&entity.index()).unwrap_or(&2);
             if old_state != new_state {
                 match new_state {

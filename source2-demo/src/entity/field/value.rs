@@ -8,8 +8,8 @@ use crate::error::FieldValueError;
 /// Value type for entity properties.
 ///
 /// This enum represents all possible types that can be stored in entity
-/// properties. Use [`TryInto`] to convert to Rust types, or use the `property!`
-/// macro for convenient access.
+/// properties. Use [`TryInto`] to convert to Rust types. Prefer [`fields!`](crate::fields)
+/// for properties read many times, and `property!` for a one-off read.
 ///
 /// # Variants
 ///
@@ -27,7 +27,7 @@ use crate::error::FieldValueError;
 /// use source2_demo::prelude::*;
 ///
 /// # fn example(entity: &Entity) -> anyhow::Result<()> {
-/// let field_value = entity.get_property_by_name("m_iHealth")?;
+/// let field_value = entity.get_property("m_iHealth")?;
 /// let health: i32 = field_value.try_into()?;
 /// println!("Health: {}", health);
 /// # Ok(())

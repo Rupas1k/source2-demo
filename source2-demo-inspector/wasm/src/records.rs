@@ -7,6 +7,14 @@ pub struct EntityRecord {
 }
 
 #[wasm_bindgen(getter_with_clone)]
+pub struct EntityReferenceRecord {
+    pub index: i32,
+    pub name: String,
+    pub field: String,
+    pub value: String,
+}
+
+#[wasm_bindgen(getter_with_clone)]
 pub struct EntityFieldRecord {
     pub path: Vec<u16>,
     #[wasm_bindgen(js_name = "namedPath")]

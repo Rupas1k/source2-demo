@@ -1,11 +1,9 @@
+use super::{DemoWriter, MessageRewrite, RewriteInterests, INSTANCE_BASELINE_TABLE};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{
-    DemoWriter, MessageRewrite, RewriteInterests, INSTANCE_BASELINE_TABLE,
-};
 use crate::proto::{
     CDemoStringTables, CSvcMsgCreateStringTable, CSvcMsgUpdateStringTable, Message,
 };
-use crate::reader::{BitsReader, MessageReader};
+use crate::stream::reader::MessageReader;
 use crate::string_table::{
     rewrite_create_string_table, rewrite_demo_string_table_items, rewrite_update_string_table,
     PackedStringTableFormat, PackedStringTableState, StringTableEntryUpdate, DECAL_PRECACHE_TABLE,
@@ -14,7 +12,7 @@ use std::io::{Seek, Write};
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn rewrite_string_tables(
@@ -27,11 +25,10 @@ where
             changed |= self.rewrite_instance_baselines(&mut msg)?;
         }
         changed |= self.rewrite_demo_string_table_entries(tick, &mut msg)?;
-        for rewriter in self.rewriters.iter_mut().filter(|rewriter| {
-            rewriter
-                .interests()
-                .contains(RewriteInterests::DEMO_STRING_TABLES)
-        }) {
+        for mut rewriter in self
+            .rewriters
+            .subscribers(RewriteInterests::DEMO_STRING_TABLES)
+        {
             let ctx = &self.parser.context;
             match rewriter.rewrite_demo_string_tables(ctx, tick, &mut msg)? {
                 MessageRewrite::Drop => return Ok(None),
@@ -94,12 +91,12 @@ where
         if table.name() == DECAL_PRECACHE_TABLE {
             return Ok(false);
         }
-        let table_name = table.name().to_string();
         let rewrite_baselines =
-            table_name == INSTANCE_BASELINE_TABLE && self.rewrites_entity_fields();
+            table.name() == INSTANCE_BASELINE_TABLE && self.rewrites_entity_fields();
         if !self.rewrites_string_table_entries() && !rewrite_baselines {
             return Ok(false);
         }
+        let table_name = table.name().to_string();
         let existing_keys = if rewrite_baselines {
             table
                 .iter()
@@ -108,16 +105,11 @@ where
         } else {
             Vec::new()
         };
-        let state_from_context = PackedStringTableState::from_table(table);
-
-        self.ensure_string_table_rewrite_state(table_id);
-        if self.string_table_rewrite.is_missing(table_id) {
-            self.string_table_rewrite.set(table_id, state_from_context);
-        }
-
-        let Some(mut state) = self.string_table_rewrite.take(table_id) else {
-            return Err(ParserError::MissingStringTableRewriteState { table_id });
-        };
+        self.string_table_rewrite.ensure(table_id);
+        let mut state = self
+            .string_table_rewrite
+            .take(table_id)
+            .unwrap_or_else(|| PackedStringTableState::from_table(table));
 
         let changed = rewrite_update_string_table(msg, &mut state, |entry| {
             if rewrite_baselines {
@@ -192,11 +184,10 @@ where
         table_name: &str,
         entry: &mut StringTableEntryUpdate,
     ) -> Result<(), ParserError> {
-        for rewriter in self.rewriters.iter_mut().filter(|rewriter| {
-            rewriter
-                .interests()
-                .contains(RewriteInterests::STRING_TABLE_ENTRIES)
-        }) {
+        for mut rewriter in self
+            .rewriters
+            .subscribers(RewriteInterests::STRING_TABLE_ENTRIES)
+        {
             let ctx = &self.parser.context;
             rewriter.rewrite_string_table_entry(ctx, tick, table_name, entry)?;
         }

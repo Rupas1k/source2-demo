@@ -1,5 +1,5 @@
+use super::BitsReader;
 use crate::error::ParserError;
-use crate::stream::bits::BitsReader;
 use bitter::BitReader;
 
 const UBIT_VAR_BIT_COUNTS: [u8; 4] = [0, 4, 8, 28];
@@ -79,12 +79,6 @@ impl<'a> SliceReader<'a> {
     }
 
     #[inline]
-    pub(crate) fn read_bytes_into(&mut self, amount: u32, bytes: &mut Vec<u8>) {
-        bytes.resize(amount as usize, 0);
-        self.bit_reader.read_bytes(bytes);
-    }
-
-    #[inline]
     pub(crate) fn skip_cstring(&mut self) {
         self.refill();
         loop {
@@ -121,10 +115,9 @@ impl<'a> BitsReader for SliceReader<'a> {
     }
 
     #[inline]
-    fn read_bytes(&mut self, amount: u32) -> Vec<u8> {
-        let mut bytes = vec![0; amount as usize];
-        self.bit_reader.read_bytes(&mut bytes);
-        bytes
+    fn read_bytes_into(&mut self, amount: u32, bytes: &mut Vec<u8>) {
+        bytes.resize(amount as usize, 0);
+        self.bit_reader.read_bytes(bytes);
     }
 
     #[inline]

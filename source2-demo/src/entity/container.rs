@@ -152,8 +152,9 @@ impl Entities {
     ///
     /// # Errors
     ///
-    /// Returns [`EntityError::HandleNotFound`] if no valid entity exists
-    /// for the given handle.
+    /// Returns [`EntityError::HandleNotFound`] if the index is empty or the
+    /// entity in that slot has a different serial number. A stale handle does
+    /// not resolve to a newer entity that reused the index.
     ///
     /// # Examples
     ///
@@ -167,8 +168,14 @@ impl Entities {
     /// # }
     /// ```
     pub fn get_by_handle(&self, handle: usize) -> Result<&Entity, EntityError> {
-        self.get_by_index(handle & 0x3fff)
-            .map_err(|_| EntityError::HandleNotFound(handle))
+        let entity = self
+            .get_by_index(handle & 0x3fff)
+            .map_err(|_| EntityError::HandleNotFound(handle))?;
+        if entity.handle() as usize == handle {
+            Ok(entity)
+        } else {
+            Err(EntityError::HandleNotFound(handle))
+        }
     }
 
     /// Gets the first entity with the specified class ID.

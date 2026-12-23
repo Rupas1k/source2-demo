@@ -50,6 +50,8 @@ pub struct MessageInspector {
     payload_size: usize,
     fired_events: Option<Vec<events::FiredEvent>>,
     search_index: Option<SearchIndex>,
+    entity_cursor: Option<Box<changes::EntityCursor>>,
+    table_cursor: Option<Box<changes::StringTableCursor>>,
 }
 
 impl MessageInspector {
@@ -86,6 +88,8 @@ impl MessageInspector {
             packets: HashMap::new(),
             payload_size: 0,
             search_index: None,
+            entity_cursor: None,
+            table_cursor: None,
             fired_events: None,
         })
     }
@@ -166,6 +170,26 @@ impl MessageInspector {
             self.fired_events = Some(events::index(&self.file, &self.commands)?);
         }
         Ok(serde_json::to_string(&self.fired_events)?)
+    }
+
+    fn message_payload(
+        &self,
+        command: usize,
+        child: Option<usize>,
+    ) -> Result<(u32, std::borrow::Cow<'_, [u8]>), JsError> {
+        let c = self
+            .commands
+            .get(command)
+            .ok_or_else(|| JsError::new("Invalid demo command"))?;
+        if let Some(i) = child {
+            let m = self
+                .packets
+                .get(&command)
+                .and_then(|p| p.get(i))
+                .ok_or_else(|| JsError::new("Invalid packet message"))?;
+            return Ok((m.id, std::borrow::Cow::Borrowed(m.payload.as_slice())));
+        }
+        Ok((c.id, self.file.payload(c)?))
     }
 
     #[wasm_bindgen(js_name = "commandIds")]
@@ -272,20 +296,25 @@ impl MessageInspector {
     }
 
     #[wasm_bindgen(js_name = "entityChanges")]
-    pub fn entity_changes(&self, command: usize, child: usize) -> Result<String, JsError> {
-        let changes =
-            changes::changes(&self.file, command, child).map_err(|error| JsError::new(&error))?;
+    pub fn entity_changes(&mut self, command: usize, child: usize) -> Result<String, JsError> {
+        let changes = changes::changes(
+            &mut self.entity_cursor,
+            &self.commands,
+            &self.file,
+            command,
+            child,
+        )
+        .map_err(|error| JsError::new(&error))?;
         Ok(serde_json::to_string(&changes)?)
     }
 
     #[wasm_bindgen(js_name = "stringTableChangeInfo")]
     pub fn string_table_change_info(
-        &self,
+        &mut self,
         command: usize,
         child: usize,
     ) -> Result<String, JsError> {
-        let table = changes::table_changes(&self.file, command, child)
-            .map_err(|error| JsError::new(&error))?;
+        let table = self.string_table(command, child)?;
         Ok(serde_json::to_string(
             &(table.created || !table.rows.is_empty()).then_some((table.id, table.name)),
         )?)
@@ -299,8 +328,7 @@ impl MessageInspector {
     ) -> Result<String, JsError> {
         use fields::Field;
 
-        let table = changes::table_changes(&self.file, command, child)
-            .map_err(|error| JsError::new(&error))?;
+        let table = self.string_table(command, child)?;
         let rows = table
             .rows
             .iter()
@@ -323,42 +351,46 @@ impl MessageInspector {
         Ok(serde_json::to_string(&vec![table])?)
     }
 
+    fn string_table(
+        &mut self,
+        command: usize,
+        child: usize,
+    ) -> Result<changes::TableChange, JsError> {
+        changes::table_changes(
+            &mut self.table_cursor,
+            &self.commands,
+            &self.file,
+            command,
+            child,
+        )
+        .map_err(|error| JsError::new(&error))
+    }
+
     #[wasm_bindgen(js_name = "payloadSize")]
     pub fn payload_size(&self) -> usize {
         self.payload_size
     }
 
     pub fn inspect(&mut self, command: usize, child: Option<usize>) -> Result<String, JsError> {
-        self.payload_size = 0;
-        let c = self
-            .commands
-            .get(command)
-            .ok_or_else(|| JsError::new("Invalid demo command"))?;
-        let (id, payload) = if let Some(i) = child {
-            let m = self
-                .packets
-                .get(&command)
-                .and_then(|p| p.get(i))
-                .ok_or_else(|| JsError::new("Invalid packet message"))?;
-            (m.id, std::borrow::Cow::Borrowed(m.payload.as_slice()))
-        } else {
-            (c.id, self.file.payload(c)?)
+        let (rows, len) = {
+            let (id, payload) = self.message_payload(command, child)?;
+            let rows = match self.schema.descriptor(
+                if child.is_none() {
+                    MessageFamily::Command
+                } else {
+                    MessageFamily::Packet
+                },
+                id,
+            ) {
+                Some(desc) => match DynamicMessage::decode(desc, payload.as_ref()) {
+                    Ok(message) => fields::fields_in(&message),
+                    Err(_) => vec![fields::Field::bytes("Undecoded payload", payload.len())],
+                },
+                None => vec![fields::Field::bytes("Payload", payload.len())],
+            };
+            (rows, payload.len())
         };
-        self.payload_size = payload.len();
-        let rows = match self.schema.descriptor(
-            if child.is_none() {
-                MessageFamily::Command
-            } else {
-                MessageFamily::Packet
-            },
-            id,
-        ) {
-            Some(desc) => match DynamicMessage::decode(desc, payload.as_ref()) {
-                Ok(message) => fields::fields(&message),
-                Err(_) => vec![fields::Field::bytes("Undecoded payload", payload.len())],
-            },
-            None => vec![fields::Field::bytes("Payload", payload.len())],
-        };
+        self.payload_size = len;
         Ok(serde_json::to_string(&rows)?)
     }
 }

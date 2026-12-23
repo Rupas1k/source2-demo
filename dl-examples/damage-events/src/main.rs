@@ -2,27 +2,26 @@ use source2_demo::prelude::*;
 use source2_demo::proto::*;
 use std::io::BufReader;
 
+fields! {
+    NameFields {
+        name_index: usize = "m_pEntity.m_nameStringableIndex",
+    }
+}
+
 #[derive(Default)]
 struct DamageEvents;
 
 #[observer]
-#[uses_entities]
+#[track_fields(NameFields)]
 #[uses_string_tables]
 impl DamageEvents {
-    fn get_entity_name(
-        &self,
-        ctx: &Context,
-        index: usize,
-    ) -> Result<String, source2_demo::error::ParserError> {
-        Ok(ctx
-            .string_tables()
-            .get_by_name("EntityNames")?
-            .get_row(property!(
-                ctx.entities().get_by_index(index)?,
-                "m_pEntity.m_nameStringableIndex"
-            ))?
-            .key()
-            .to_string())
+    fn get_entity_name(&mut self, ctx: &Context, index: usize) -> anyhow::Result<String> {
+        let entity = ctx.entities().get_by_index(index)?;
+        let index = NameFields::get(entity)
+            .name_index()
+            .ok_or_else(|| anyhow::anyhow!("missing entity name index"))?;
+        let names = ctx.string_tables().get_by_name("EntityNames")?;
+        Ok(names.get_row(index)?.key().to_string())
     }
 
     #[on_message]
@@ -34,13 +33,13 @@ impl DamageEvents {
 
         let victim_class = ctx
             .entities()
-            .get_by_handle(msg.entindex_victim() as usize)?
+            .get_by_index(msg.entindex_victim() as usize)?
             .class()
             .name();
 
         let attacker_class = ctx
             .entities()
-            .get_by_handle(msg.entindex_attacker() as usize)?
+            .get_by_index(msg.entindex_attacker() as usize)?
             .class()
             .name();
 

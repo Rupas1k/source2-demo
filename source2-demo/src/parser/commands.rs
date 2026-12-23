@@ -1,12 +1,12 @@
 use crate::entity::field::*;
 use crate::entity::Class;
+use crate::error::{ClassError, ParserError, StringTableError};
 #[cfg(any(feature = "dota", feature = "deadlock", feature = "cs2"))]
 use crate::game::Game;
-use crate::error::{ClassError, ParserError, StringTableError};
-use crate::parser::demo::DemoMessages;
+use crate::parser::DemoMessages;
 use crate::parser::Parser;
 use crate::proto::*;
-use crate::reader::*;
+use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
 use crate::try_observers;
 use crate::StringTableRow;
 use crate::{HashMap, Interests};
@@ -17,9 +17,9 @@ pub trait DemoCommands {
 
     fn dem_class_info(&mut self, class_info: CDemoClassInfo) -> Result<(), ParserError>;
 
-    fn dem_packet(&mut self, demo_packet: CDemoPacket) -> Result<(), ParserError>;
+    fn dem_packet(&mut self, data: &[u8]) -> Result<(), ParserError>;
 
-    fn dem_full_packet(&mut self, full_packet: CDemoFullPacket) -> Result<(), ParserError>;
+    fn dem_full_packet(&mut self, payload: &[u8]) -> Result<(), ParserError>;
 
     fn dem_string_tables(&mut self, string_tables: CDemoStringTables) -> Result<(), ParserError>;
 
@@ -30,7 +30,7 @@ pub trait DemoCommands {
 
 impl<'a, R> DemoCommands for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn dem_send_tables(&mut self, send_tables: CDemoSendTables) -> Result<(), ParserError> {
         let serializers = &mut self.context.serializers;
@@ -48,7 +48,7 @@ where
             ""
         };
 
-        let mut fields: Vec<Rc<Field>> = vec![];
+        let mut fields: Vec<Rc<SerializerField>> = vec![];
         let mut field_types: HashMap<&str, Rc<FieldType>> = HashMap::default();
         let mut symbols: HashMap<i32, Rc<str>> = HashMap::default();
 
@@ -129,7 +129,7 @@ where
                         decoder = FieldDecoder::CCSGameModeRules;
                     }
 
-                    let field = Field {
+                    let field = SerializerField {
                         var_name: var_name.into(),
                         send_node,
                         field_type,
@@ -155,7 +155,16 @@ where
                 .get(network_name)
                 .ok_or_else(|| ClassError::SerializerNotFound(network_name.to_string()))?
                 .clone();
-            let class = Rc::new(Class::new(class_id, network_name.into(), serializer));
+            let class = Class::new(class_id, network_name.into(), serializer);
+            #[cfg(feature = "entity-field-selection")]
+            let class = if !self.field_selection.is_empty() {
+                let mut class = class;
+                class.selected = Some(class.selection_mask(&self.field_selection));
+                class
+            } else {
+                class
+            };
+            let class = Rc::new(class);
 
             self.context.classes.classes_vec.push(class.clone());
             self.context
@@ -166,15 +175,16 @@ where
         Ok(())
     }
 
-    fn dem_packet(&mut self, packet: CDemoPacket) -> Result<(), ParserError> {
-        for frame in packet_messages(packet.data()) {
-            let frame = frame?;
-            let msg_type = frame.id as i32;
-            let msg_buf = frame.payload;
+    fn dem_packet(&mut self, data: &[u8]) -> Result<(), ParserError> {
+        let mut reader = SliceReader::new(data);
+        // Callbacks borrow each payload only until the next message.
+        let mut msg_buf = std::mem::take(&mut self.packet_buffer);
+        while let Some(id) = reader.read_packet_message_into(&mut msg_buf)? {
+            let msg_type = id as i32;
             try_observers!(
                 self,
                 RAW_PACKET_MESSAGE,
-                on_raw_packet_message(&self.context, frame.id, &msg_buf)
+                on_raw_packet_message(&self.context, id, &msg_buf)
             )?;
 
             // Game-specific message IDs overlap between games, so they are
@@ -221,10 +231,11 @@ where
             }
         }
 
+        self.packet_buffer = msg_buf;
         Ok(())
     }
 
-    fn dem_full_packet(&mut self, full_packet: CDemoFullPacket) -> Result<(), ParserError> {
+    fn dem_full_packet(&mut self, payload: &[u8]) -> Result<(), ParserError> {
         let inspect_snapshot = self.anyone_interested(Interests::FULL_PACKET_SNAPSHOTS)
             && self
                 .observers
@@ -234,16 +245,18 @@ where
                     mask.contains(Interests::FULL_PACKET_SNAPSHOTS)
                         && observer.wants_full_packet_snapshot(&self.context)
                 });
-        if inspect_snapshot || self.skip_deltas {
-            self.context.entities = Default::default();
-            self.context.baselines.states.clear();
-        }
-        if inspect_snapshot || self.context.last_full_packet_tick == u32::MAX || self.skip_deltas {
+        let restore = inspect_snapshot || self.skip_deltas;
+        if restore || self.context.last_full_packet_tick == u32::MAX {
+            let full_packet = CDemoFullPacket::decode(payload)?;
+            if restore {
+                self.context.entities = Default::default();
+                self.context.baselines.states.clear();
+            }
             if let Some(string_tables) = full_packet.string_table {
                 self.dem_string_tables(string_tables)?;
             }
             if let Some(packet) = full_packet.packet {
-                self.dem_packet(packet)?;
+                self.dem_packet(packet.data())?;
             }
         }
 
@@ -253,7 +266,8 @@ where
     }
 
     fn dem_string_tables(&mut self, msg: CDemoStringTables) -> Result<(), ParserError> {
-        for table in msg.tables.iter() {
+        for table in msg.tables {
+            let is_baseline = table.table_name() == "instancebaseline";
             let x = self
                 .context
                 .string_tables
@@ -261,17 +275,18 @@ where
 
             x.items
                 .resize_with(table.items.len(), StringTableRow::default);
-            for (i, item) in table.items.iter().enumerate() {
-                x.items[i].index = i as i32;
-                x.items[i].key = item.str().to_string();
-                x.items[i].value = item.data.clone().map(Rc::new);
-                if table.table_name() == "instancebaseline" {
-                    let baseline = x.items[i].value.clone().ok_or_else(|| {
-                        StringTableError::BaselineValueMissing(item.str().to_string())
-                    })?;
+            for (i, (row, item)) in x.items.iter_mut().zip(table.items).enumerate() {
+                row.index = i as i32;
+                row.key = item.str.unwrap_or_default();
+                row.value = item.data.map(Rc::new);
+                if is_baseline {
+                    let baseline = row
+                        .value
+                        .clone()
+                        .ok_or_else(|| StringTableError::BaselineValueMissing(row.key.clone()))?;
                     self.context
                         .baselines
-                        .add_baseline(item.str().parse().unwrap_or(-1), baseline);
+                        .add_baseline(row.key.parse().unwrap_or(-1), baseline);
                 }
             }
         }

@@ -90,21 +90,7 @@ pub struct Context {
 
 impl Default for Context {
     fn default() -> Self {
-        Context {
-            classes: Classes::default(),
-            entities: Entities::default(),
-            string_tables: StringTables::default(),
-            game_events: Default::default(),
-            tick: u32::MAX,
-            previous_tick: u32::MAX,
-            net_tick: u32::MAX,
-            game_build: 0,
-            game: None,
-            replay_info: CDemoFileInfo::default(),
-            baselines: BaselineContainer::default(),
-            serializers: HashMap::default(),
-            last_full_packet_tick: u32::MAX,
-        }
+        Self::new(CDemoFileInfo::default())
     }
 }
 
@@ -126,9 +112,14 @@ impl Context {
             last_full_packet_tick: u32::MAX,
         }
     }
-}
 
-impl Context {
+    pub(super) fn clear_entities_and_tables(&mut self) {
+        self.entities = Entities::default();
+        self.string_tables.tables.clear();
+        self.string_tables.name_to_table.clear();
+        self.game_events.list.clear();
+    }
+
     /// Returns a reference to the entity container.
     ///
     /// Use this to access all entities in the game and query their properties.

@@ -1,7 +1,6 @@
-use super::{SeekableReader, SliceReader};
+use super::{BitsReader, MessageReader, SeekableReader, SliceReader};
 use crate::error::ParserError;
 use crate::proto::{CDemoFullPacket, CDemoPacket, EDemoCommands, Message};
-use crate::stream::bits::BitsReader;
 use std::io::{Read, Seek, SeekFrom};
 use std::{borrow::Cow, ops::Range};
 
@@ -34,10 +33,7 @@ impl Command {
         reader.seek(SeekFrom::Start(self.range.start as u64))?;
         let mut bytes = vec![0; self.range.len()];
         reader.read_exact(&mut bytes)?;
-        if self.compressed {
-            return Ok(snap::raw::Decoder::new().decompress_vec(&bytes)?);
-        }
-        Ok(bytes)
+        Ok(decode_payload(Cow::Owned(bytes), self.compressed)?.into_owned())
     }
 
     /// Read this command from the replay used to build the index.
@@ -45,18 +41,22 @@ impl Command {
         let data = file
             .get(self.range.clone())
             .ok_or(ParserError::InvalidFrame("command range outside replay"))?;
-        if self.compressed {
-            snap::raw::Decoder::new()
-                .decompress_vec(data)
-                .map(Cow::Owned)
-                .map_err(ParserError::from)
-        } else {
-            Ok(Cow::Borrowed(data))
-        }
+        decode_payload(Cow::Borrowed(data), self.compressed)
     }
 }
 
-pub(crate) struct CommandHeader {
+pub(super) fn decode_payload(
+    data: Cow<'_, [u8]>,
+    compressed: bool,
+) -> Result<Cow<'_, [u8]>, ParserError> {
+    if compressed {
+        Ok(Cow::Owned(snap::raw::Decoder::new().decompress_vec(&data)?))
+    } else {
+        Ok(data)
+    }
+}
+
+pub struct CommandHeader {
     pub id: u32,
     pub compressed: bool,
     pub tick: u32,
@@ -65,13 +65,20 @@ pub(crate) struct CommandHeader {
 
 impl CommandHeader {
     pub fn read(reader: &mut impl BitsReader) -> Self {
-        let flags = reader.read_var_u32();
+        Self::new(
+            reader.read_var_u32(),
+            reader.read_var_u32(),
+            reader.read_var_u32(),
+        )
+    }
+
+    pub(super) fn new(flags: u32, tick: u32, size: u32) -> Self {
         let compression = EDemoCommands::DemIsCompressed as u32;
         Self {
             id: flags & !compression,
             compressed: flags & compression != 0,
-            tick: reader.read_var_u32(),
-            size: reader.read_var_u32(),
+            tick,
+            size,
         }
     }
 }
@@ -100,32 +107,53 @@ impl FullPacketIndex {
         self.packets[index].offset
     }
 
-    pub(crate) fn before(&mut self, reader: &mut impl BitsReader, target: u32) -> Range<usize> {
-        let position = reader.position();
+    pub(crate) fn before(
+        &mut self,
+        reader: &mut impl MessageReader,
+        target: u32,
+    ) -> Result<Range<usize>, ParserError> {
+        let position = reader.command_position();
         if self
             .packets
             .last()
             .is_none_or(|packet| packet.tick < target)
         {
             if let Some(offset) = self.next_offset.take() {
-                reader.seek(offset);
-                self.scan_until(reader, target);
-                reader.seek(position);
+                let indexed = self.packets.len();
+                let scan = reader
+                    .seek_command(offset)
+                    .and_then(|_| self.scan_until(reader, target));
+                if let Err(error) = scan {
+                    self.packets.truncate(indexed);
+                    self.next_offset = Some(offset);
+                    reader.seek_command(position)?;
+                    return Err(error);
+                }
+                reader.seek_command(position)?;
             }
         }
         let end = self.packets.partition_point(|packet| packet.tick < target);
         let start = self.packets[..end].partition_point(|packet| packet.offset < position);
-        start..end
+        Ok(start..end)
     }
 
-    fn scan_until(&mut self, reader: &mut impl BitsReader, target: u32) {
-        while reader.remaining_bytes() != 0 {
-            let offset = reader.position();
-            let header = CommandHeader::read(reader);
+    fn scan_until(
+        &mut self,
+        reader: &mut impl MessageReader,
+        target: u32,
+    ) -> Result<(), ParserError> {
+        loop {
+            let offset = reader.command_position();
+            let Some(header) = reader.next_header()? else {
+                break;
+            };
             if header.id == EDemoCommands::DemStop as u32 {
                 break;
             }
-            let end = reader.position() + header.size as usize;
+            let end = reader
+                .command_position()
+                .checked_add(header.size as usize)
+                .ok_or(ParserError::InvalidFrame("truncated demo command"))?;
             if header.id == EDemoCommands::DemFullPacket as u32 {
                 self.packets.push(FullPacket {
                     tick: header.tick,
@@ -136,8 +164,9 @@ impl FullPacketIndex {
                     break;
                 }
             }
-            reader.seek(end);
+            reader.seek_command(end)?;
         }
+        Ok(())
     }
 }
 
@@ -155,15 +184,19 @@ pub fn commands(file: &[u8]) -> Result<Vec<Command>, ParserError> {
     index_commands(SliceReader::new(file), file.len())
 }
 
-fn index_commands(mut reader: impl BitsReader, len: usize) -> Result<Vec<Command>, ParserError> {
-    if len < 16 || reader.read_u64_le().to_le_bytes() != *b"PBDEMS2\0" {
+fn index_commands(mut reader: impl MessageReader, len: usize) -> Result<Vec<Command>, ParserError> {
+    if len < 16 {
         return Err(ParserError::WrongMagic);
     }
-    reader.seek(16);
+    let mut magic = Vec::new();
+    reader.read_frame_into(8, &mut magic)?;
+    if magic != b"PBDEMS2\0" {
+        return Err(ParserError::WrongMagic);
+    }
+    reader.seek_command(16)?;
     let mut result = Vec::new();
-    while reader.position() < len {
-        let header = CommandHeader::read(&mut reader);
-        let pos = reader.position();
+    while let Some(header) = reader.next_header()? {
+        let pos = reader.command_position();
         let end = pos
             .checked_add(header.size as usize)
             .filter(|end| *end <= len)
@@ -174,7 +207,7 @@ fn index_commands(mut reader: impl BitsReader, len: usize) -> Result<Vec<Command
             compressed: header.compressed,
             range: pos..end,
         });
-        reader.seek(end);
+        reader.seek_command(end)?;
     }
     Ok(result)
 }
@@ -186,6 +219,20 @@ pub struct PacketMessage {
     pub id: u32,
     /// Original protobuf payload.
     pub payload: Vec<u8>,
+}
+
+/// Borrow the common CDemoPacket layout (field 3, length-delimited).
+/// Use Prost for packets with additional fields or alternate field ordering.
+pub(crate) fn packet_payload(payload: &[u8]) -> Result<Cow<'_, [u8]>, ParserError> {
+    if let Some(mut data) = payload.strip_prefix(&[0x1a]) {
+        let size = source2_demo_protobufs::prost::decode_length_delimiter(&mut data)?;
+        if size == data.len() {
+            return Ok(Cow::Borrowed(data));
+        }
+    }
+    Ok(Cow::Owned(
+        CDemoPacket::decode(payload)?.data.unwrap_or_default(),
+    ))
 }
 
 /// Decode a packet-bearing command and return its contained packet bytes.

@@ -4,5 +4,5 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-source2-demo = { path = "../../source2-demo", features = ["deadlock"] }
+source2-demo = { path = "../../source2-demo", features = ["deadlock", "entity-field-selection"] }
 anyhow = "1.0"

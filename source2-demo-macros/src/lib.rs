@@ -216,12 +216,22 @@
 //!   CS2 protobuf message types
 
 mod field_filter;
+mod fields_decl;
+
 mod observer_impl;
 mod protobuf_map;
 mod rewriter_impl;
 mod type_utils;
 
 use proc_macro::TokenStream;
+
+fn marker(attr: TokenStream, mut item: TokenStream) -> TokenStream {
+    if !attr.is_empty() {
+        let error = syn::Error::new_spanned(proc_macro2::TokenStream::from(attr), "this attribute takes no arguments");
+        item.extend(TokenStream::from(error.to_compile_error()));
+    }
+    item
+}
 
 #[allow(unused_mut)]
 #[proc_macro_attribute]
@@ -379,6 +389,16 @@ use proc_macro::TokenStream;
 /// }
 /// ```
 ///
+/// # Field tracking and callbacks
+///
+/// Field selection follows the nested paths declared in a field set. One entity observer
+/// with no field filter turns selective tracking off for the shared entity state.
+///
+/// - `#[track_fields]` chooses which entity state is retained.
+/// - `#[on_field_update]` chooses which field writes invoke a callback.
+/// - `#[should_capture_entity_fields]` chooses whether updates are captured for
+///   one entity.
+///
 /// # Interest Flags
 ///
 /// The macro automatically determines which interest flags to set based on which
@@ -412,9 +432,10 @@ pub fn observer(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   `#[rewrite_svc_create_string_table]`, and
 ///   `#[rewrite_svc_update_string_table]` target string-table data at different
 ///   levels of decoding.
-/// - `#[rewrite_field]` and `#[replace_entity_field]` replace decoded entity
-///   field values, while `#[should_rewrite_entity]` filters which entities enter
-///   that path and `#[should_track_entity]` filters which entities retain state.
+/// - `#[should_rewrite_entity]` chooses whether an entity is eligible for
+///   rewriting. `#[rewrite_field]` chooses which of its fields are rewritten.
+///   `#[replace_entity_field]` replaces one decoded value, and
+///   `#[should_track_entity]` filters which entities retain state.
 ///
 /// # Return Values
 ///
@@ -511,8 +532,12 @@ pub fn observer(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn rewriter(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    rewriter_impl::expand_rewriter(item)
+pub fn rewriter(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if attr.is_empty() {
+        rewriter_impl::expand_rewriter(item)
+    } else {
+        marker(attr, item)
+    }
 }
 
 /// Marks a method as a protobuf message handler.
@@ -609,8 +634,8 @@ pub fn rewriter(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// # }
 /// ```
 #[proc_macro_attribute]
-pub fn on_message(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn on_message(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Rewrites an outer demo command payload.
@@ -622,8 +647,8 @@ pub fn on_message(_attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// Return `Result<MessageRewrite, ParserError>`.
 #[proc_macro_attribute]
-pub fn rewrite_demo_message(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn rewrite_demo_message(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Rewrites an individual message inside a demo packet.
@@ -678,8 +703,8 @@ pub fn rewrite_demo_message(_attr: TokenStream, item: TokenStream) -> TokenStrea
 /// # }
 /// ```
 #[proc_macro_attribute]
-pub fn rewrite_packet_message(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn rewrite_packet_message(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Mutates the decoded packet message list after per-message rewrites.
@@ -692,8 +717,8 @@ pub fn rewrite_packet_message(_attr: TokenStream, item: TokenStream) -> TokenStr
 /// `messages: &mut Vec<PacketMessage>` in any order. Return
 /// `Result<(), ParserError>`.
 #[proc_macro_attribute]
-pub fn rewrite_packet_messages(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn rewrite_packet_messages(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Rewrites a decoded `CDemoStringTables` outer demo message.
@@ -706,8 +731,8 @@ pub fn rewrite_packet_messages(_attr: TokenStream, item: TokenStream) -> TokenSt
 /// `message: &mut CDemoStringTables` in any order. Return
 /// `Result<MessageRewrite, ParserError>`.
 #[proc_macro_attribute]
-pub fn rewrite_demo_string_tables(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn rewrite_demo_string_tables(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Rewrites one decoded string table entry update.
@@ -743,8 +768,8 @@ pub fn rewrite_demo_string_tables(_attr: TokenStream, item: TokenStream) -> Toke
 /// # }
 /// ```
 #[proc_macro_attribute]
-pub fn rewrite_string_table_entry(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn rewrite_string_table_entry(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Rewrites a decoded `svc_CreateStringTable` packet message.
@@ -757,8 +782,8 @@ pub fn rewrite_string_table_entry(_attr: TokenStream, item: TokenStream) -> Toke
 /// `message: &mut CSvcMsgCreateStringTable` in any order. Return
 /// `Result<MessageRewrite, ParserError>`.
 #[proc_macro_attribute]
-pub fn rewrite_svc_create_string_table(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn rewrite_svc_create_string_table(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Rewrites a decoded `svc_UpdateStringTable` packet message.
@@ -771,8 +796,8 @@ pub fn rewrite_svc_create_string_table(_attr: TokenStream, item: TokenStream) ->
 /// `message: &mut CSvcMsgUpdateStringTable` in any order. Return
 /// `Result<MessageRewrite, ParserError>`.
 #[proc_macro_attribute]
-pub fn rewrite_svc_update_string_table(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn rewrite_svc_update_string_table(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Replaces decoded entity field values with custom logic.
@@ -785,8 +810,8 @@ pub fn rewrite_svc_update_string_table(_attr: TokenStream, item: TokenStream) ->
 /// `entity: &Entity`, `field_name: &str`, and `value: &FieldValue` in any
 /// order.
 #[proc_macro_attribute]
-pub fn replace_entity_field(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn replace_entity_field(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Replaces decoded entity field values with class and field filters.
@@ -833,6 +858,9 @@ pub fn replace_entity_field(_attr: TokenStream, item: TokenStream) -> TokenStrea
 /// `Option<T>` to rewrite with `Some(value)` or leave the field unchanged with
 /// `None`. The replacement must convert into `FieldValue`.
 ///
+/// `field` accepts the same predicates as `on_field_update`, including a
+/// `fields!` descriptor such as `HeroFields::health`.
+///
 /// # Examples
 ///
 /// ```no_run
@@ -853,27 +881,28 @@ pub fn rewrite_field(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Filters which entities enter the entity field rewrite path.
 ///
-/// Return `false` to skip all entity-field replacement callbacks for that
-/// entity. Use this to keep broad `#[rewrite_field]` handlers from forcing the
+/// Return `false` to skip this rewriter's callbacks for that entity. On an
+/// impl without field handlers the predicate gates all rewriters.
+/// Use this to keep broad `#[rewrite_field]` handlers from forcing the
 /// writer to decode and re-encode unrelated entity classes.
 ///
 /// The handler can receive `ctx: &Context`, `event: EntityEvents`, and
 /// `entity: &Entity` in any order. Return `bool`.
 #[proc_macro_attribute]
-pub fn should_rewrite_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn should_rewrite_entity(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Filters which entities retain decoded field state while rewriting.
 ///
-/// Return `false` to skip state decoding when the entity also does not enter
-/// the rewrite path. The default is `true`, preserving complete entity state.
+/// State is shared and retained if any field handler requests it (the default).
+/// A predicate on an impl without field handlers can veto tracking globally.
 ///
 /// The handler can receive `ctx: &Context`, `event: EntityEvents`, and
 /// `entity: &Entity` in any order. Return `bool`.
 #[proc_macro_attribute]
-pub fn should_track_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn should_track_entity(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks a method as a tick-start handler.
@@ -925,8 +954,8 @@ pub fn should_track_entity(_attr: TokenStream, item: TokenStream) -> TokenStream
 /// # }
 /// ```
 #[proc_macro_attribute]
-pub fn on_tick_start(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn on_tick_start(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks a method as a tick-end handler.
@@ -966,8 +995,8 @@ pub fn on_tick_start(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// # }
 /// ```
 #[proc_macro_attribute]
-pub fn on_tick_end(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn on_tick_end(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks a method as an entity event handler.
@@ -1032,8 +1061,59 @@ pub fn on_tick_end(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// # }
 /// ```
+///
+/// A positional string matches exactly. Named filters also accept the predicates
+/// supported by [`rewrite_field`], for example `#[on_entity(class = starts_with("CDOTA_"))]`.
+/// `fields` selects those sets for the same class predicate. A list is allowed.
+/// Write `class = "..."` when `fields` is present; a positional class cannot
+/// select fields. A bare `#[on_entity]` does not add a set.
 #[proc_macro_attribute]
 pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    item
+}
+
+#[doc(hidden)]
+#[proc_macro]
+pub fn __fields(input: TokenStream) -> TokenStream {
+    fields_decl::expand(input.into()).into()
+}
+
+/// Retain the paths declared by a `fields!` type. Place below `#[observer]`
+/// on the impl. Use the short form for all classes, or supply a class predicate.
+/// Repeat the attribute to combine sets, or pass a list that shares one class
+/// predicate: `fields = [HeroFields, PositionFields]` and
+/// `#[track_fields([LifeFields, NameFields])]`. An empty list is an error.
+/// Read with `MyFields::get(entity)`, which resolves the paths once per class
+/// and binds the reader to that entity. `#[on_entity(..., fields = MyFields)]`
+/// selects the same paths for that callback.
+///
+/// ```ignore
+/// fields! { Life { state: i32 = "m_lifeState" } }
+/// fields! { Position { x: u32 = "CBodyComponent.m_cellX" } }
+/// #[observer]
+/// #[track_fields([Life, Position])]
+/// #[track_fields(class = starts_with("CDOTA_"), fields = [Life, Position])]
+/// impl Stats {}
+/// ```
+///
+/// Selecting a child retains its ancestors, including vector lengths and pointer
+/// state. Siblings are skipped. A wildcard selects all elements at its level.
+/// Selecting a container itself retains all its descendants. Paths absent from
+/// the replay schema are ignored.
+///
+/// The parser tracks the union requested by all entity observers. An entity
+/// observer without a selection requires full state. Untracked fields are
+/// absent from baselines and entity state. When combined with `#[track_fields]`,
+/// `#[on_field_update]` automatically includes any fields its handler may need.
+/// A `fields!` descriptor selects that path. `not` and a predicate that mixes a
+/// descriptor with a string pattern keep a conservative superset, so a nested
+/// declaration is not dropped. A nested string match retains the entire root.
+/// Broad predicates such as `ends_with` may retain every container in a matching
+/// class. An unrestricted callback requests full state. Tracking a field alone
+/// does not trigger a callback.
+#[cfg(feature = "entity-field-selection")]
+#[proc_macro_attribute]
+pub fn track_fields(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
 }
 
@@ -1042,12 +1122,19 @@ pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Use `&[EntityFieldUpdate]` for a batch or `&EntityFieldUpdate` for one call per write.
 /// Both forms may take `&Context` and `&Entity` and return `ObserverResult`.
 ///
-/// Both forms accept `class`. Individual writes also accept `field` for the dotted
-/// field name. Filters use the same predicates as [`rewrite_field`], for example
-/// `#[on_field_update(class = starts_with("CDOTA_"), field = any("m_iHealth", ends_with("m_lifeState")))]`.
+/// Both forms accept `class`. Individual writes also accept `field`. Name a
+/// `fields!` descriptor, such as `field = HeroFields::health`, or use the same
+/// string predicates as [`rewrite_field`]. `any`, `all`, and `not` combine the
+/// two: `field = any(HeroFields::health, ends_with("m_iMana"))`. A descriptor
+/// matches the field the reader would resolve, including a short name, a
+/// send-node prefix, a pointer, and a nested vector.
 ///
-/// The parser decodes every value but only captures metadata needed by at least
-/// one active handler. A batch handler needs every write for its matching classes.
+/// The parser captures metadata for writes needed by active handlers. With
+/// `#[track_fields]`, callback fields are included in the selection automatically.
+/// On its own, this attribute only filters which writes invoke the callback.
+/// Decoded entity state stays complete unless the observer also declares
+/// `#[track_fields]` or `#[on_entity(..., fields = ...)]`.
+/// A batch handler needs every write for its matching classes.
 /// Explicit capture predicates further restrict all handlers on that observer.
 #[cfg(feature = "entity-field-updates")]
 #[proc_macro_attribute]
@@ -1059,35 +1146,27 @@ pub fn on_field_update(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// The predicate takes `&self` and optionally `&Context`, and returns `bool`.
 /// Adds the full packet snapshot interest. Use a dedicated parser for snapshots.
 #[proc_macro_attribute]
-pub fn wants_full_packet_snapshot(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn wants_full_packet_snapshot(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
-/// Controls when to capture field writes for `#[on_field_update]`.
-/// The predicate takes `&self` and returns `bool`. Capture defaults to enabled.
-#[cfg(feature = "entity-field-updates")]
-#[proc_macro_attribute]
-pub fn wants_entity_field_updates(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
-}
-
-/// Per-entity variant of `#[wants_entity_field_updates]`, checked before
-/// capturing writes for `#[on_field_update]`.
-/// Takes `&self` and `&Entity`, returning `bool`. Defaults to true.
+/// Controls which entities have field writes captured for `#[on_field_update]`.
+/// Takes `&self` and any combination of `&Entity`, `&Context` and `EntityEvents`
+/// in any order. Returns `bool` and defaults to true.
 /// The parser checks the predicate once before decoding and reuses the result
 /// for delivery. It does not suppress entity state decoding.
 #[cfg(feature = "entity-field-updates")]
 #[proc_macro_attribute]
-pub fn should_capture_entity_fields(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn should_capture_entity_fields(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Supplies the observer's complete interest mask from a method taking `&self`
 /// and returning `Interests`. This replaces the mask inferred by `#[observer]`.
 /// The parser reads the mask when the observer is added.
 #[proc_macro_attribute]
-pub fn observer_interests(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn observer_interests(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks a method as a game event handler.
@@ -1149,6 +1228,9 @@ pub fn observer_interests(_attr: TokenStream, item: TokenStream) -> TokenStream 
 /// }
 /// # }
 /// ```
+///
+/// A positional string matches exactly. Named filters also accept the predicates
+/// supported by [`rewrite_field`], for example `#[on_game_event(name = any("player_death", "player_hurt"))]`.
 #[proc_macro_attribute]
 pub fn on_game_event(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
@@ -1213,6 +1295,9 @@ pub fn on_game_event(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// # }
 /// ```
+///
+/// A positional string matches exactly. Named filters also accept the predicates
+/// supported by [`rewrite_field`], for example `#[on_string_table(name = starts_with("Active"))]`.
 #[proc_macro_attribute]
 pub fn on_string_table(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
@@ -1263,8 +1348,8 @@ pub fn on_string_table(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// # }
 /// ```
 #[proc_macro_attribute]
-pub fn on_stop(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn on_stop(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks a method as a Dota 2 or Deadlock combat log handler.
@@ -1330,8 +1415,8 @@ pub fn on_stop(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 #[cfg(any(feature = "dota", feature = "citadel"))]
 #[proc_macro_attribute]
-pub fn on_combat_log(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn on_combat_log(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks the impl block or individual method to enable all tracking.
@@ -1349,8 +1434,8 @@ pub fn on_combat_log(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn uses_all(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn uses_all(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks the impl block to enable entity tracking.
@@ -1370,8 +1455,8 @@ pub fn uses_all(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn uses_entities(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn uses_entities(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks the impl block to enable string table tracking.
@@ -1391,8 +1476,8 @@ pub fn uses_entities(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn uses_string_tables(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn uses_string_tables(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks the impl block to enable game event tracking.
@@ -1412,8 +1497,8 @@ pub fn uses_string_tables(_attr: TokenStream, item: TokenStream) -> TokenStream 
 /// }
 /// ```
 #[proc_macro_attribute]
-pub fn uses_game_events(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn uses_game_events(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }
 
 /// Marks the impl block to enable combat log tracking for enabled games.
@@ -1439,6 +1524,6 @@ pub fn uses_game_events(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// ```
 #[cfg(any(feature = "dota", feature = "citadel"))]
 #[proc_macro_attribute]
-pub fn uses_combat_log(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    item
+pub fn uses_combat_log(attr: TokenStream, item: TokenStream) -> TokenStream {
+    marker(attr, item)
 }

@@ -7,6 +7,12 @@ use hashbrown::HashMap;
 use source2_demo::prelude::*;
 use source2_demo::proto::DotaCombatlogTypes;
 
+fields! {
+    LifeFields {
+        life_state: i32 = "m_lifeState",
+    }
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum WardClass {
     Observer,
@@ -74,7 +80,6 @@ impl Default for Wards {
 
 #[allow(unused_variables)]
 #[observer]
-#[uses_entities]
 #[uses_combat_log]
 impl Wards {
     #[on_tick_end]
@@ -111,25 +116,19 @@ impl Wards {
         Ok(())
     }
 
-    #[on_entity]
+    #[on_entity(
+        class = any("CDOTA_NPC_Observer_Ward", "CDOTA_NPC_Observer_Ward_TrueSight"),
+        fields = LifeFields
+    )]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
-        let is_ward = WardClass::from_class_name(entity.class().name()).is_some();
-
-        if !is_ward {
-            return Ok(());
-        }
-
         match event {
-            EntityEvents::Created => {
+            EntityEvents::Created | EntityEvents::Updated => {
+                let life_state = LifeFields::get(entity)
+                    .life_state()
+                    .ok_or_else(|| anyhow::anyhow!("missing m_lifeState"))?;
                 self.pending_events.push_back(PendingEvent {
                     entity_idx: entity.index(),
-                    life_state: property!(entity, "m_lifeState"),
-                });
-            }
-            EntityEvents::Updated => {
-                self.pending_events.push_back(PendingEvent {
-                    entity_idx: entity.index(),
-                    life_state: property!(entity, "m_lifeState"),
+                    life_state,
                 });
             }
             EntityEvents::Deleted => {

@@ -7,6 +7,7 @@ import { SheetTable } from "../../workbench/SheetTable";
 import {
   fieldExpansionDefaults,
   FieldRows,
+  fieldsAllOpen,
   filterMessageFields,
   sortMessageFields,
 } from "./MessageFields";
@@ -14,6 +15,7 @@ import { EntityChangeFields } from "./EntityChangeFields";
 import { PacketTableEntries } from "./PacketStringTablesPanel";
 
 import type { useMessageNavigation } from "./useMessageNavigation";
+
 export function MessageDetails({
   fieldQuery,
   setFieldQuery,
@@ -37,6 +39,10 @@ export function MessageDetails({
   const [fieldExpansion, setFieldExpansion] = useState<
     ReadonlyMap<string, boolean>
   >(() => new Map());
+  const [forcedExpansion, setForcedExpansion] = useState<{
+    query: string;
+    open: boolean;
+  }>();
   const fieldKey = (path: string) =>
     `${selected?.command}/${selected?.child}/${path}`;
   const { expandablePaths, openByDefault } = useMemo(
@@ -46,6 +52,20 @@ export function MessageDetails({
   const isFieldOpen = (path: string) =>
     fieldExpansion.get(fieldKey(path)) ?? openByDefault.has(path);
   const allExpanded = expandablePaths.every(isFieldOpen);
+  const fieldTerm = fieldQuery.trim();
+  const shownFields = useMemo(
+    () =>
+      sortMessageFields(
+        filterMessageFields(details.value, fieldQuery),
+        fieldSort.sort,
+      ),
+    [details.value, fieldQuery, fieldSort.sort],
+  );
+  const shownExpandable =
+    fieldExpansionDefaults(shownFields).expandablePaths.length > 0;
+  const forcedOpen =
+    forcedExpansion?.query === fieldTerm ? forcedExpansion.open : undefined;
+  const searchExpanded = forcedOpen ?? fieldsAllOpen(shownFields, isFieldOpen);
   function setFieldsOpen(paths: string[], open: boolean) {
     setFieldExpansion((previous) => {
       const next = new Map(previous);
@@ -96,10 +116,19 @@ export function MessageDetails({
         tableId="message-fields"
         tree
         leadingControl={
-          expandablePaths.length > 0 && !fieldQuery.trim() ? (
+          shownExpandable ? (
             <TreeToggle
-              expanded={allExpanded}
-              onToggle={() => setFieldsOpen(expandablePaths, !allExpanded)}
+              expanded={fieldTerm ? searchExpanded : allExpanded}
+              onToggle={() => {
+                if (fieldTerm) {
+                  setForcedExpansion({
+                    query: fieldTerm,
+                    open: !searchExpanded,
+                  });
+                  return;
+                }
+                setFieldsOpen(expandablePaths, !allExpanded);
+              }}
             />
           ) : undefined
         }
@@ -121,6 +150,8 @@ export function MessageDetails({
               "/" +
               fieldQuery.trim() +
               "/" +
+              (fieldTerm ? String(forcedOpen) : "") +
+              "/" +
               fieldSort.sort?.column +
               "/" +
               fieldSort.sort?.direction
@@ -128,11 +159,9 @@ export function MessageDetails({
             expansion={{
               isOpen: isFieldOpen,
               setOpen: (path, open) => setFieldsOpen([path], open),
+              forcedOpen: fieldTerm ? forcedOpen : undefined,
             }}
-            fields={sortMessageFields(
-              filterMessageFields(details.value, fieldQuery),
-              fieldSort.sort,
-            )}
+            fields={shownFields}
           />
         )}
       </SheetTable>

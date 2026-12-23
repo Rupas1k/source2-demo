@@ -99,25 +99,27 @@ impl ReplayInput {
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(typescript_type = "{ read(offset: number, target: Uint8Array): number }")]
+    #[derive(Clone)]
     pub type ReplaySource;
 
     #[wasm_bindgen(method, structural, catch)]
     fn read(this: &ReplaySource, offset: usize, target: &mut [u8]) -> Result<usize, JsValue>;
 }
 
+#[derive(Clone)]
 pub(crate) enum ReplayFile {
     Bytes(ReplayBytes),
     Worker { source: ReplaySource, size: usize },
 }
 
 impl ReplayFile {
-    pub(crate) fn reader(&self) -> ReplayReader<'_> {
+    pub(crate) fn reader(&self) -> ReplayReader {
         let size = match self {
             Self::Bytes(bytes) => bytes.len(),
             Self::Worker { size, .. } => *size,
         };
         ReplayReader {
-            file: self,
+            file: self.clone(),
             size,
             offset: 0,
         }
@@ -136,19 +138,19 @@ impl ReplayFile {
     }
 }
 
-pub(crate) struct ReplayReader<'a> {
-    file: &'a ReplayFile,
+pub(crate) struct ReplayReader {
+    file: ReplayFile,
     size: usize,
     offset: usize,
 }
 
-impl std::io::Read for ReplayReader<'_> {
+impl std::io::Read for ReplayReader {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let len = buffer.len().min(self.size.saturating_sub(self.offset));
         if len == 0 {
             return Ok(0);
         }
-        let n = match self.file {
+        let n = match &self.file {
             ReplayFile::Bytes(bytes) => {
                 buffer[..len].copy_from_slice(&bytes[self.offset..self.offset + len]);
                 len
@@ -165,7 +167,7 @@ impl std::io::Read for ReplayReader<'_> {
     }
 }
 
-impl std::io::Seek for ReplayReader<'_> {
+impl std::io::Seek for ReplayReader {
     fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
         use std::io::SeekFrom;
         let offset = match pos {

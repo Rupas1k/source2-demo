@@ -3343,20 +3343,28 @@ pub struct CMsgSource2FramePerfSample {
     pub gpu_time_ms: ::core::option::Option<f32>,
     #[prost(message, repeated, tag = "6")]
     pub tags: ::prost::alloc::vec::Vec<c_msg_source2_frame_perf_sample::Tag>,
+    #[prost(float, optional, tag = "7")]
+    pub wait_for_rendering_ms: ::core::option::Option<f32>,
+    #[prost(float, optional, tag = "8")]
+    pub wait_for_present_ms: ::core::option::Option<f32>,
+    #[prost(float, optional, tag = "9")]
+    pub low_latency_sleep_ms: ::core::option::Option<f32>,
 }
 pub mod c_msg_source2_frame_perf_sample {
     #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct Tag {
         #[prost(string, optional, tag = "1")]
         pub tag: ::core::option::Option<::prost::alloc::string::String>,
-        #[prost(oneof = "tag::Value", tags = "2")]
+        #[prost(oneof = "tag::Value", tags = "2, 3")]
         pub value: ::core::option::Option<tag::Value>,
     }
     pub mod tag {
-        #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+        #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
         pub enum Value {
             #[prost(uint32, tag = "2")]
             ValueUint16(u32),
+            #[prost(string, tag = "3")]
+            ValueString(::prost::alloc::string::String),
         }
     }
 }
@@ -3464,6 +3472,8 @@ pub struct CSource2MetricsRecordPlayStatsNotification {
     pub record_types: ::prost::alloc::vec::Vec<CMsgSource2PlayStatsPackedRecordList>,
     #[prost(uint32, optional, tag = "2")]
     pub appid: ::core::option::Option<u32>,
+    #[prost(string, optional, tag = "3")]
+    pub sender_name_internal_only: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CSource2MetricsFetchMapDataRequest {
@@ -4932,6 +4942,8 @@ pub struct CUserMsgParticleManager {
     pub set_override_texture: ::core::option::Option<c_user_msg_particle_manager::SetOverrideTexture>,
     #[prost(message, optional, tag = "45")]
     pub set_control_point_client_snapshot: ::core::option::Option<c_user_msg_particle_manager::SetControlPointClientSnapshot>,
+    #[prost(message, optional, tag = "46")]
+    pub add_transformed_instance: ::core::option::Option<c_user_msg_particle_manager::AddTransformedInstance>,
 }
 pub mod c_user_msg_particle_manager {
     #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -5136,6 +5148,11 @@ pub mod c_user_msg_particle_manager {
         pub control_point: ::core::option::Option<i32>,
         #[prost(string, optional, tag = "2")]
         pub snapshot_name: ::core::option::Option<::prost::alloc::string::String>,
+    }
+    #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, ::prost::Message)]
+    pub struct AddTransformedInstance {
+        #[prost(message, optional, tag = "1")]
+        pub transform: ::core::option::Option<super::CMsgTransform>,
     }
     #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
     pub struct SetSceneObjectGenericFlag {
@@ -5885,6 +5902,7 @@ pub enum ParticleMessage {
     GameParticleManagerEventCreateSmokeGrid = 40,
     GameParticleManagerEventSetOverrideTexture = 41,
     GameParticleManagerEventSetControlPointClientSnapshot = 42,
+    GameParticleManagerEventAddTransformedInstance = 43,
 }
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]

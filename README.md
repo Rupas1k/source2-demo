@@ -19,13 +19,13 @@ Add the following to your `Cargo.toml` and enable the feature for the game you w
 ```toml
 [dependencies]
 # For Dota 2
-source2-demo = { version = "0.6", features = ["dota"] }
+source2-demo = { version = "0.7", features = ["dota"] }
 
 # For Deadlock
-# source2-demo = { version = "0.6", features = ["deadlock"] }
+# source2-demo = { version = "0.7", features = ["deadlock"] }
 
 # For Counter-Strike 2
-# source2-demo = { version = "0.6", features = ["cs2"] }
+# source2-demo = { version = "0.7", features = ["cs2"] }
 ```
 
 ## Quick Start: Parsing Chat Messages
@@ -217,6 +217,40 @@ and game events by tick. Replays are processed locally in your browser.
 - [haste-inspector](https://github.com/Rupas1k/haste-inspector) - Browser-based demo inspector for Dota 2, Deadlock, and CS2.
 - [opendota-rs](https://github.com/Rupas1k/source2-demo/tree/master/d2-examples/opendota/src) - Dota 2 replay parser producing OpenDota-style JSON logs.
 
+## Reading entity fields
+
+Use `fields!` for frequently accessed entity properties. Field paths are resolved once per class and can be reused for reading, observing, and rewriting. Enable `entity-field-selection` to decode only selected fields.
+
+```rust ignore
+use source2_demo::prelude::*;
+
+fields! {
+    HeroFields {
+        health: i32 = "m_iHealth",
+    }
+}
+
+#[derive(Default)]
+struct Health;
+
+#[observer]
+impl Health {
+    #[on_entity(class = starts_with("CDOTA_Unit_Hero_"), fields = HeroFields)]
+    fn on_hero(&mut self, entity: &Entity) -> ObserverResult {
+        let health = HeroFields::get(entity).health();
+        let _ = health;
+        Ok(())
+    }
+}
+```
+
+These calls stay available:
+
+- `property!` and `try_property!` for a convenient one-off read
+- `get_property` when the name is chosen at runtime or the caller needs the lookup error
+- `get_iter` to walk a dynamic array or vector
+- `field_value` to read a numeric field path directly
+
 ## Features
 
 The crate supports the following cargo features:
@@ -224,7 +258,8 @@ The crate supports the following cargo features:
 - **`dota`** - Enable Dota 2 replay parsing (includes Dota 2 protobufs)
 - **`deadlock`** - Enable Deadlock replay parsing (includes Citadel protobufs)
 - **`cs2`** - Enable Counter-Strike 2 replay parsing (includes CS2 protobufs)
-- **`entity-field-updates`** - Enable observer callbacks for entity field writes
+- **`entity-field-selection`** - Limit decoded entity state with `fields!` and `#[track_fields]`
+- **`entity-field-updates`** - Receive field-write callbacks through `#[on_field_update]`
 - **`reflection`** - Look up protobuf message and field descriptors at runtime
 - **`mimalloc`** (default) - Use mimalloc as the global allocator for improved performance
 

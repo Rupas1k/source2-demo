@@ -1,13 +1,13 @@
+use super::{DemoWriter, RawDemoMessage};
 use crate::error::ParserError;
-use crate::parser::demo::writer::{DemoWriter, RawDemoMessage};
 use crate::proto::EDemoCommands;
-use crate::reader::{BitsReader, MessageReader};
-use crate::writer::{write_var_u32_to_buf, MessageWriter};
+use crate::stream::reader::MessageReader;
+
 use std::io::{Seek, SeekFrom, Write};
 
 impl<'a, R, W> DemoWriter<'a, R, W>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
     W: Write + Seek,
 {
     pub(crate) fn write_demo_message_with_compression(
@@ -18,10 +18,9 @@ where
         compressed: bool,
     ) -> Result<(), ParserError> {
         self.record_command_offset(msg_type);
-        self.bytes_written += self
-            .writer
-            .write_message_with_compression(msg_type, tick, payload, compressed)?
-            as u64;
+        self.bytes_written +=
+            self.encoder
+                .write(&mut self.writer, msg_type, tick, payload, compressed)? as u64;
         Ok(())
     }
 
@@ -34,18 +33,10 @@ where
     ) -> Result<(), ParserError> {
         self.record_command_offset(msg_type);
 
-        let cmd = if compressed {
-            msg_type as i32 | EDemoCommands::DemIsCompressed as i32
-        } else {
-            msg_type as i32
-        };
-        let mut header = Vec::with_capacity(20);
-        write_var_u32_to_buf(&mut header, cmd as u64);
-        write_var_u32_to_buf(&mut header, tick as u64);
-        write_var_u32_to_buf(&mut header, raw_payload.len() as u64);
-        self.writer.write_all(&header)?;
-        self.writer.write_all(raw_payload)?;
-        self.bytes_written += (header.len() + raw_payload.len()) as u64;
+        self.bytes_written +=
+            self.encoder
+                .write_raw(&mut self.writer, msg_type, tick, raw_payload, compressed)?
+                as u64;
         Ok(())
     }
 

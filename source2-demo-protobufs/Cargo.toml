@@ -18,7 +18,7 @@ path = "./lib.rs"
 [build-dependencies]
 protox = { version = "0.10", optional = true }
 prost-build = "0.14"
-itertools = "0.15"
+itertools = "0.16"
 ureq = "3.5"
 
 [dependencies]

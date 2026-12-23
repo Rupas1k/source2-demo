@@ -4,11 +4,11 @@
 //! controlling replay parsing execution.
 
 use crate::error::ParserError;
-use crate::parser::demo::{DemoCommands, DemoMessages};
+use crate::parser::messages::DemoMessages;
+use crate::parser::DemoCommands;
 use crate::parser::Parser;
 use crate::proto::*;
-use crate::reader::*;
-use crate::Entity;
+use crate::stream::reader::{MessageReader, OuterMessage};
 use std::cmp::min;
 use std::mem;
 
@@ -46,8 +46,9 @@ pub trait DemoRunner {
 
     /// Processes the replay up to a specific tick.
     ///
-    /// Stops parsing when the specified tick is reached. All observers are
-    /// called for events up to and including the target tick.
+    /// Stops parsing when every command at the specified tick has been
+    /// processed. All observers are called for events up to and including
+    /// that tick. The reader is left at the first command of the next tick.
     ///
     /// # Arguments
     ///
@@ -79,7 +80,13 @@ pub trait DemoRunner {
     /// calling observers for intermediate events. Useful for jumping to
     /// a specific point in a replay quickly.
     ///
-    /// After jumping, you can continue parsing normally with observers active.
+    /// After jumping, continue with [`run_to_tick`](DemoRunner::run_to_tick) or
+    /// [`run_to_end`](DemoRunner::run_to_end). The first observer that reads
+    /// entity state must already be registered. A jump does not decode entities
+    /// nobody asked for, and registering that first observer later cannot
+    /// rebuild the missing state. Another entity observer can be registered
+    /// later while entity state is already being decoded. Observers that do not
+    /// read entities can still be registered after the jump.
     ///
     /// # Arguments
     ///
@@ -98,11 +105,9 @@ pub trait DemoRunner {
     /// let replay = std::fs::File::open("replay.dem")?;
     /// let mut parser = Parser::from_reader(&replay)?;
     ///
-    /// // Jump to 10 minutes in
-    /// parser.jump_to_tick(18000)?;
-    ///
-    /// // Now register observers and continue
+    /// // Register entity observers before any parsing, including a jump.
     /// parser.register_observer::<MyObserver>();
+    /// parser.jump_to_tick(18000)?;
     /// parser.run_to_tick(20000)?;
     /// # Ok(())
     /// # }
@@ -115,16 +120,17 @@ pub trait DemoRunner {
 
 impl<'a, R> DemoRunner for Parser<'a, R>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     fn run_to_end(&mut self) -> Result<(), ParserError> {
         self.prologue()?;
 
-        while let Some(message) = self.reader.read_next_message()? {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_into(&mut message)? {
             self.on_tick_start(message.tick)?;
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
         }
-        self.on_tick_end()?;
+        self.finish_tick()?;
 
         Ok(())
     }
@@ -136,16 +142,12 @@ where
 
         let target_tick = min(target_tick, self.last_tick);
 
-        while let Some(message) = self.reader.read_next_message()? {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_through(&mut message, target_tick)? {
             self.on_tick_start(message.tick)?;
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
-            if self.context.tick >= target_tick {
-                self.on_tick_end()?;
-                break;
-            }
         }
-
-        Ok(())
+        self.finish_tick()
     }
 
     fn jump_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
@@ -155,59 +157,82 @@ where
             return Ok(());
         }
 
-        if target_tick < self.context.tick {
-            self.context.last_full_packet_tick = u32::MAX;
-            self.context.tick = u32::MAX;
-            self.context.net_tick = u32::MAX;
-            self.reader.seek(16);
-
-            self.context.entities.entities_vec = vec![Entity::default(); 8192];
-
-            self.context.string_tables.tables.clear();
-            self.context.string_tables.name_to_table.clear();
-            self.context.game_events.list.clear();
-        }
-
-        self.prologue()?;
+        // Observers are removed for the jump, but their interests stay set.
+        // Drop anything already queued so it cannot be dispatched later.
+        #[cfg(feature = "dota")]
+        self.combat_log.clear();
+        #[cfg(feature = "deadlock")]
+        self.citadel_combat_log.clear();
 
         let observers = mem::take(&mut self.observers);
-        let result = self.seek_to_tick(target_tick);
+        self.seeking = true;
+        let result = self.jump_without_observers(target_tick);
+        self.seeking = false;
         self.skip_deltas = false;
         self.observers = observers;
         result
     }
 }
 
-impl<R: BitsReader + MessageReader> Parser<'_, R> {
+impl<R: MessageReader> Parser<'_, R> {
+    fn jump_without_observers(&mut self, target_tick: u32) -> Result<(), ParserError> {
+        if self.context.tick != u32::MAX && target_tick < self.context.tick {
+            self.rewind_to_prologue()?;
+            self.read_prologue()?;
+        } else {
+            self.prologue()?;
+        }
+
+        self.seek_to_tick(target_tick)
+    }
+
+    fn rewind_to_prologue(&mut self) -> Result<(), ParserError> {
+        self.context.last_full_packet_tick = u32::MAX;
+        self.context.tick = u32::MAX;
+        self.context.net_tick = u32::MAX;
+        self.tick_finalized = false;
+        self.reader.seek_command(16)?;
+        self.context.clear_entities_and_tables();
+        // Classes, serializers, and replay metadata stay. Baselines are replay
+        // position state and are rebuilt from the commands read after this.
+        self.context.baselines = Default::default();
+        Ok(())
+    }
+
+    /// Emits `on_tick_end` once for the current tick. A tick that was never
+    /// started (`u32::MAX`) and a tick that already ended are left alone.
+    pub(crate) fn finish_tick(&mut self) -> Result<(), ParserError> {
+        if self.tick_finalized || self.context.tick == u32::MAX {
+            return Ok(());
+        }
+        self.tick_finalized = true;
+        self.on_tick_end()
+    }
+
     fn seek_to_tick(&mut self, target_tick: u32) -> Result<(), ParserError> {
         if target_tick == 0 {
             self.context.tick = 0;
             self.context.previous_tick = 0;
-            loop {
-                let position = self.reader.position();
-                let Some(message) = self.reader.read_next_message()? else {
-                    break;
-                };
-                if (message.tick as i32) > 0 {
-                    self.reader.seek(position);
-                    break;
-                }
+            let mut message = OuterMessage::default();
+            while self.reader.read_next_through(&mut message, 0)? {
                 self.on_demo_command(message.msg_type, message.buf.as_slice())?;
             }
+            self.tick_finalized = true;
             return Ok(());
         }
 
         // A regular packet can precede a full packet at the same tick.
         // Replay that tick in command order, just as run_to_tick does.
-        let mut packets = self.full_packets.before(&mut self.reader, target_tick);
+        let mut packets = self.full_packets.before(&mut self.reader, target_tick)?;
         self.skip_deltas = !packets.is_empty();
+        let mut message = OuterMessage::default();
         loop {
             if let Some(index) = packets.next() {
-                self.reader.seek(self.full_packets.offset(index));
+                self.reader.seek_command(self.full_packets.offset(index))?;
             }
-            let Some(message) = self.reader.read_next_message()? else {
+            if !self.reader.read_next_through(&mut message, target_tick)? {
                 break;
-            };
+            }
             self.context.previous_tick = self.context.tick;
             self.context.tick = message.tick;
 
@@ -224,11 +249,9 @@ impl<R: BitsReader + MessageReader> Parser<'_, R> {
 
             self.on_demo_command(message.msg_type, message.buf.as_slice())?;
             self.skip_deltas = !packets.is_empty();
-            if self.context.tick >= target_tick {
-                break;
-            }
         }
 
+        self.tick_finalized = true;
         Ok(())
     }
 }

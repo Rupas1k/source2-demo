@@ -10,6 +10,8 @@ pub(crate) struct BaselineContainer {
 
 impl BaselineContainer {
     pub(crate) fn add_baseline(&mut self, id: i32, baseline: Rc<Vec<u8>>) {
+        // A replaced encoding must be decoded again. Readers and writers share this cache.
+        self.states.remove(&id);
         self.baselines.insert(id, baseline);
     }
 }

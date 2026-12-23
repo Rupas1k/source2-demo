@@ -1,5 +1,5 @@
 use crate::entity::field::FieldPath;
-use crate::reader::{BitsReader, SliceReader};
+use crate::stream::reader::{BitsReader, SliceReader};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldOp {
@@ -75,12 +75,14 @@ impl FieldOp {
                 fp.push(r.read_ubit_var_fp_unchecked() as u16 + 1);
             }
             FieldOp::PushOneLeftDeltaNRightNonZeroPack6Bits => {
-                fp.inc_curr(r.read_bits_unchecked(3) as u16 + 2);
-                fp.push(r.read_bits_unchecked(3) as u16 + 1);
+                let packed = r.read_bits_unchecked(6) as u16;
+                fp.inc_curr((packed & 7) + 2);
+                fp.push((packed >> 3) + 1);
             }
             FieldOp::PushOneLeftDeltaNRightNonZeroPack8Bits => {
-                fp.inc_curr(r.read_bits_unchecked(4) as u16 + 2);
-                fp.push(r.read_bits_unchecked(4) as u16 + 1);
+                let packed = r.read_bits_unchecked(8) as u16;
+                fp.inc_curr((packed & 15) + 2);
+                fp.push((packed >> 4) + 1);
             }
             FieldOp::PushTwoLeftDeltaZero => {
                 fp.push(r.read_ubit_var_fp_unchecked() as u16);
@@ -152,7 +154,7 @@ impl FieldOp {
                 }
             }
             FieldOp::PushNAndNonTopological => {
-                for i in 0..=fp.last {
+                for i in 0..=fp.last_index() {
                     if r.read_bool() {
                         fp.inc(i, r.read_var_i32() as u16 + 1);
                     }
@@ -171,19 +173,19 @@ impl FieldOp {
                 fp.inc_curr(r.read_ubit_var_fp_unchecked() as u16 + 1);
             }
             FieldOp::PopAllButOnePlusOne => {
-                fp.pop(fp.last);
+                fp.pop(fp.last_index());
                 fp.inc(0, 1);
             }
             FieldOp::PopAllButOnePlusN => {
-                fp.pop(fp.last);
+                fp.pop(fp.last_index());
                 fp.inc(0, r.read_ubit_var_fp_unchecked() as u16 + 1);
             }
             FieldOp::PopAllButOnePlusNPack3Bits => {
-                fp.pop(fp.last);
+                fp.pop(fp.last_index());
                 fp.inc(0, r.read_bits_unchecked(3) as u16 + 1);
             }
             FieldOp::PopAllButOnePlusNPack6Bits => {
-                fp.pop(fp.last);
+                fp.pop(fp.last_index());
                 fp.inc(0, r.read_bits_unchecked(6) as u16 + 1);
             }
             FieldOp::PopNPlusOne => {
@@ -196,22 +198,22 @@ impl FieldOp {
             }
             FieldOp::PopNAndNonTopographical => {
                 fp.pop(r.read_ubit_var_fp_unchecked() as usize);
-                for i in 0..=fp.last {
+                for i in 0..=fp.last_index() {
                     if r.read_bool() {
                         fp.inc(i, r.read_var_i32() as u16);
                     }
                 }
             }
             FieldOp::NonTopoComplex => {
-                for i in 0..=fp.last {
+                for i in 0..=fp.last_index() {
                     if r.read_bool() {
                         fp.inc(i, r.read_var_i32() as u16);
                     }
                 }
             }
-            FieldOp::NonTopoPenultimatePlusOne => fp.inc(fp.last - 1, 1),
+            FieldOp::NonTopoPenultimatePlusOne => fp.inc(fp.last_index() - 1, 1),
             FieldOp::NonTopoComplexPack4Bits => {
-                for i in 0..=fp.last {
+                for i in 0..=fp.last_index() {
                     if r.read_bool() {
                         fp.inc(i, r.read_bits_unchecked(4) as u16);
                         fp.sub(i, 7);

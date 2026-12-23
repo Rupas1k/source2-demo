@@ -1,28 +1,43 @@
+//! Apply demo commands to replay state and notify observers.
+//! Rewriting reuses these handlers through the internal DemoCommands trait.
+
+mod commands;
 mod context;
-mod demo;
+mod messages;
 mod observer;
+mod runner;
+mod svc;
 
 pub use context::*;
-pub use demo::runner::*;
-pub use demo::writer::*;
 pub use observer::*;
+pub use runner::DemoRunner;
 
 use crate::error::*;
 use crate::proto::*;
-use crate::reader::*;
-use crate::stream::reader::FullPacketIndex;
+use crate::stream::reader::{
+    packet_payload, FieldReader, FullPacketIndex, MessageReader, OuterMessage, SeekableReader,
+    SliceReader,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::parser::demo::DemoCommands;
 use crate::try_observers;
+pub(crate) use commands::DemoCommands;
+use messages::DemoMessages;
 #[cfg(any(feature = "dota", feature = "deadlock"))]
 use std::collections::VecDeque;
 
 #[cfg(feature = "entity-field-updates")]
 pub(crate) struct FieldUpdateRecipient {
     observer: usize,
-    filter: Option<fn(&str, &str) -> bool>,
+    names: Option<fn(&str, &str) -> bool>,
+    paths: Option<fn(&crate::Class, &crate::entity::field::FieldPath) -> bool>,
+}
+
+#[cfg(feature = "entity-field-selection")]
+pub(crate) struct FieldSelection {
+    pub(crate) roots: Option<fn(&str, &str, bool) -> bool>,
+    pub(crate) sets: &'static [crate::__paths::TrackedFields],
 }
 
 /// Main parser for Source 2 demo files.
@@ -91,16 +106,21 @@ pub(crate) struct FieldUpdateRecipient {
 /// ```
 pub struct Parser<'a, R = SliceReader<'a>>
 where
-    R: BitsReader + MessageReader,
+    R: MessageReader,
 {
     pub(crate) reader: R,
     pub(crate) field_reader: FieldReader,
+    packet_buffer: Vec<u8>,
+    #[cfg(feature = "entity-field-selection")]
+    field_selection: Vec<FieldSelection>,
 
     pub(crate) observers: Vec<Box<dyn Observer + 'a>>,
     pub(crate) observer_masks: Vec<Interests>,
     pub(crate) global_mask: Interests,
     #[cfg(feature = "entity-field-updates")]
     pub(crate) field_recipients: Vec<FieldUpdateRecipient>,
+    #[cfg(feature = "entity-field-updates")]
+    field_updates: Vec<crate::metadata::EntityFieldUpdate>,
 
     #[cfg(feature = "dota")]
     pub(crate) combat_log: VecDeque<CMsgDotaCombatLogEntry>,
@@ -109,9 +129,14 @@ where
 
     pub(crate) prologue_completed: bool,
     pub(crate) skip_deltas: bool,
+    /// The current tick's `on_tick_end` has already run. The next tick start
+    /// must not emit it again.
+    tick_finalized: bool,
+    /// `jump_to_tick` is applying commands without observers. Combat logs from
+    /// those commands must not be queued for a later tick.
+    seeking: bool,
     full_packets: FullPacketIndex,
 
-    pub(crate) replay_info: CDemoFileInfo,
     pub(crate) last_tick: u32,
     pub(crate) context: Context,
 
@@ -154,44 +179,10 @@ impl<'a> Parser<'a, SliceReader<'a>> {
     /// # }
     /// ```
     pub fn new(replay: &'a [u8]) -> Result<Self, ParserError> {
-        let mut reader = SliceReader::new(replay);
-
-        if replay.len() < 16 || reader.read_bytes(8) != b"PBDEMS2\0" {
+        if replay.len() < 16 {
             return Err(ParserError::WrongMagic);
-        };
-
-        reader.read_bytes(8);
-
-        let replay_info = reader.read_replay_info()?;
-        let last_tick = replay_info.playback_ticks() as u32;
-
-        reader.seek(16);
-
-        Ok(Parser {
-            reader,
-            field_reader: FieldReader::default(),
-
-            observers: Vec::default(),
-            observer_masks: Vec::default(),
-            #[cfg(feature = "entity-field-updates")]
-            field_recipients: Vec::new(),
-            global_mask: Interests::empty(),
-
-            #[cfg(feature = "dota")]
-            combat_log: VecDeque::default(),
-            #[cfg(feature = "deadlock")]
-            citadel_combat_log: VecDeque::default(),
-
-            prologue_completed: false,
-            skip_deltas: false,
-            full_packets: FullPacketIndex::default(),
-
-            context: Context::new(replay_info.clone()),
-
-            replay_info,
-            last_tick,
-            _phantom: std::marker::PhantomData,
-        })
+        }
+        Self::from_stream(SliceReader::new(replay))
     }
 
     /// Creates a new parser from replay bytes (same as `new`).
@@ -219,7 +210,7 @@ where
 {
     /// Byte offset immediately after the last command read by this parser.
     pub fn replay_position(&self) -> usize {
-        self.reader.position()
+        self.reader.command_position()
     }
 
     /// Creates a new parser from a reader.
@@ -251,28 +242,43 @@ where
     /// # }
     /// ```
     pub fn from_reader(reader: S) -> Result<Self, ParserError> {
-        let mut reader =
-            SeekableReader::new(reader).map_err(|e| ParserError::IoError(e.to_string()))?;
+        Self::from_stream(SeekableReader::new(reader)?)
+    }
+}
 
-        let magic = reader.read_bytes(8);
-        if magic != b"PBDEMS2\0" {
+impl<'a, R> Parser<'a, R>
+where
+    R: MessageReader,
+{
+    fn from_stream(mut reader: R) -> Result<Self, ParserError> {
+        let mut header = Vec::new();
+        reader.read_frame_into(16, &mut header)?;
+        if !header.starts_with(b"PBDEMS2\0") {
             return Err(ParserError::WrongMagic);
         }
-
-        reader.read_bytes(8);
-
-        let replay_info = Self::read_file_info_from_reader(&mut reader)?;
+        let offset = u32::from_le_bytes(header[8..12].try_into().unwrap()) as usize;
+        reader.seek_command(offset)?;
+        let info = reader
+            .read_next_message()?
+            .ok_or(ParserError::ReplayEncodingError)?;
+        let replay_info = CDemoFileInfo::decode(info.buf.as_slice())?;
         let last_tick = replay_info.playback_ticks() as u32;
 
-        reader.seek(16);
+        reader.seek_command(16)?;
 
         Ok(Parser {
             reader,
             field_reader: FieldReader::default(),
+            packet_buffer: Vec::new(),
+            #[cfg(feature = "entity-field-selection")]
+            field_selection: Vec::new(),
+
             observers: Vec::default(),
             observer_masks: Vec::default(),
             #[cfg(feature = "entity-field-updates")]
             field_recipients: Vec::new(),
+            #[cfg(feature = "entity-field-updates")]
+            field_updates: Vec::new(),
             global_mask: Interests::empty(),
 
             #[cfg(feature = "dota")]
@@ -282,42 +288,16 @@ where
 
             prologue_completed: false,
             skip_deltas: false,
+            tick_finalized: false,
+            seeking: false,
             full_packets: FullPacketIndex::default(),
 
-            context: Context::new(replay_info.clone()),
-
-            replay_info,
+            context: Context::new(replay_info),
             last_tick,
             _phantom: std::marker::PhantomData,
         })
     }
 
-    fn read_file_info_from_reader(
-        reader: &mut SeekableReader<S>,
-    ) -> Result<CDemoFileInfo, ParserError> {
-        reader.seek(8);
-        let offset_bytes = reader.read_bytes(4);
-        let offset = u32::from_le_bytes([
-            offset_bytes[0],
-            offset_bytes[1],
-            offset_bytes[2],
-            offset_bytes[3],
-        ]) as usize;
-
-        reader.seek(offset);
-
-        if let Some(msg) = reader.read_next_message()? {
-            Ok(CDemoFileInfo::decode(msg.buf.as_slice())?)
-        } else {
-            Err(ParserError::ReplayEncodingError)
-        }
-    }
-}
-
-impl<'a, R> Parser<'a, R>
-where
-    R: BitsReader + MessageReader,
-{
     /// Returns a reference to the current parser context.
     ///
     /// The context contains the current state of the replay, including
@@ -364,7 +344,7 @@ where
     /// # }
     /// ```
     pub fn replay_info(&self) -> &CDemoFileInfo {
-        &self.replay_info
+        self.context.replay_info()
     }
 
     /// Registers an observer and returns a reference-counted handle to it.
@@ -422,12 +402,49 @@ where
     ///
     /// Use this when the observer needs custom constructor state. Observers run
     /// in registration order.
+    ///
+    /// # Panics
+    /// The first observer that reads entity state must be registered before
+    /// parsing begins. Register it before [`run_to_tick`](crate::DemoRunner::run_to_tick),
+    /// [`run_to_end`](crate::DemoRunner::run_to_end), or
+    /// [`jump_to_tick`](crate::DemoRunner::jump_to_tick). Entity packets are
+    /// skipped until something asks for them, so that observer cannot rebuild
+    /// state that was never decoded. A later entity observer is accepted while
+    /// entity state is already being decoded. Observers that do not read
+    /// entities can be added at any time. Adding an entity observer after
+    /// classes have loaded with selective tracking also panics.
     pub fn add_observer<T>(&mut self, observer: T) -> Rc<RefCell<T>>
     where
         T: Observer + 'a,
     {
         let rc = Rc::new(RefCell::new(observer));
         let mask = rc.borrow().interests();
+        if mask.contains(Interests::ENTITY_STATE) && self.prologue_completed {
+            assert!(
+                self.global_mask.contains(Interests::ENTITY_STATE),
+                "register entity observers before parsing begins"
+            );
+        }
+        #[cfg(feature = "entity-field-selection")]
+        if mask.contains(Interests::ENTITY_STATE) {
+            let first = !self.global_mask.contains(Interests::ENTITY_STATE);
+            if !self.context.classes.classes_vec.is_empty() {
+                assert!(
+                    self.field_selection.is_empty(),
+                    "register entity observers before parsing with selective tracking"
+                );
+            } else if first || !self.field_selection.is_empty() {
+                // An empty selection after the first entity observer means full state.
+                let observer = rc.borrow();
+                let roots = observer.field_tracking_filter();
+                let sets = observer.tracked_field_sets();
+                if roots.is_none() && sets.is_empty() {
+                    self.field_selection.clear();
+                } else {
+                    self.field_selection.push(FieldSelection { roots, sets });
+                }
+            }
+        }
         self.global_mask |= mask;
         self.observer_masks.push(mask);
         self.observers.push(Box::new(rc.clone()));
@@ -440,11 +457,15 @@ where
     }
 
     pub(crate) fn prologue(&mut self) -> Result<(), ParserError> {
-        if self.prologue_completed && self.context.tick != u32::MAX {
+        if self.prologue_completed {
             return Ok(());
         }
+        self.read_prologue()
+    }
 
-        while let Some(message) = self.reader.read_next_message()? {
+    fn read_prologue(&mut self) -> Result<(), ParserError> {
+        let mut message = OuterMessage::default();
+        while self.reader.read_next_into(&mut message)? {
             if self.prologue_completed
                 && (message.msg_type == EDemoCommands::DemSendTables
                     || message.msg_type == EDemoCommands::DemClassInfo)
@@ -476,9 +497,9 @@ where
                 self.dem_class_info(CDemoClassInfo::decode(msg)?)?;
             }
             EDemoCommands::DemPacket | EDemoCommands::DemSignonPacket => {
-                self.dem_packet(CDemoPacket::decode(msg)?)?;
+                self.dem_packet(&packet_payload(msg)?)?;
             }
-            EDemoCommands::DemFullPacket => self.dem_full_packet(CDemoFullPacket::decode(msg)?)?,
+            EDemoCommands::DemFullPacket => self.dem_full_packet(msg)?,
             EDemoCommands::DemStringTables => {
                 self.dem_string_tables(CDemoStringTables::decode(msg)?)?
             }

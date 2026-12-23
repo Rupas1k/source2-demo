@@ -1,14 +1,21 @@
-#[cfg(feature = "entity-field-updates")]
+#[cfg(any(feature = "entity-field-updates", feature = "entity-field-selection"))]
 use crate::entity::field::FieldValue;
+#[cfg(feature = "entity-field-selection")]
+use crate::entity::field::Skip;
 use crate::entity::field::{Decode, FieldPath, FieldState, Serializer};
-use crate::reader::{BitsReader, SliceReader};
-use crate::stream::field_path::{FieldOp, FieldPathCodec};
+#[cfg(feature = "entity-field-selection")]
+use crate::stream::copy::bit_position;
+use crate::stream::field_path::FieldPathCodec;
+#[cfg(feature = "entity-field-selection")]
+use crate::stream::reader::BitsReader;
+use crate::stream::reader::SliceReader;
+use crate::Class;
 
 const PATHS_CAPACITY: usize = 16384;
 
 pub(crate) struct FieldReader {
     codec: FieldPathCodec,
-    paths_buf: Box<[FieldPath; PATHS_CAPACITY]>,
+    pub(crate) paths_buf: Box<[FieldPath; PATHS_CAPACITY]>,
 }
 
 impl Default for FieldReader {
@@ -32,44 +39,91 @@ impl FieldReader {
         state: &mut FieldState,
     ) {
         let count = self.read_paths(reader);
-        self.paths_buf[..count].iter_mut().for_each(|fp| {
-            let (decoder, vector_length) = serializer.get_decoder(fp);
-            state.set(fp, decoder.decode(reader), vector_length);
+        state.set_fields(&self.paths_buf[..count], |fp| {
+            let (decoder, container) = serializer.get_decoder(fp);
+            (decoder.decode(reader), container)
         });
     }
 
-    #[cfg(feature = "entity-field-updates")]
+    #[inline]
+    pub(crate) fn read_class_fields(
+        &mut self,
+        reader: &mut SliceReader,
+        class: &Class,
+        state: &mut FieldState,
+        _bits: Option<usize>,
+    ) {
+        #[cfg(feature = "entity-field-selection")]
+        if class.selected.is_some() {
+            return self.read_fields_with(reader, class, state, _bits, |_, _, _| {});
+        }
+        self.read_fields(reader, &class.serializer, state);
+    }
+
+    #[cfg(any(feature = "entity-field-updates", feature = "entity-field-selection"))]
+    #[inline]
     pub(crate) fn read_fields_with(
         &mut self,
         reader: &mut SliceReader,
-        serializer: &Serializer,
+        class: &Class,
         state: &mut FieldState,
-        mut on_write: impl FnMut(&FieldPath, &FieldState, &FieldValue),
+        _bits: Option<usize>,
+        on_write: impl FnMut(&FieldPath, &mut Option<FieldValue>, &FieldValue),
     ) {
-        let count = self.read_paths(reader);
-        for path in &self.paths_buf[..count] {
-            let (decoder, vector_length) = serializer.get_decoder(path);
-            let value = decoder.decode(reader);
-            on_write(path, state, &value);
-            state.set(path, value, vector_length);
+        let serializer = &class.serializer;
+        #[cfg(feature = "entity-field-selection")]
+        if let Some(mask) = &class.selected {
+            let mut on_write = on_write;
+            let end = _bits.map(|n| bit_position(reader) + n);
+            if !mask.roots.is_empty() || end.is_none() {
+                let count = self.read_paths(reader);
+                let paths = &self.paths_buf[..count];
+                let selected = |fp: &FieldPath| mask.retains(fp);
+                let last = if end.is_some() {
+                    match paths {
+                        [path] => usize::from(selected(path)),
+                        _ => paths.iter().rposition(selected).map_or(0, |i| i + 1),
+                    }
+                } else {
+                    count
+                };
+                for fp in &paths[..last] {
+                    let (decoder, container) = serializer.get_decoder(fp);
+                    if selected(fp) {
+                        state.set_fields_with(
+                            std::slice::from_ref(fp),
+                            |_| (decoder.decode(reader), container),
+                            &mut on_write,
+                        );
+                    } else {
+                        decoder.skip(reader);
+                    }
+                }
+            }
+            if let Some(end) = end {
+                reader.seek(end / 8);
+                reader.skip_bits((end % 8) as u32);
+            }
+            return;
         }
+        let count = self.read_paths(reader);
+        state.set_fields_with(
+            &self.paths_buf[..count],
+            |fp| {
+                let (decoder, container) = serializer.get_decoder(fp);
+                (decoder.decode(reader), container)
+            },
+            on_write,
+        );
     }
 
     #[inline(always)]
-    fn read_paths(&mut self, reader: &mut SliceReader) -> usize {
+    pub(crate) fn read_paths(&mut self, reader: &mut SliceReader) -> usize {
         let mut i = 0;
-        let mut fp = FieldPath::default();
-        reader.refill();
-        loop {
-            let op = self.codec.read_op(reader);
-            if let FieldOp::FieldPathEncodeFinish = op {
-                break;
-            }
-            op.execute(reader, &mut fp);
+        self.codec.read_paths(reader, |fp| {
             self.paths_buf[i] = fp;
             i += 1;
-            reader.refill();
-        }
+        });
         i
     }
 }

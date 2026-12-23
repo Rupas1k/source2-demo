@@ -1,3 +1,5 @@
+pub(crate) mod fields;
+
 /// Internal macro for calling observer methods efficiently.
 ///
 /// This macro checks if any observers are interested in a particular event type
@@ -30,23 +32,31 @@ macro_rules! try_observers {
 /// ```
 #[macro_export]
 macro_rules! property {
+    (@name $($args:tt)*) => {{
+        match ::core::format_args!($($args)*) {
+            args => match args.as_str() {
+                Some(name) => ::std::borrow::Cow::Borrowed(name),
+                None => ::std::borrow::Cow::Owned(::std::fmt::format(args)),
+            }
+        }
+    }};
     ($ent:expr, $ty:ty, $fmt:literal, $($arg:tt)*) => {
         {
-            let x: $ty = $ent.get_property(&format!($fmt, $($arg)*))?.try_into()?;
+            let x: $ty = $ent.get_property(&$crate::property!(@name $fmt, $($arg)*))?.try_into()?;
             x
         }
     };
     ($ent:expr, $ty:ty, $fmt:literal) => {
         {
-            let x: $ty = $ent.get_property(&format!($fmt))?.try_into()?;
+            let x: $ty = $ent.get_property(&$crate::property!(@name $fmt))?.try_into()?;
             x
         }
     };
     ($ent:expr, $fmt:expr, $($arg:tt)*) => {
-        $ent.get_property(&format!($fmt, $($arg)*))?.try_into()?
+        $ent.get_property(&$crate::property!(@name $fmt, $($arg)*))?.try_into()?
     };
     ($ent:expr, $fmt:expr) => {{
-        $ent.get_property(&format!($fmt))?.try_into()?
+        $ent.get_property(&$crate::property!(@name $fmt))?.try_into()?
     }};
 }
 
@@ -63,7 +73,7 @@ macro_rules! try_property {
     ($ent:expr, $ty:ty, $fmt:expr, $($arg:tt)*) => {
         {
             let x: Option<$ty> = $ent
-                .get_property(&format!($fmt, $($arg)*))
+                .get_property(&$crate::property!(@name $fmt, $($arg)*))
                 .ok()
                 .and_then(|x| {
                     x.try_into().ok()
@@ -75,7 +85,7 @@ macro_rules! try_property {
     ($ent:expr, $ty:ty, $fmt:expr) => {
         {
             let x: Option<$ty> = $ent
-                .get_property(&format!($fmt))
+                .get_property(&$crate::property!(@name $fmt))
                 .ok()
                 .and_then(|x| {
                     x.try_into().ok()
@@ -86,7 +96,7 @@ macro_rules! try_property {
 
     ($ent:expr, $fmt:expr, $($arg:tt)*) => {
         $ent
-            .get_property(&format!($fmt, $($arg)*))
+            .get_property(&$crate::property!(@name $fmt, $($arg)*))
             .ok()
             .and_then(|x| {
                 x.try_into().ok()
@@ -95,7 +105,7 @@ macro_rules! try_property {
 
     ($ent:expr, $fmt:expr) => {{
         $ent
-            .get_property(&format!($fmt))
+            .get_property(&$crate::property!(@name $fmt))
             .ok()
             .and_then(|x| {
                 x.try_into().ok()

@@ -4,28 +4,27 @@ use std::io::BufReader;
 #[derive(Default)]
 struct DeathEvents;
 
+fields! {
+    NameFields {
+        name_index: usize = "m_pEntity.m_nameStringableIndex",
+    }
+}
+
 #[observer]
-#[uses_entities]
+#[track_fields(NameFields)]
 #[uses_game_events]
 #[uses_string_tables]
 impl DeathEvents {
-    fn get_hero_name(
-        &self,
-        ctx: &Context,
-        handle: usize,
-    ) -> Result<String, source2_demo::error::ParserError> {
-        Ok(ctx
-            .string_tables()
-            .get_by_name("EntityNames")?
-            .get_row(property!(
-                ctx.entities().get_by_handle(handle)?,
-                "m_pEntity.m_nameStringableIndex"
-            ))?
-            .key()
-            .to_string())
+    fn get_hero_name(&mut self, ctx: &Context, handle: usize) -> anyhow::Result<String> {
+        let entity = ctx.entities().get_by_handle(handle)?;
+        let index = NameFields::get(entity)
+            .name_index()
+            .ok_or_else(|| anyhow::anyhow!("missing hero name index"))?;
+        let names = ctx.string_tables().get_by_name("EntityNames")?;
+        Ok(names.get_row(index)?.key().to_string())
     }
 
-    #[on_game_event("player_death")]
+    #[on_game_event(name = "player_death")]
     fn x(&mut self, ctx: &Context, msg: &GameEvent) -> ObserverResult {
         let victim: i32 = msg.get_value("userid_pawn")?.try_into()?;
         let attacker: i32 = msg.get_value("attacker_pawn")?.try_into()?;

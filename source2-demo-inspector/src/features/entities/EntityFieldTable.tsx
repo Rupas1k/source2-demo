@@ -84,6 +84,27 @@ export function useEntityFieldTable(
       ),
     [searchableEntityFieldList],
   );
+  const term = query.trim().toLowerCase();
+  const [sort, setSort] = useState<FieldSort>();
+  const [openedForTerm, setOpenedForTerm] = useState<string>();
+  const fullMatches = useMemo(() => {
+    if (!term) return [];
+    return filterEntityFieldRows(searchableEntityFieldList, (value) =>
+      value.toLowerCase().includes(term),
+    );
+  }, [searchableEntityFieldList, term]);
+  const matchedPaths = useMemo(() => {
+    const paths = new Set<string>();
+    const ancestors = new Set<string>();
+    for (const row of fullMatches) {
+      paths.add(row.joinedNamedPath);
+      const parts = row.inner.namedPath;
+      for (let index = 1; index < parts.length; index++) {
+        ancestors.add(parts.slice(0, index).join("."));
+      }
+    }
+    return { paths, ancestors };
+  }, [fullMatches]);
   const rows = comparing
     ? [
         ...searchableEntityFieldList,
@@ -95,14 +116,19 @@ export function useEntityFieldTable(
           current.get(row.joinedNamedPath)?.inner.value !==
           prior.get(row.joinedNamedPath)?.inner.value,
       )
-    : query
-      ? searchableEntityFieldList
-      : entityFieldList;
-  const term = query.trim().toLowerCase();
-  const [sort, setSort] = useState<FieldSort>();
-  const matches = term
-    ? filterEntityFieldRows(rows, (value) => value.toLowerCase().includes(term))
-    : rows;
+    : entityFieldList;
+  const matches =
+    term && !comparing
+      ? rows.filter(
+          (row) =>
+            matchedPaths.paths.has(row.joinedNamedPath) ||
+            matchedPaths.ancestors.has(row.joinedNamedPath),
+        )
+      : term
+        ? filterEntityFieldRows(rows, (value) =>
+            value.toLowerCase().includes(term),
+          )
+        : rows;
   const filteredEntityFieldList = useMemo(
     () => sortFields(matches, sort),
     [matches, sort],
@@ -124,9 +150,19 @@ export function useEntityFieldTable(
         .map((row) => row.joinedNamedPath),
     [searchableEntityFieldList],
   );
+  const togglePaths = useMemo(
+    () =>
+      term && !comparing
+        ? expandablePaths.filter(
+            (path) =>
+              matchedPaths.paths.has(path) || matchedPaths.ancestors.has(path),
+          )
+        : expandablePaths,
+    [term, comparing, expandablePaths, matchedPaths],
+  );
   const allExpanded =
-    expandablePaths.length > 0 &&
-    expandablePaths.every((path) => expandedFieldGroups.has(path));
+    togglePaths.length > 0 &&
+    togglePaths.every((path) => expandedFieldGroups.has(path));
   const columnSizes = {
     Field: { minimum: 160, grow: 2 },
     "Encoded type": {
@@ -172,6 +208,23 @@ export function useEntityFieldTable(
     virtualizer.current?.scrollToIndex(revealIndex, { align: "nearest" });
   }, [revealIndex, virtualizer]);
 
+  if (!comparing && term && openedForTerm !== term) {
+    setOpenedForTerm(term);
+    setExpandedFieldGroups((currentGroups) => {
+      let changed = false;
+      const next = new Set(currentGroups);
+      for (const path of matchedPaths.ancestors) {
+        if (!next.has(path)) {
+          next.add(path);
+          changed = true;
+        }
+      }
+      return changed ? next : currentGroups;
+    });
+  } else if (!term && openedForTerm !== undefined) {
+    setOpenedForTerm(undefined);
+  }
+
   return {
     query,
     setQuery,
@@ -184,8 +237,7 @@ export function useEntityFieldTable(
     expandedFieldGroups,
     setExpandedFieldGroups,
     allExpanded,
-    expandablePaths,
-    term,
+    togglePaths,
     viewportRef,
     virtualizer,
     sort,
@@ -203,6 +255,7 @@ export function EntityFieldTable({
   onFollow,
   onSource,
   partial = false,
+  references,
 }: {
   table: ReturnType<typeof useEntityFieldTable>;
   actions?: ReactNode;
@@ -210,6 +263,7 @@ export function EntityFieldTable({
   onFollow: (index: number, handle: number) => void;
   onSource?: (path: Uint16Array, name: string) => void;
   partial?: boolean;
+  references?: ReactNode;
 }) {
   const {
     query,
@@ -221,8 +275,7 @@ export function EntityFieldTable({
     setExpandedFieldGroups,
     expandedFieldGroups,
     allExpanded,
-    expandablePaths,
-    term,
+    togglePaths,
     viewportRef,
     virtualizer,
     sort,
@@ -233,88 +286,101 @@ export function EntityFieldTable({
   } = table;
   return (
     <div className="sheet">
-      <SearchBar label="Filter fields" value={query} onChange={setQuery}>
+      <SearchBar
+        label={references ? "Filter references" : "Filter fields"}
+        value={query}
+        onChange={setQuery}
+      >
         {actions}
       </SearchBar>
-      <SheetTable
-        tableId="entity-fields"
-        columns={fieldColumns}
-        className="entity-fields"
-        tree
-        leadingControl={
-          expandablePaths.length > 0 && !term && !comparing ? (
-            <TreeToggle
-              expanded={allExpanded}
-              onToggle={() =>
-                setExpandedFieldGroups(
-                  new Set(allExpanded ? [] : expandablePaths),
-                )
-              }
-            />
-          ) : undefined
-        }
-        sizes={fieldColumns.map((column) => columnSizes[column])}
-        viewportRef={viewportRef}
-        sort={sort}
-        onSort={(column) => {
-          setSort((active) =>
-            active?.column !== column
-              ? { column, direction: "ascending" }
-              : active.direction === "ascending"
-                ? { column, direction: "descending" }
-                : undefined,
-          );
-          viewportRef.current?.scrollTo({ top: 0 });
-        }}
-      >
-        {error && (
-          <p className="notice" role="alert">
-            {error}
-          </p>
-        )}
-        <VirtualRows
-          viewport={viewportRef}
-          count={filteredEntityFieldList.length}
-          list={virtualizer}
-          renderRow={(index) => {
-            const row = filteredEntityFieldList[index];
-            if (!row) return null;
-            const write = row.inner.write;
-            const expanded =
-              expandedFieldGroups.has(row.joinedNamedPath) ||
-              visibleFieldGroups.has(row.joinedNamedPath);
-            return (
-              <div
-                data-stripe={index % 2 === 1 || undefined}
-                className={
-                  "sheet-grid sheet-row" +
-                  (row.expandableKind ? "" : " scalar-field-row")
+      {references ?? (
+        <SheetTable
+          tableId="entity-fields"
+          columns={fieldColumns}
+          className="entity-fields"
+          tree
+          leadingControl={
+            togglePaths.length > 0 && !comparing ? (
+              <TreeToggle
+                expanded={allExpanded}
+                onToggle={() =>
+                  setExpandedFieldGroups((currentGroups) => {
+                    const next = new Set(currentGroups);
+                    if (allExpanded) {
+                      for (const path of togglePaths) next.delete(path);
+                    } else {
+                      for (const path of togglePaths) next.add(path);
+                    }
+                    return next;
+                  })
                 }
-              >
-                <FieldCells
-                  row={row}
-                  expanded={expanded}
-                  comparing={comparing || !!write?.showTransition}
-                  previousValue={
-                    write?.before ?? prior.get(row.joinedNamedPath)?.inner.value
-                  }
-                  partial={partial}
-                  removed={!current.has(row.joinedNamedPath)}
-                  onToggle={handleFieldGroupToggle}
-                  onFollow={onFollow}
-                  onSource={
-                    onSource &&
-                    !row.expandableKind &&
-                    current.has(row.joinedNamedPath)
-                      ? () => onSource(row.inner.path, row.joinedNamedPath)
-                      : undefined
-                  }
-                />
-              </div>
+              />
+            ) : undefined
+          }
+          sizes={fieldColumns.map((column) => columnSizes[column])}
+          viewportRef={viewportRef}
+          sort={sort}
+          onSort={(column) => {
+            setSort((active) =>
+              active?.column !== column
+                ? { column, direction: "ascending" }
+                : active.direction === "ascending"
+                  ? { column, direction: "descending" }
+                  : undefined,
             );
+            viewportRef.current?.scrollTo({ top: 0 });
           }}
-        />
-      </SheetTable>
+        >
+          {error && (
+            <p className="notice" role="alert">
+              {error}
+            </p>
+          )}
+          <VirtualRows
+            viewport={viewportRef}
+            count={filteredEntityFieldList.length}
+            list={virtualizer}
+            renderRow={(index) => {
+              const row = filteredEntityFieldList[index];
+              if (!row) return null;
+              const write = row.inner.write;
+              const expanded =
+                expandedFieldGroups.has(row.joinedNamedPath) ||
+                (comparing && visibleFieldGroups.has(row.joinedNamedPath));
+              return (
+                <div
+                  data-stripe={index % 2 === 1 || undefined}
+                  className={
+                    "sheet-grid sheet-row" +
+                    (row.expandableKind ? "" : " scalar-field-row")
+                  }
+                >
+                  <FieldCells
+                    row={row}
+                    expanded={expanded}
+                    comparing={comparing || !!write?.showTransition}
+                    previousValue={
+                      write?.before ??
+                      prior.get(row.joinedNamedPath)?.inner.value
+                    }
+                    partial={partial}
+                    removed={!current.has(row.joinedNamedPath)}
+                    onToggle={handleFieldGroupToggle}
+                    onFollow={onFollow}
+                    onSource={
+                      onSource &&
+                      !row.expandableKind &&
+                      current.has(row.joinedNamedPath)
+                        ? () => onSource(row.inner.path, row.joinedNamedPath)
+                        : undefined
+                    }
+                  />
+                </div>
+              );
+            }}
+          />
+        </SheetTable>
+      )}
     </div>
   );
 }

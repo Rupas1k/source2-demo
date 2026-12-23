@@ -9,6 +9,10 @@
 //!
 //! ## Getting entity properties
 //!
+//! Prefer [`fields!`](crate::fields) when the same properties are read many
+//! times. `HeroFields::get(entity)` resolves each path once per class.
+//! `property!` and `get_property` remain for one-off reads and runtime names.
+//!
 //! ```no_run
 //! use source2_demo::prelude::*;
 //!
@@ -247,6 +251,34 @@ impl Entity {
         inspect_fields(&self.class.serializer, &self.state)
     }
 
+    /// Fields that currently store `target` in a `CHandle`.
+    ///
+    /// `target` is the full entity handle, `(serial << 14) | index`. A stale
+    /// handle that only shares the index does not match.
+    pub fn handle_fields(&self, target: u32) -> Vec<EntityField<'_>> {
+        let serializer = &self.class.serializer;
+        serializer
+            .get_paths(&mut FieldPath::default(), &self.state)
+            .into_iter()
+            .filter_map(|path| {
+                let value = self.state.get_value(&path)?;
+                let &FieldValue::Unsigned32(handle) = value else {
+                    return None;
+                };
+                if handle != target || !is_handle_type(serializer.get_type(&path)) {
+                    return None;
+                }
+                Some(EntityField {
+                    path: path.as_slice().to_vec(),
+                    name: serializer.get_name(&path).to_string(),
+                    field_type: serializer.get_type(&path).to_string(),
+                    decoded_type: Some(value.type_name()),
+                    value: Some(value),
+                })
+            })
+            .collect()
+    }
+
     /// Look up a value using the numeric path returned by [`Entity::fields`].
     pub fn field_value(&self, path: &[u16]) -> Option<&FieldValue> {
         self.state.state_at(path)?.value.as_ref()
@@ -278,13 +310,6 @@ impl Entity {
         &self.class
     }
 
-    /// See [`get_property`](Entity::get_property) - this method is deprecated
-    /// in favor of the more clearly named `get_property`.
-    #[deprecated]
-    pub fn get_property_by_name(&self, name: &str) -> Result<&FieldValue, EntityError> {
-        self.get_property_by_path(&self.class.serializer.get_path(name)?)
-    }
-
     /// Gets the value of an entity property by its name.
     ///
     /// This method looks up a property by its string name (e.g., "m_iHealth")
@@ -299,18 +324,13 @@ impl Entity {
     /// - Arrays: `"m_vecPlayerData.0000.m_iszPlayerName"` (use formatting for
     ///   indices)
     ///
-    /// # Recommended Alternatives
+    /// # When to use this method
     ///
-    /// For most use cases, prefer the [`property!`] or [`try_property!`] macros
-    /// which provide a more ergonomic interface with automatic type conversion:
-    ///
-    /// ```ignore
-    /// // Instead of:
-    /// let health: i32 = entity.get_property("m_iHealth")?.try_into()?;
-    ///
-    /// // Use:
-    /// let health: i32 = property!(entity, "m_iHealth");
-    /// ```
+    /// [`fields!`](crate::fields) is the preferred way to read properties that
+    /// are used many times. `HeroFields::get(entity)` resolves each path once
+    /// per class. [`property!`] and [`try_property!`]
+    /// cover a convenient one-off read. Use `get_property` when the name is
+    /// chosen at runtime or the caller needs the lookup error.
     ///
     /// # Arguments
     ///
@@ -365,10 +385,7 @@ impl Entity {
     ///         event: EntityEvents,
     ///         entity: &Entity,
     ///     ) -> ObserverResult {
-    ///         // Manual conversion with get_property
     ///         let health: i32 = entity.get_property("m_iHealth")?.try_into()?;
-    ///
-    ///         // Recommended: using property! macro instead
     ///         let max_health: i32 = property!(entity, "m_iMaxHealth");
     ///
     ///         println!("Health: {}/{}", health, max_health);
@@ -383,13 +400,13 @@ impl Entity {
     /// use source2_demo::prelude::*;
     ///
     /// # fn example(entity: &Entity) -> anyhow::Result<()> {
-    /// // Method 1: get_property (verbose)
+    /// // Runtime name, with the lookup error
     /// let health: i32 = entity.get_property("m_iHealth")?.try_into()?;
     ///
-    /// // Method 2: property! macro (recommended)
+    /// // One-off read
     /// let health: i32 = property!(entity, "m_iHealth");
     ///
-    /// // Method 3: try_property! macro (for optional properties)
+    /// // Optional one-off read
     /// let health: Option<i32> = try_property!(entity, i32, "m_iHealth");
     /// # Ok(())
     /// # }
@@ -397,10 +414,9 @@ impl Entity {
     ///
     /// # See Also
     ///
-    /// - [`property!`] - Macro for concise property access with automatic
-    ///   conversion
-    /// - [`try_property!`] - Macro for optional property access (returns
-    ///   `Option`)
+    /// - [`fields!`](crate::fields) - Preferred typed readers for repeated access
+    /// - [`property!`] - One-off read with automatic conversion
+    /// - [`try_property!`] - Optional one-off read
     /// - [`FieldValue`] - The type returned by this method
     ///
     /// [`property!`]: crate::property
@@ -471,5 +487,25 @@ impl Entity {
                 format!("{}", fp),
             )
         })
+    }
+}
+
+fn is_handle_type(field_type: &field::FieldType) -> bool {
+    field_type.base.as_ref() == "CHandle"
+        || field_type.generic.as_deref().is_some_and(is_handle_type)
+}
+
+#[cfg(test)]
+mod handle_type_tests {
+    use super::field::FieldType;
+    use super::is_handle_type;
+
+    #[test]
+    fn a_chandle_points_at_an_entity() {
+        assert!(is_handle_type(&FieldType::new("CHandle<CBaseEntity>")));
+        assert!(is_handle_type(&FieldType::new(
+            "CNetworkUtlVectorBase<CHandle<CBaseEntity>>"
+        )));
+        assert!(!is_handle_type(&FieldType::new("uint32")));
     }
 }
