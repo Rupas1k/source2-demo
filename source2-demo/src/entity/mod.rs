@@ -9,6 +9,10 @@
 //!
 //! ## Getting entity properties
 //!
+//! Prefer [`fields!`](crate::fields) and [`ClassFields`](crate::ClassFields)
+//! when the same properties are read many times. `property!` and
+//! `get_property` remain for one-off reads and runtime names.
+//!
 //! ```no_run
 //! use source2_demo::prelude::*;
 //!
@@ -320,18 +324,13 @@ impl Entity {
     /// - Arrays: `"m_vecPlayerData.0000.m_iszPlayerName"` (use formatting for
     ///   indices)
     ///
-    /// # Recommended Alternatives
+    /// # When to use this method
     ///
-    /// For most use cases, prefer the [`property!`] or [`try_property!`] macros
-    /// which provide a more ergonomic interface with automatic type conversion:
-    ///
-    /// ```ignore
-    /// // Instead of:
-    /// let health: i32 = entity.get_property("m_iHealth")?.try_into()?;
-    ///
-    /// // Use:
-    /// let health: i32 = property!(entity, "m_iHealth");
-    /// ```
+    /// [`fields!`](crate::fields) with [`ClassFields`](crate::ClassFields) is
+    /// the preferred way to read properties that are used many times. It
+    /// resolves each path once per class. [`property!`] and [`try_property!`]
+    /// cover a convenient one-off read. Use `get_property` when the name is
+    /// chosen at runtime or the caller needs the lookup error.
     ///
     /// # Arguments
     ///
@@ -386,10 +385,7 @@ impl Entity {
     ///         event: EntityEvents,
     ///         entity: &Entity,
     ///     ) -> ObserverResult {
-    ///         // Manual conversion with get_property
     ///         let health: i32 = entity.get_property("m_iHealth")?.try_into()?;
-    ///
-    ///         // Recommended: using property! macro instead
     ///         let max_health: i32 = property!(entity, "m_iMaxHealth");
     ///
     ///         println!("Health: {}/{}", health, max_health);
@@ -404,13 +400,13 @@ impl Entity {
     /// use source2_demo::prelude::*;
     ///
     /// # fn example(entity: &Entity) -> anyhow::Result<()> {
-    /// // Method 1: get_property (verbose)
+    /// // Runtime name, with the lookup error
     /// let health: i32 = entity.get_property("m_iHealth")?.try_into()?;
     ///
-    /// // Method 2: property! macro (recommended)
+    /// // One-off read
     /// let health: i32 = property!(entity, "m_iHealth");
     ///
-    /// // Method 3: try_property! macro (for optional properties)
+    /// // Optional one-off read
     /// let health: Option<i32> = try_property!(entity, i32, "m_iHealth");
     /// # Ok(())
     /// # }
@@ -418,10 +414,9 @@ impl Entity {
     ///
     /// # See Also
     ///
-    /// - [`property!`] - Macro for concise property access with automatic
-    ///   conversion
-    /// - [`try_property!`] - Macro for optional property access (returns
-    ///   `Option`)
+    /// - [`fields!`](crate::fields) - Preferred typed readers for repeated access
+    /// - [`property!`] - One-off read with automatic conversion
+    /// - [`try_property!`] - Optional one-off read
     /// - [`FieldValue`] - The type returned by this method
     ///
     /// [`property!`]: crate::property

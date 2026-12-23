@@ -217,6 +217,43 @@ and game events by tick. Replays are processed locally in your browser.
 - [haste-inspector](https://github.com/Rupas1k/haste-inspector) - Browser-based demo inspector for Dota 2, Deadlock, and CS2.
 - [opendota-rs](https://github.com/Rupas1k/source2-demo/tree/master/d2-examples/opendota/src) - Dota 2 replay parser producing OpenDota-style JSON logs.
 
+## Reading entity fields
+
+Prefer `fields!` when the same properties are read across many entities or ticks. Store one reader per class in `ClassFields`. Enable `entity-field-selection` and add `#[track_fields]` when those paths should be the only entity state that is decoded. Observers share that state: the parser keeps the union of every entity observer's tracked fields and field-update requirements. An observer that selects nothing keeps the full entity state for all observers.
+
+```rust ignore
+use source2_demo::prelude::*;
+
+fields! {
+    HeroFields {
+        health: i32 = "m_iHealth",
+    }
+}
+
+#[derive(Default)]
+struct Health {
+    fields: ClassFields<HeroFields>,
+}
+
+#[observer]
+#[track_fields(class = starts_with("CDOTA_Unit_Hero_"), fields = HeroFields)]
+impl Health {
+    #[on_entity(class = starts_with("CDOTA_Unit_Hero_"))]
+    fn on_hero(&mut self, entity: &Entity) -> ObserverResult {
+        let health = self.fields.get(entity.class()).health(entity);
+        let _ = health;
+        Ok(())
+    }
+}
+```
+
+These calls stay available:
+
+- `property!` and `try_property!` for a convenient one-off read
+- `get_property` when the name is chosen at runtime or the caller needs the lookup error
+- `get_iter` to walk a dynamic array or vector
+- `field_value` to read a numeric field path directly
+
 ## Features
 
 The crate supports the following cargo features:

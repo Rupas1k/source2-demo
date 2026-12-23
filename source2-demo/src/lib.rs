@@ -97,7 +97,7 @@ pub mod proto {
 ///
 /// This includes:
 /// - Core types: [`Parser`], [`Context`], [`Entity`], [`Observer`]
-/// - Traits and macros: [`observer`], [`on_message`], [`property!`]
+/// - Traits and macros: [`observer`], [`on_message`], [`fields!`], [`property!`]
 /// - Protobuf enums: Message type enumerations for each game
 ///
 /// Demo writing APIs are intentionally not included. Import them from
