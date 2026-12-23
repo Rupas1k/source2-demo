@@ -61,12 +61,12 @@
 //! ```
 
 //!
-//! ```compile_fail,E0080
+//! ```compile_fail
 //! use source2_demo::fields;
 //! fields! { WrongCount { kills[player, slot]: u32 = "players.*.kills" } }
 //! ```
 //!
-//! ```compile_fail,E0080
+//! ```compile_fail
 //! use source2_demo::fields;
 //! fields! { PartialWildcard { kills[player]: u32 = "players.*x.kills" } }
 //! ```

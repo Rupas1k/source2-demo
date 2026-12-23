@@ -28,9 +28,10 @@ impl Parse for FieldsInput {
         let mut fields = Vec::new();
         while !body.is_empty() {
             fields.push(body.parse()?);
-            if body.peek(Token![,]) {
-                body.parse::<Token![,]>()?;
+            if body.is_empty() {
+                break;
             }
+            body.parse::<Token![,]>()?;
         }
         if fields.is_empty() {
             return Err(syn::Error::new(name.span(), "declare at least one field"));
@@ -54,9 +55,10 @@ impl Parse for FieldDecl {
             let mut indices = Vec::new();
             while !content.is_empty() {
                 indices.push(content.parse()?);
-                if content.peek(Token![,]) {
-                    content.parse::<Token![,]>()?;
+                if content.is_empty() {
+                    break;
                 }
+                content.parse::<Token![,]>()?;
             }
             if indices.is_empty() {
                 return Err(syn::Error::new(name.span(), "expected a wildcard parameter"));
@@ -80,10 +82,15 @@ impl Parse for FieldDecl {
 }
 
 pub fn expand(input: TokenStream) -> TokenStream {
-    let parsed = match parse2::<FieldsInput>(input) {
-        Ok(parsed) => parsed,
-        Err(err) => return err.to_compile_error(),
-    };
+    match try_expand(input) {
+        Ok(tokens) => tokens,
+        Err(error) => error.to_compile_error(),
+    }
+}
+
+fn try_expand(input: TokenStream) -> syn::Result<TokenStream> {
+    let parsed = parse2::<FieldsInput>(input)?;
+    validate(&parsed.fields)?;
     let FieldsInput {
         attrs,
         vis,
@@ -116,7 +123,7 @@ pub fn expand(input: TokenStream) -> TokenStream {
     let bound = fields.iter().map(|field| bound_method(field, &vis));
     let view_doc = format!("Entity-bound reader for [`{name}`].");
 
-    quote! {
+    Ok(quote! {
         #(#attrs)*
         #vis struct #name {
             #(#slots,)*
@@ -154,7 +161,50 @@ pub fn expand(input: TokenStream) -> TokenStream {
         impl #view<'_> {
             #(#bound)*
         }
+    })
+}
+
+fn validate(fields: &[FieldDecl]) -> syn::Result<()> {
+    let mut names = Vec::new();
+    for field in fields {
+        let name = field.name.to_string();
+        if matches!(name.as_str(), "get" | "new" | "fields") {
+            return Err(syn::Error::new(
+                field.name.span(),
+                format!("`{name}` is a reserved accessor name"),
+            ));
+        }
+        if names.iter().any(|seen: &String| seen == &name) {
+            return Err(syn::Error::new(
+                field.name.span(),
+                format!("duplicate field `{name}`"),
+            ));
+        }
+        names.push(name);
+        check_wildcards(field)?;
     }
+    Ok(())
+}
+
+fn check_wildcards(field: &FieldDecl) -> syn::Result<()> {
+    let mut wildcards = 0usize;
+    for component in field.path.value().split('.') {
+        if component == "*" {
+            wildcards += 1;
+        } else if component.contains('*') {
+            return Err(syn::Error::new(
+                field.path.span(),
+                "wildcard `*` must be its own path component",
+            ));
+        }
+    }
+    if wildcards != field.indices.len() {
+        return Err(syn::Error::new(
+            field.path.span(),
+            "field parameters must match wildcard count",
+        ));
+    }
+    Ok(())
 }
 
 fn direct_method(field: &FieldDecl) -> TokenStream {
@@ -202,4 +252,66 @@ fn index_args(indices: &[Ident]) -> Vec<TokenStream> {
         .iter()
         .map(|index| quote!(#index: usize))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::try_expand;
+
+    fn message(input: &str) -> String {
+        let tokens = input.parse().expect("test input");
+        try_expand(tokens).expect_err("declaration should fail").to_string()
+    }
+
+    #[test]
+    fn accepts_trailing_commas() {
+        let tokens = r#"
+            pub Stats {
+                hp: i32 = "hp",
+                kills[player, slot,]: u32 = "players.*.kills.*",
+            }
+        "#
+        .parse()
+        .expect("test input");
+        try_expand(tokens).expect("trailing commas are valid");
+    }
+
+    #[test]
+    fn rejects_duplicate_field_names() {
+        let error = message(r#"Dup { hp: u32 = "a", hp: i32 = "b" }"#);
+        assert!(error.contains("duplicate field `hp`"), "{error}");
+    }
+
+    #[test]
+    fn requires_commas_between_declarations_and_parameters() {
+        let fields = message(r#"Bad { hp: u32 = "a" mana: u32 = "b" }"#);
+        assert!(fields.contains("expected `,`"), "{fields}");
+        let indices = message(r#"Bad { kills[player index]: u32 = "players.*.kills" }"#);
+        assert!(indices.contains("expected `,`"), "{indices}");
+    }
+
+    #[test]
+    fn rejects_reserved_accessor_names() {
+        for name in ["get", "new", "fields"] {
+            let error = message(&format!(r#"Bad {{ {name}: u32 = "a" }}"#));
+            assert!(
+                error.contains(&format!("`{name}` is a reserved accessor name")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn checks_wildcard_shape_on_the_path() {
+        let count = message(r#"Bad { kills[player, slot]: u32 = "players.*.kills" }"#);
+        assert!(
+            count.contains("field parameters must match wildcard count"),
+            "{count}"
+        );
+        let partial = message(r#"Bad { kills[player]: u32 = "players.*x.kills" }"#);
+        assert!(
+            partial.contains("wildcard `*` must be its own path component"),
+            "{partial}"
+        );
+    }
 }
