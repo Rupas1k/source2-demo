@@ -219,7 +219,7 @@ and game events by tick. Replays are processed locally in your browser.
 
 ## Reading entity fields
 
-Prefer `fields!` when the same properties are read across many entities or ticks. `HeroFields::get(entity)` resolves those paths once per class and binds the reader to that entity. The same declaration is `HeroFields::health`, which `#[on_field_update]` and `#[rewrite_field]` accept as `field = HeroFields::health`. `any`, `all`, and `not` combine descriptors with string predicates. Enable `entity-field-selection` and add `#[track_fields]` when those paths should be the only entity state that is decoded. `#[on_field_update(field = HeroFields::health)]` by itself filters which writes reach the callback and still decodes the full entity. A list shares one class predicate: `fields = [HeroFields, PositionFields]` or `#[track_fields([LifeFields, NameFields])]`. A callback can select the sets it reads with `#[on_entity(class = ..., fields = HeroFields)]`. Observers share that state: the parser keeps the union of every entity observer's tracked fields and field-update requirements. An observer that selects nothing keeps the full entity state for all observers. Only selective decoding requires `entity-field-selection`. Reading, observing, and rewriting a descriptor do not.
+Use `fields!` for frequently accessed entity properties. Field paths are resolved once per class and can be reused for reading, observing, and rewriting. Enable `entity-field-selection` to decode only selected fields.
 
 ```rust ignore
 use source2_demo::prelude::*;
