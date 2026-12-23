@@ -3,7 +3,11 @@ use crate::entity::field::Selection;
 use crate::entity::field::Serializer;
 use crate::error::ClassError;
 use crate::HashMap;
+use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::rc::Rc;
+
+type FieldSetCache = Rc<RefCell<Vec<(TypeId, Box<dyn Any>)>>>;
 
 /// Container for all entity classes in a replay.
 ///
@@ -184,6 +188,8 @@ pub struct Class {
     pub(crate) id: i32,
     pub(crate) name: Box<str>,
     pub(crate) serializer: Rc<Serializer>,
+    /// Resolved `fields!` sets, shared by every entity of this class.
+    pub(crate) field_sets: FieldSetCache,
     #[cfg(feature = "entity-field-selection")]
     pub(crate) selected: Option<Selection>,
 }
@@ -194,6 +200,7 @@ impl Class {
             id,
             name,
             serializer,
+            field_sets: Rc::default(),
             #[cfg(feature = "entity-field-selection")]
             selected: None,
         }

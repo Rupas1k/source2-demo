@@ -3211,27 +3211,58 @@ mod field_names {
     }
 
     #[test]
-    fn class_fields_refresh_reused_ids_without_invalidating_live_readers() {
-        use crate::{Class, ClassFields, Entity, FieldValue};
-        crate::fields! { Stats { hp[player]: u32 = "players.*.hp" } }
-        let cache = ClassFields::<Stats>::default();
-        let first = Class::new(1, "Team".into(), Default::default());
-        let empty = cache.get(&first);
-        let other = Class::new(20, "Other".into(), schema());
-        let live = cache.get(&other);
-        assert!(Rc::ptr_eq(&live, &cache.get(&other)));
-        let class = Rc::new(Class::new(1, "Team".into(), schema()));
-        let hp = class.serializer.get_path("players.0001.hp").unwrap();
+    fn bound_readers_share_class_paths_and_follow_indices() {
+        use crate::{Class, Entity, FieldValue};
+
+        crate::fields! {
+            Stats {
+                hp[player]: u32 = "players.*.hp",
+                item: u32 = "items.0001",
+            }
+        }
+        let serializer = schema();
+        let class = Rc::new(Class::new(1, "Team".into(), serializer.clone()));
+        let first_paths = class.cached_field_set::<Stats>();
+        let second_paths = class.cached_field_set::<Stats>();
+        assert!(Rc::ptr_eq(&first_paths, &second_paths));
+        let reused = Class::new(1, "Team".into(), serializer.clone());
+        assert!(!Rc::ptr_eq(
+            &first_paths,
+            &reused.cached_field_set::<Stats>()
+        ));
+        let other_class = Class::new(20, "Other".into(), serializer.clone());
+        let other_paths = other_class.cached_field_set::<Stats>();
+        assert!(Rc::ptr_eq(
+            &other_paths,
+            &other_class.cached_field_set::<Stats>()
+        ));
+        assert!(Rc::ptr_eq(
+            &first_paths,
+            &class.cached_field_set::<Stats>()
+        ));
+
+        let hp = serializer.get_path("players.0001.hp").unwrap();
+        let item = serializer.get_path("items.0001").unwrap();
         let mut entity = Entity::new(0, 1, class.clone(), Default::default());
         entity.state.set(&hp, FieldValue::Unsigned32(42), false);
+        entity.state.set(&item, FieldValue::Unsigned32(7), false);
 
-        let current = cache.get(&class);
-        assert_eq!(current.hp(&entity, 1), Stats::new(&class).hp(&entity, 1));
-        assert_eq!(empty.hp(&entity, 1), None);
-        assert!(Rc::ptr_eq(&live, &cache.get(&other)));
-        let next = Class::new(1, "Team".into(), schema());
-        assert!(!Rc::ptr_eq(&current, &cache.get(&next)));
-        assert_eq!(current.hp(&entity, 1), Some(42));
+        let fields = Stats::get(&entity);
+        assert_eq!(fields.hp(1), Some(42));
+        assert_eq!(fields.hp(0), None);
+        assert_eq!(fields.item(), Some(7));
+
+        let other = Entity::new(1, 1, class, Default::default());
+        let left = Stats::get(&entity);
+        let right = Stats::get(&other);
+        assert!(Rc::ptr_eq(&left.fields, &right.fields));
+        assert_eq!(right.hp(1), None);
+
+        let old = Rc::clone(&left.fields);
+        drop((left, right));
+        entity.class = Rc::new(Class::new(1, "Team".into(), schema()));
+        assert_eq!(old.hp(&entity, 1), None);
+        assert_eq!(old.item(&entity), None);
     }
 
     #[test]

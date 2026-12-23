@@ -9,9 +9,9 @@
 //!
 //! ## Getting entity properties
 //!
-//! Prefer [`fields!`](crate::fields) and [`ClassFields`](crate::ClassFields)
-//! when the same properties are read many times. `property!` and
-//! `get_property` remain for one-off reads and runtime names.
+//! Prefer [`fields!`](crate::fields) when the same properties are read many
+//! times. `HeroFields::get(entity)` resolves each path once per class.
+//! `property!` and `get_property` remain for one-off reads and runtime names.
 //!
 //! ```no_run
 //! use source2_demo::prelude::*;
@@ -326,9 +326,9 @@ impl Entity {
     ///
     /// # When to use this method
     ///
-    /// [`fields!`](crate::fields) with [`ClassFields`](crate::ClassFields) is
-    /// the preferred way to read properties that are used many times. It
-    /// resolves each path once per class. [`property!`] and [`try_property!`]
+    /// [`fields!`](crate::fields) is the preferred way to read properties that
+    /// are used many times. `HeroFields::get(entity)` resolves each path once
+    /// per class. [`property!`] and [`try_property!`]
     /// cover a convenient one-off read. Use `get_property` when the name is
     /// chosen at runtime or the caller needs the lookup error.
     ///

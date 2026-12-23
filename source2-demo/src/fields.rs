@@ -2,7 +2,7 @@
 
 use crate::entity::field::{FieldPath, Serializer};
 use crate::{Class, Entity, FieldValue};
-use std::cell::RefCell;
+use std::any::TypeId;
 use std::rc::{Rc, Weak};
 
 #[doc(hidden)]
@@ -135,51 +135,29 @@ impl<const N: usize> ResolvedField<N> {
     }
 }
 
-/// Resolved [`fields!`](crate::fields!) readers, cached by class ID and replay serializer.
-///
-/// Keep one cache per field set. Readers can be held across other lookups,
-/// including when a new replay reuses a class ID.
-pub struct ClassFields<T> {
-    slots: RefCell<Vec<Option<CachedFields<T>>>>,
-}
-
-type CachedFields<T> = (Weak<Serializer>, Rc<T>);
-
-impl<T> Clone for ClassFields<T> {
-    fn clone(&self) -> Self {
-        Self {
-            slots: self.slots.clone(),
-        }
-    }
-}
-
-impl<T> Default for ClassFields<T> {
-    fn default() -> Self {
-        Self {
-            slots: RefCell::default(),
-        }
-    }
-}
-
-impl<T: FieldSet> ClassFields<T> {
-    /// Resolve once per class. Returned readers stay bound to their original
-    /// serializer and return `None` when used with entities from another replay.
+impl Class {
+    /// Resolve `T` once for this class and replay. Later calls return the same paths.
+    #[doc(hidden)]
     #[inline]
-    pub fn get(&self, class: &Class) -> Rc<T> {
-        let id = class.id() as usize;
-        if let Some(Some((serializer, fields))) = self.slots.borrow().get(id) {
-            if serializer.as_ptr() == Rc::as_ptr(&class.serializer) {
-                return Rc::clone(fields);
-            }
+    pub fn cached_field_set<T: FieldSet + 'static>(&self) -> Rc<T> {
+        let id = TypeId::of::<T>();
+        if let Some((_, value)) = self
+            .field_sets
+            .borrow()
+            .iter()
+            .find(|(key, _)| *key == id)
+        {
+            return value
+                .downcast_ref::<Rc<T>>()
+                .expect("field set cache type")
+                .clone();
         }
 
-        let fields = Rc::new(T::new(class));
-        let mut slots = self.slots.borrow_mut();
-        if id >= slots.len() {
-            slots.resize_with(id + 1, || None);
-        }
-        slots[id] = Some((Rc::downgrade(&class.serializer), Rc::clone(&fields)));
-        fields
+        let created = Rc::new(T::new(self));
+        self.field_sets
+            .borrow_mut()
+            .push((id, Box::new(Rc::clone(&created))));
+        created
     }
 }
 
@@ -205,17 +183,16 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 ///     }
 /// }
 ///
-/// fn inspect(heroes: &[&Entity]) {
-///     let Some(first) = heroes.first() else { return };
-///     let fields = HeroFields::new(first.class());
-///     for hero in heroes {
-///         let health = fields.health(hero);
-///         let first_item = fields.items(hero, 0);
-///     }
+/// fn inspect(hero: &Entity) {
+///     let fields = HeroFields::get(hero);
+///     let health = fields.health();
+///     let first_item = fields.items(0);
 /// }
 /// ```
 ///
-/// Store readers in [`ClassFields`](crate::ClassFields) to resolve each class once per replay.
+/// `HeroFields::get(entity)` resolves each path once per class and returns a reader bound
+/// to that entity. The cache lives on the class and is dropped with the replay. Index
+/// arguments follow the wildcard order. The entity itself is not passed again.
 /// The generated type, constructor and accessors share the declared visibility.
 /// Accessors read current values. Missing properties, untracked
 /// values, mismatched classes or replay schemas, absent indices and failed
@@ -241,9 +218,10 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 ///         suggested[player, slot]: i32 = "m_vecPlayerTeamData.*.m_nSuggestedHeroes.*",
 ///     }
 /// }
-/// fn read(resource: &Entity, fields: &PlayerFields) {
-///     let event = fields.event_id(resource, 2, 0);
-///     let suggestion = fields.suggested(resource, 2, 1);
+/// fn read(resource: &Entity) {
+///     let fields = PlayerFields::get(resource);
+///     let event = fields.event_id(2, 0);
+///     let suggestion = fields.suggested(2, 1);
 /// }
 /// struct Stats;
 /// #[observer]
@@ -253,49 +231,7 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// ```
 #[macro_export]
 macro_rules! fields {
-    (
-        $(#[$docs:meta])* $vis:vis $name:ident {
-            $($(#[$attr:meta])* $key:ident $([$($index:ident),+])? : $ty:ty = $path:literal),+ $(,)?
-        }
-    ) => {
-        $(#[$docs])*
-        $vis struct $name {
-            $($key: ::core::option::Option<$crate::__paths::ResolvedField<{ $crate::fields!(@count $($($index),+)?) }>>,)+
-        }
-
-        impl $crate::__paths::FieldSet for $name {
-            const COMPILED: &'static [&'static [$crate::__paths::Segment<'static>]] =
-                &[$($crate::fields!(@parts $path $($(, $index)+)?)),+];
-
-            fn new(class: &$crate::Class) -> Self {
-                let mut paths = Self::COMPILED.iter();
-                Self {
-                    $($key: paths.next().and_then(|parts| $crate::__paths::ResolvedField::resolve(class, parts)),)+
-                }
-            }
-        }
-
-        impl $name {
-            /// Resolve the declared fields for this class and replay.
-            $vis fn new(class: &$crate::Class) -> Self {
-                <Self as $crate::__paths::FieldSet>::new(class)
-            }
-
-            $(
-                $(#[$attr])*
-                #[doc = concat!("Read `", $path, "` from the current entity state.")]
-                #[inline]
-                $vis fn $key(&self, entity: &$crate::Entity $($(, $index: usize)+)?) -> ::core::option::Option<$ty> {
-                    self.$key.as_ref()?.read(entity, [$($($index),+)?])
-                }
-            )+
-        }
-    };
-    (@count) => { 0 };
-    (@count $($index:ident),+) => { [$(stringify!($index)),+].len() };
-    (@parts $path:literal $(, $index:ident)*) => {
-        &$crate::__paths::compile::<{ $crate::__paths::segment_count($path) }>(
-            $path, $crate::fields!(@count $($index),*)
-        )
+    ($($tt:tt)*) => {
+        $crate::__fields!($($tt)*);
     };
 }

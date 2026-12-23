@@ -216,6 +216,7 @@
 //!   CS2 protobuf message types
 
 mod field_filter;
+mod fields_decl;
 
 mod observer_impl;
 mod protobuf_map;
@@ -1065,10 +1066,16 @@ pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
 }
 
+#[doc(hidden)]
+#[proc_macro]
+pub fn __fields(input: TokenStream) -> TokenStream {
+    fields_decl::expand(input.into()).into()
+}
+
 /// Retain the paths declared by a `fields!` type. Place below `#[observer]`
 /// on the impl. Use the short form for all classes, or supply a class predicate.
-/// Repeat the attribute to combine sets. Construct readers separately with
-/// `MyFields::new(entity.class())` once per class per replay.
+/// Repeat the attribute to combine sets. Read with `MyFields::get(entity)`, which
+/// resolves the paths once per class and binds the reader to that entity.
 ///
 /// ```ignore
 /// fields! { Life { state: i32 = "m_lifeState" } }

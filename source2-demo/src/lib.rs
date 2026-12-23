@@ -112,7 +112,7 @@ pub mod prelude {
     pub use crate::metadata::EntityFieldUpdate;
     pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
     pub use crate::string_table::{StringTable, StringTableRow, StringTables};
-    pub use crate::{fields, property, try_property, ClassFields};
+    pub use crate::{fields, property, try_property};
 
     pub use source2_demo_macros::*;
 
@@ -145,7 +145,6 @@ pub mod prelude {
 pub use crate::entity::field::{FieldRewriteResult, FieldValue, IntoFieldValue};
 pub use crate::entity::*;
 pub use crate::event::*;
-pub use crate::fields::ClassFields;
 pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
 pub use crate::string_table::{StringTable, StringTableRow, StringTables};
 pub use source2_demo_macros::*;

@@ -219,7 +219,7 @@ and game events by tick. Replays are processed locally in your browser.
 
 ## Reading entity fields
 
-Prefer `fields!` when the same properties are read across many entities or ticks. Store one reader per class in `ClassFields`. Enable `entity-field-selection` and add `#[track_fields]` when those paths should be the only entity state that is decoded. Observers share that state: the parser keeps the union of every entity observer's tracked fields and field-update requirements. An observer that selects nothing keeps the full entity state for all observers.
+Prefer `fields!` when the same properties are read across many entities or ticks. `HeroFields::get(entity)` resolves those paths once per class and binds the reader to that entity. Enable `entity-field-selection` and add `#[track_fields]` when those paths should be the only entity state that is decoded. Observers share that state: the parser keeps the union of every entity observer's tracked fields and field-update requirements. An observer that selects nothing keeps the full entity state for all observers.
 
 ```rust ignore
 use source2_demo::prelude::*;
@@ -231,16 +231,14 @@ fields! {
 }
 
 #[derive(Default)]
-struct Health {
-    fields: ClassFields<HeroFields>,
-}
+struct Health;
 
 #[observer]
 #[track_fields(class = starts_with("CDOTA_Unit_Hero_"), fields = HeroFields)]
 impl Health {
     #[on_entity(class = starts_with("CDOTA_Unit_Hero_"))]
     fn on_hero(&mut self, entity: &Entity) -> ObserverResult {
-        let health = self.fields.get(entity.class()).health(entity);
+        let health = HeroFields::get(entity).health();
         let _ = health;
         Ok(())
     }
