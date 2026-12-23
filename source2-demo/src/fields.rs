@@ -1,5 +1,9 @@
 //! Reusable property declarations for entity reads and selective parsing.
 
+use crate::entity::field::Serializer;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
 #[doc(hidden)]
 #[derive(Clone, Copy)]
 pub struct Segment<'a> {
@@ -100,43 +104,51 @@ pub trait FieldSet: Sized {
     fn new(class: &crate::Class) -> Self;
 }
 
-/// Resolved [`FieldSet`] readers, one per class id.
+/// Resolved [`FieldSet`] readers, cached by class ID and replay serializer.
 ///
-/// A reader is valid for one class and one replay. Keep one cache on the
-/// observer for each field set. [`ClassFields::get`] takes `&self`, so a
-/// callback that only has a shared borrow can use it.
-#[derive(Clone)]
+/// Keep one cache per field set. Readers can be held across other lookups,
+/// including when a new replay reuses a class ID.
 pub struct ClassFields<T> {
-    slots: std::cell::RefCell<Vec<Option<T>>>,
+    slots: RefCell<Vec<Option<CachedFields<T>>>>,
+}
+
+type CachedFields<T> = (Weak<Serializer>, Rc<T>);
+
+impl<T> Clone for ClassFields<T> {
+    fn clone(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+        }
+    }
 }
 
 impl<T> Default for ClassFields<T> {
     fn default() -> Self {
         Self {
-            slots: std::cell::RefCell::new(Vec::new()),
+            slots: RefCell::default(),
         }
     }
 }
 
 impl<T: FieldSet> ClassFields<T> {
-    /// Return the reader for `class`, resolving it the first time this class appears.
-    ///
-    /// Calling `get` again on this cache while the returned guard is still held panics.
+    /// Resolve once per class. Returned readers stay bound to their original
+    /// serializer and return `None` when used with entities from another replay.
     #[inline]
-    pub fn get(&self, class: &crate::Class) -> std::cell::Ref<'_, T> {
+    pub fn get(&self, class: &crate::Class) -> Rc<T> {
         let id = class.id() as usize;
-        if self.slots.borrow().get(id).and_then(Option::as_ref).is_none() {
-            let mut slots = self.slots.borrow_mut();
-            if id >= slots.len() {
-                slots.resize_with(id + 1, || None);
-            }
-            if slots[id].is_none() {
-                slots[id] = Some(T::new(class));
+        if let Some(Some((serializer, fields))) = self.slots.borrow().get(id) {
+            if serializer.as_ptr() == Rc::as_ptr(&class.serializer) {
+                return Rc::clone(fields);
             }
         }
-        std::cell::Ref::map(self.slots.borrow(), |slots| {
-            slots[id].as_ref().expect("class field reader")
-        })
+
+        let fields = Rc::new(T::new(class));
+        let mut slots = self.slots.borrow_mut();
+        if id >= slots.len() {
+            slots.resize_with(id + 1, || None);
+        }
+        slots[id] = Some((Rc::downgrade(&class.serializer), Rc::clone(&fields)));
+        fields
     }
 }
 

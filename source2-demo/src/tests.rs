@@ -3118,6 +3118,30 @@ mod field_names {
     }
 
     #[test]
+    fn class_fields_refresh_reused_ids_without_invalidating_live_readers() {
+        use crate::{Class, ClassFields, Entity, FieldValue};
+        crate::fields! { Stats { hp[player]: u32 = "players.*.hp" } }
+        let cache = ClassFields::<Stats>::default();
+        let first = Class::new(1, "Team".into(), Default::default());
+        let empty = cache.get(&first);
+        let other = Class::new(20, "Other".into(), schema());
+        let live = cache.get(&other);
+        assert!(Rc::ptr_eq(&live, &cache.get(&other)));
+        let class = Rc::new(Class::new(1, "Team".into(), schema()));
+        let hp = class.serializer.get_path("players.0001.hp").unwrap();
+        let mut entity = Entity::new(0, 1, class.clone(), Default::default());
+        entity.state.set(&hp, FieldValue::Unsigned32(42), false);
+
+        let current = cache.get(&class);
+        assert_eq!(current.hp(&entity, 1), Stats::new(&class).hp(&entity, 1));
+        assert_eq!(empty.hp(&entity, 1), None);
+        assert!(Rc::ptr_eq(&live, &cache.get(&other)));
+        let next = Class::new(1, "Team".into(), schema());
+        assert!(!Rc::ptr_eq(&current, &cache.get(&next)));
+        assert_eq!(current.hp(&entity, 1), Some(42));
+    }
+
+    #[test]
     fn field_handles_follow_values_and_reject_other_classes_and_replays() {
         use crate::{Class, Entity, FieldValue};
 
