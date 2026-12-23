@@ -21,6 +21,14 @@ pub(super) fn string_predicate(target: &TokenStream, expr: &Expr) -> syn::Result
     Ok(emit_predicate(target, &parse_predicate(expr)?))
 }
 
+pub(super) fn class_predicates(expr: &Expr) -> syn::Result<(TokenStream, TokenStream)> {
+    let predicate = parse_predicate(expr)?;
+    Ok((
+        emit_predicate(&quote!(entity.class().name()), &predicate),
+        emit_predicate(&quote!(_class_name), &predicate),
+    ))
+}
+
 fn parse_predicate(expr: &Expr) -> syn::Result<Predicate> {
     match expr {
         Expr::Lit(expr_lit) => {

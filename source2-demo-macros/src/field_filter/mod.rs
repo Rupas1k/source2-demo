@@ -6,7 +6,7 @@ mod parse;
 mod predicate;
 
 pub(crate) use generate::{capture_methods, rewrite_method, tracking_method};
-pub(crate) use parse::name_filter;
+pub(crate) use parse::{entity_callback, name_filter};
 
 use proc_macro2::TokenStream;
 use quote::quote;

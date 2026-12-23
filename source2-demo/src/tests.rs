@@ -4306,6 +4306,77 @@ fn field_sets_accept_qualified_types_and_class_predicates() {
 }
 
 #[cfg(feature = "entity-field-selection")]
+#[test]
+fn grouped_sets_share_a_class_predicate() {
+    struct Grouped;
+    #[observer]
+    #[crate::track_fields(
+        class = starts_with("CDOTA_Unit_Hero_"),
+        fields = [FirstFields, TargetFields]
+    )]
+    #[crate::track_fields([LastFields])]
+    impl Grouped {}
+
+    let sets = Grouped.tracked_field_sets();
+    assert_eq!(sets.len(), 3);
+    assert!(sets[0].0("CDOTA_Unit_Hero_Axe"));
+    assert!(!sets[0].0("CDOTA_Item"));
+    assert!(sets[1].0("CDOTA_Unit_Hero_Axe"));
+    assert!(sets[2].0("CDOTA_Item"));
+}
+
+#[cfg(feature = "entity-field-selection")]
+#[test]
+fn entity_callbacks_select_their_field_sets() {
+    use crate::prelude::*;
+
+    struct Items(Vec<&'static str>);
+    #[observer]
+    #[track_fields(FirstFields)]
+    impl Items {
+        #[on_entity(class = "CDOTA_Item", fields = TargetFields)]
+        fn item(&mut self, _: &Entity) -> ObserverResult {
+            self.0.push("item");
+            Ok(())
+        }
+
+        #[on_entity(fields = [LastFields, FirstFields])]
+        fn rest(&mut self, _: &Entity) -> ObserverResult {
+            self.0.push("rest");
+            Ok(())
+        }
+
+        #[on_entity]
+        fn all(&mut self, _: &Entity) -> ObserverResult {
+            self.0.push("all");
+            Ok(())
+        }
+    }
+
+    let sets = Items(Vec::new()).tracked_field_sets();
+    assert_eq!(sets.len(), 4);
+    assert!(sets[0].0("Other"));
+    assert!(sets[1].0("CDOTA_Item"));
+    assert!(!sets[1].0("Other"));
+    assert!(sets[2].0("Other"));
+    assert!(sets[3].0("Other"));
+    assert!(Items(Vec::new()).field_tracking_filter().is_none());
+
+    let mut items = Items(Vec::new());
+    let ctx = Context::default();
+    for name in ["CDOTA_Item", "Other"] {
+        let entity = Entity {
+            class: crate::Class::new(0, name.into(), Default::default()).into(),
+            ..Default::default()
+        };
+        items
+            .on_entity(&ctx, EntityEvents::Created, &entity)
+            .unwrap();
+    }
+    assert_eq!(items.0, ["item", "rest", "all", "rest", "all"]);
+}
+
+#[cfg(feature = "entity-field-selection")]
 crate::fields! { pub FirstFields { first: bool = "first" } }
 #[cfg(feature = "entity-field-selection")]
 crate::fields! { pub LastFields { last: bool = "last" } }

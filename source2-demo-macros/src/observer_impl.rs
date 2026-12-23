@@ -38,7 +38,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                 errors.extend(syn::Error::new_spanned(a, "track_fields requires the entity-field-selection feature").to_compile_error());
             } else {
                 match field_filter::Tracking::parse(a) {
-                    Ok(filter) => tracking_filters.push(filter),
+                    Ok(filters) => tracking_filters.extend(filters),
                     Err(error) => errors.extend(error.to_compile_error()),
                 }
                 add_flag!(ENTITY_STATE);
@@ -227,12 +227,16 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                             has_entity = true;
                             has_entity_track = true;
                             match crate::type_utils::entity_args(method, "on_entity") {
-                                Ok(args) => match field_filter::name_filter(attr, "class", quote!(entity.class().name())) {
-                                    Ok(predicate) => on_entity_body.extend(quote! {
-                                        if #predicate {
-                                            self.#method_name(#args)?;
-                                        }
-                                    }),
+                                Ok(args) => match field_filter::entity_callback(attr) {
+                                    Ok(callback) => {
+                                        tracking_filters.extend(callback.tracking);
+                                        let predicate = callback.dispatch;
+                                        on_entity_body.extend(quote! {
+                                            if #predicate {
+                                                self.#method_name(#args)?;
+                                            }
+                                        });
+                                    }
                                     Err(error) => errors.extend(error.to_compile_error()),
                                 },
                                 Err(error) => errors.extend(error.to_compile_error()),
