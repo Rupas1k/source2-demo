@@ -18,34 +18,46 @@ pub(super) enum Predicate {
     Not(Box<Predicate>),
 }
 
-impl Predicate {
-    pub(super) fn contains_descriptor(&self) -> bool {
-        match self {
-            Self::Descriptor(_) => true,
-            Self::Any(predicates) | Self::All(predicates) => predicates.iter().any(Self::contains_descriptor),
-            Self::Not(predicate) => predicate.contains_descriptor(),
-            _ => false,
-        }
-    }
+/// Capture, selection and rewriting all inspect the same field expression.
+pub(super) struct FieldPredicate {
+    pub(super) expr: Predicate,
+    pub(super) analysis: Analysis,
+}
 
-    /// Every positive leaf is a descriptor, so selection can keep those paths
-    /// and skip the broad root filter. `all` of descriptors qualifies: one
-    /// write still cannot satisfy both, and selecting both is enough.
-    /// `not` and any string atom do not.
+impl FieldPredicate {
+    fn new(expr: Predicate) -> Self {
+        let mut analysis = Analysis::default();
+        analysis.visit(&expr);
+        Self { expr, analysis }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Analysis {
+    pub(super) has_descriptor: bool,
+    pub(super) needs_name: bool,
+    negated: bool,
+}
+
+impl Analysis {
+    /// A negation can match paths outside the declared set.
     pub(super) fn declared_only(&self) -> bool {
-        match self {
-            Self::Descriptor(_) => true,
-            Self::Any(predicates) | Self::All(predicates) => !predicates.is_empty() && predicates.iter().all(Self::declared_only),
-            _ => false,
-        }
+        self.has_descriptor && !self.needs_name && !self.negated
     }
 
-    pub(super) fn needs_name(&self) -> bool {
-        match self {
-            Self::Descriptor(_) => false,
-            Self::Any(predicates) | Self::All(predicates) => predicates.iter().any(Self::needs_name),
-            Self::Not(predicate) => predicate.needs_name(),
-            _ => true,
+    fn visit(&mut self, predicate: &Predicate) {
+        match predicate {
+            Predicate::Descriptor(_) => self.has_descriptor = true,
+            Predicate::Any(children) | Predicate::All(children) => {
+                for child in children {
+                    self.visit(child);
+                }
+            }
+            Predicate::Not(child) => {
+                self.negated = true;
+                self.visit(child);
+            }
+            _ => self.needs_name = true,
         }
     }
 }
@@ -62,8 +74,8 @@ pub(super) fn class_predicates(expr: &Expr) -> syn::Result<(TokenStream, TokenSt
     ))
 }
 
-pub(super) fn field_predicate(expr: &Expr) -> syn::Result<Predicate> {
-    parse_predicate(expr, true)
+pub(super) fn field_predicate(expr: &Expr) -> syn::Result<FieldPredicate> {
+    parse_predicate(expr, true).map(FieldPredicate::new)
 }
 
 pub(super) fn class_predicate(expr: &Expr) -> syn::Result<Predicate> {
