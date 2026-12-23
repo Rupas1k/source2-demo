@@ -9,7 +9,6 @@ use crate::parser::DemoCommands;
 use crate::parser::Parser;
 use crate::proto::*;
 use crate::stream::reader::{MessageReader, OuterMessage};
-use crate::Entity;
 use std::cmp::min;
 use std::mem;
 
@@ -174,23 +173,23 @@ where
 impl<R: MessageReader> Parser<'_, R> {
     fn jump_without_observers(&mut self, target_tick: u32) -> Result<(), ParserError> {
         if self.context.tick != u32::MAX && target_tick < self.context.tick {
-            self.context.last_full_packet_tick = u32::MAX;
-            self.context.tick = u32::MAX;
-            self.context.net_tick = u32::MAX;
-            self.tick_finalized = false;
-            self.reader.seek_command(16)?;
-
-            self.context.entities.entities_vec = vec![Entity::default(); 8192];
-
-            self.context.string_tables.tables.clear();
-            self.context.string_tables.name_to_table.clear();
-            self.context.game_events.list.clear();
+            self.rewind_to_prologue()?;
             self.read_prologue()?;
         } else {
             self.prologue()?;
         }
 
         self.seek_to_tick(target_tick)
+    }
+
+    fn rewind_to_prologue(&mut self) -> Result<(), ParserError> {
+        self.context.last_full_packet_tick = u32::MAX;
+        self.context.tick = u32::MAX;
+        self.context.net_tick = u32::MAX;
+        self.tick_finalized = false;
+        self.reader.seek_command(16)?;
+        self.context.clear_entities_and_tables();
+        Ok(())
     }
 
     /// Emits `on_tick_end` once for the current tick. A tick that was never
