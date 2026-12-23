@@ -1,8 +1,10 @@
 mod decoder;
+mod descriptor;
 mod encoder;
 mod model;
 mod path;
 mod properties;
+mod reader;
 #[cfg(feature = "entity-field-selection")]
 mod selection;
 #[cfg(feature = "entity-field-selection")]
@@ -13,19 +15,21 @@ mod r#type;
 mod value;
 
 pub(crate) use decoder::*;
+pub use descriptor::{Field, NameCompare};
 pub(crate) use encoder::*;
 pub(crate) use model::*;
-pub use path::FieldPath;
+pub use path::{FieldPath, Segment};
 pub(crate) use path::{FieldPattern, WildcardMask};
 pub(crate) use properties::*;
 pub(crate) use r#type::*;
+pub use reader::{FieldSet, ResolvedField};
 pub(crate) use serializer::*;
 pub(crate) use state::*;
 pub use value::*;
 
 use std::rc::Rc;
 
-pub(crate) struct Field {
+pub(crate) struct SerializerField {
     pub(crate) var_name: Box<str>,
     pub(crate) send_node: Option<Rc<str>>,
     pub(crate) field_type: Rc<FieldType>,
@@ -34,7 +38,7 @@ pub(crate) struct Field {
     pub(crate) decoder: FieldDecoder,
 }
 
-impl Field {
+impl SerializerField {
     pub(crate) fn append_name(&self, name: &mut String) {
         if let Some(send_node) = self
             .send_node

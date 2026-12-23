@@ -85,6 +85,15 @@ impl WildcardMask {
     }
 }
 
+/// One component of a path declared by `fields!`.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Segment<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) index: Option<u16>,
+    pub(crate) wildcard: bool,
+}
+
 /// A resolved declaration with one wildcard bit per numeric component.
 #[derive(Clone, Copy)]
 pub(crate) struct FieldPattern {

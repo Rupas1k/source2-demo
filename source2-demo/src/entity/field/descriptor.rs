@@ -1,5 +1,4 @@
-use super::Segment;
-use crate::entity::field::FieldPath;
+use super::{FieldPath, Segment};
 use crate::Class;
 use std::rc::Rc;
 

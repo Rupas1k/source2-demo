@@ -1,5 +1,4 @@
-use super::Segment;
-use crate::entity::field::{FieldPath, Serializer};
+use super::{FieldPath, Segment, Serializer};
 use crate::{Class, Entity, FieldValue};
 use std::rc::{Rc, Weak};
 

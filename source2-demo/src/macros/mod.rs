@@ -1,3 +1,5 @@
+pub(crate) mod fields;
+
 /// Internal macro for calling observer methods efficiently.
 ///
 /// This macro checks if any observers are interested in a particular event type

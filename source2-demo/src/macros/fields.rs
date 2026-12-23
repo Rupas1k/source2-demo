@@ -1,14 +1,6 @@
 //! Reusable property declarations for entity reads and selective parsing.
 
-mod cache;
-mod compile;
-mod descriptor;
-mod reader;
-
-pub(crate) use cache::{DeclaredFieldCache, FieldSetCache};
-pub use compile::{compile, segment_count, Segment};
-pub use descriptor::{Field, NameCompare};
-pub use reader::{FieldSet, ResolvedField};
+use crate::entity::field::Segment;
 
 #[doc(hidden)]
 pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>]]);
@@ -45,7 +37,7 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// `HeroFields::get(entity)` resolves each path once per class and returns a reader bound
 /// to that entity. The cache lives on the class and is dropped with the replay. Index
 /// arguments follow the wildcard order. The entity itself is not passed again.
-/// Each declaration is also a [`Field`] descriptor, for example
+/// Each declaration is also a [`crate::Field`] descriptor, for example
 /// `HeroFields::health`. Use that descriptor as `field` on `#[on_field_update]`
 /// and `#[rewrite_field]`. `any`, `all`, and `not` combine descriptors with
 /// string predicates. The generated type and its bound accessors share the
@@ -91,4 +83,80 @@ macro_rules! fields {
     ($($tt:tt)*) => {
         $crate::__fields!($($tt)*);
     };
+}
+
+#[doc(hidden)]
+pub const fn segment_count(path: &str) -> usize {
+    let mut i = 0;
+    let mut count = 1;
+    while i < path.len() {
+        if path.as_bytes()[i] == b'.' {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+}
+
+#[doc(hidden)]
+pub const fn compile<const N: usize>(path: &'static str, indices: usize) -> [Segment<'static>; N] {
+    assert!(N == segment_count(path), "incorrect component count");
+    let mut parts = [Segment {
+        text: "",
+        index: None,
+        wildcard: false,
+    }; N];
+    let mut count = 0;
+    let mut wildcards = 0;
+    let mut bytes = path.as_bytes();
+    while count < N {
+        let mut len = 0;
+        let mut numeric = true;
+        let mut number = 0u32;
+        let mut wildcard = false;
+        while len < bytes.len() && bytes[len] != b'.' {
+            let b = bytes[len];
+            if b == b'*' {
+                wildcard = true;
+            }
+            if numeric && b.is_ascii_digit() {
+                number = number * 10 + (b - b'0') as u32;
+                if number > u16::MAX as u32 {
+                    numeric = false;
+                }
+            } else {
+                numeric = false;
+            }
+            len += 1;
+        }
+        assert!(len > 0, "empty field path component");
+        if wildcard {
+            assert!(
+                len == 1 && count > 0,
+                "expected a standalone wildcard index"
+            );
+            wildcards += 1;
+        }
+        // The boundary is either an ASCII dot or the end of the UTF-8 string.
+        let (head, rest) = bytes.split_at(len);
+        let Ok(text) = core::str::from_utf8(head) else {
+            panic!("invalid UTF-8 field path");
+        };
+        parts[count] = Segment {
+            text,
+            wildcard,
+            index: if numeric { Some(number as u16) } else { None },
+        };
+        count += 1;
+        bytes = if rest.is_empty() {
+            rest
+        } else {
+            rest.split_at(1).1
+        };
+    }
+    assert!(
+        indices == wildcards,
+        "field parameters must match wildcard count"
+    );
+    parts
 }

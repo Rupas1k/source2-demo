@@ -1,6 +1,5 @@
 use crate::entity::field::*;
 use crate::error::SerializerError;
-use crate::fields::Segment;
 use crate::HashMap;
 use std::cell::{RefCell, UnsafeCell};
 use std::fmt::Write;
@@ -56,7 +55,7 @@ impl PathCache {
 
 #[derive(Clone)]
 pub(crate) struct Serializer {
-    pub(crate) fields: Vec<Rc<Field>>,
+    pub(crate) fields: Vec<Rc<SerializerField>>,
     fp_cache: Rc<RefCell<PathCache>>,
     name_cache: Rc<CacheCell<HashMap<FieldPath, Rc<str>>>>,
 }
@@ -80,7 +79,7 @@ fn segments(name: &str) -> impl Iterator<Item = Segment<'_>> + Clone {
 }
 
 enum Visit<'a> {
-    Field(&'a Field),
+    Field(&'a SerializerField),
     /// `more` keeps the dot that separates a structured-vector index from its child.
     Index {
         value: u16,
@@ -90,7 +89,7 @@ enum Visit<'a> {
 }
 
 struct Position<'a> {
-    field: &'a Field,
+    field: &'a SerializerField,
     /// The path ends on this value-vector element or structured-vector slot.
     at_element: bool,
 }

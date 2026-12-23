@@ -2768,10 +2768,12 @@ fn captured_writes_observe_each_previous_value_without_changing_the_baseline() {
 
 #[test]
 fn field_decoder_distinguishes_container_and_element_paths() {
-    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldPath, FieldType, Serializer};
+    use crate::entity::field::{
+        FieldDecoder, FieldModel, FieldPath, FieldType, Serializer, SerializerField,
+    };
     use std::rc::Rc;
-    fn field(model: FieldModel, decoder: FieldDecoder) -> Rc<Field> {
-        Rc::new(Field {
+    fn field(model: FieldModel, decoder: FieldDecoder) -> Rc<SerializerField> {
+        Rc::new(SerializerField {
             var_name: "test".into(),
             send_node: None,
             field_type: Rc::new(FieldType::new("uint32")),
@@ -2782,7 +2784,7 @@ fn field_decoder_distinguishes_container_and_element_paths() {
     let mut element_type = FieldType::new("uint32");
     element_type.generic = Some(Box::new(FieldType::new("int8")));
     let mut inner = Serializer::default();
-    inner.fields.push(Rc::new(Field {
+    inner.fields.push(Rc::new(SerializerField {
         var_name: "test".into(),
         send_node: None,
         field_type: Rc::new(element_type),
@@ -2843,11 +2845,11 @@ fn field_decoder_distinguishes_container_and_element_paths() {
 }
 
 mod field_names {
-    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
+    use crate::entity::field::{FieldDecoder, FieldModel, FieldType, Serializer, SerializerField};
     use std::rc::Rc;
 
-    fn field(name: &str, model: FieldModel) -> Rc<Field> {
-        Rc::new(Field {
+    fn field(name: &str, model: FieldModel) -> Rc<SerializerField> {
+        Rc::new(SerializerField {
             var_name: name.into(),
             send_node: None,
             field_type: Rc::new(FieldType::new("uint32")),
@@ -2870,7 +2872,7 @@ mod field_names {
     #[cfg(feature = "entity-field-selection")]
     #[test]
     fn nested_selection_combines_wildcards_fixed_indices_and_pointer_state() {
-        use crate::fields::FieldSet;
+        use crate::entity::field::FieldSet;
         use crate::parser::FieldSelection;
         use crate::Class;
         crate::fields! {
@@ -2927,7 +2929,7 @@ mod field_names {
     #[cfg(feature = "entity-field-selection")]
     #[test]
     fn selection_can_end_at_a_structured_vector_element() {
-        use crate::fields::FieldSet;
+        use crate::entity::field::FieldSet;
         use crate::parser::FieldSelection;
         use crate::{Class, Entity};
         crate::fields! {
@@ -2978,8 +2980,8 @@ mod field_names {
     #[cfg(feature = "entity-field-selection")]
     #[test]
     fn selected_value_vector_truncates_without_mutating_the_baseline() {
+        use crate::entity::field::FieldSet;
         use crate::entity::field::FieldState;
-        use crate::fields::FieldSet;
         use crate::parser::FieldSelection;
         use crate::{Class, Entity, FieldValue};
         crate::fields! { Slots { item: u32 = "items.0003" } }
@@ -3020,8 +3022,8 @@ mod field_names {
     #[cfg(feature = "entity-field-selection")]
     #[test]
     fn nested_selection_skips_siblings_and_preserves_payload_alignment() {
+        use crate::entity::field::FieldSet;
         use crate::entity::field::FieldState;
-        use crate::fields::FieldSet;
         use crate::parser::FieldSelection;
         use crate::stream::reader::{BitsReader, FieldReader, SliceReader};
         use crate::{Class, Entity};
@@ -3466,7 +3468,7 @@ mod field_names {
     #[test]
     fn property_lookup_keeps_the_canonical_field_name() {
         let mut serializer = Serializer::default();
-        serializer.fields.push(Rc::new(Field {
+        serializer.fields.push(Rc::new(SerializerField {
             var_name: "x".into(),
             send_node: Some(Rc::from("node")),
             field_type: Rc::new(FieldType::new("uint32")),
@@ -3480,7 +3482,7 @@ mod field_names {
         assert_eq!(serializer.get_name(&path).as_ref(), "node.x");
 
         let mut alias_first = Serializer::default();
-        alias_first.fields.push(Rc::new(Field {
+        alias_first.fields.push(Rc::new(SerializerField {
             var_name: "x".into(),
             send_node: Some(Rc::from("node")),
             field_type: Rc::new(FieldType::new("uint32")),
@@ -3494,7 +3496,7 @@ mod field_names {
 
 #[cfg(feature = "entity-field-updates")]
 mod field_capture {
-    use crate::entity::field::Field;
+    use crate::entity::field::SerializerField;
     use crate::entity::field::*;
     use crate::prelude::*;
     use crate::proto::CDemoFileInfo;
@@ -3533,7 +3535,7 @@ mod field_capture {
         .unwrap();
         let mut parser = Parser::from_slice(replay).unwrap();
         let mut serializer = Serializer::default();
-        serializer.fields.push(std::rc::Rc::new(Field {
+        serializer.fields.push(std::rc::Rc::new(SerializerField {
             var_name: "m_bTest".into(),
             send_node: None,
             field_type: std::rc::Rc::new(FieldType::new("bool")),
@@ -3806,14 +3808,14 @@ mod field_capture {
         let mut replay = Vec::new();
         let mut parser = test_parser(&mut replay);
         let mut serializer = Serializer::default();
-        serializer.fields.push(std::rc::Rc::new(Field {
+        serializer.fields.push(std::rc::Rc::new(SerializerField {
             var_name: "x".into(),
             send_node: Some("node".into()),
             field_type: std::rc::Rc::new(FieldType::new("bool")),
             model: FieldModel::Value,
             decoder: FieldDecoder::Boolean,
         }));
-        serializer.fields.push(std::rc::Rc::new(Field {
+        serializer.fields.push(std::rc::Rc::new(SerializerField {
             var_name: "mana".into(),
             send_node: None,
             field_type: std::rc::Rc::new(FieldType::new("bool")),
@@ -3850,7 +3852,7 @@ mod field_capture {
 
 mod field_rewrite {
     use crate::entity::field::Serializer;
-    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, FieldValue};
+    use crate::entity::field::{FieldDecoder, FieldModel, FieldType, FieldValue, SerializerField};
     use crate::prelude::*;
     use crate::proto::CDemoFileInfo;
     use crate::proto::Message;
@@ -3867,7 +3869,7 @@ mod field_rewrite {
     fn test_class(fields: [&str; 3]) -> Rc<Class> {
         let mut serializer = Serializer::default();
         for name in fields {
-            serializer.fields.push(Rc::new(Field {
+            serializer.fields.push(Rc::new(SerializerField {
                 var_name: name.into(),
                 send_node: None,
                 field_type: Rc::new(FieldType::new("bool")),
@@ -3965,7 +3967,7 @@ mod field_rewrite {
         let mut writer = fixture(&mut replay);
         let mut serializer = Serializer::default();
         for name in ["first", "target", "last"] {
-            serializer.fields.push(Rc::new(Field {
+            serializer.fields.push(Rc::new(SerializerField {
                 var_name: name.into(),
                 send_node: None,
                 field_type: Rc::new(FieldType::new("CUtlString")),
@@ -4316,7 +4318,7 @@ mod field_rewrite {
             }
         }
         let mut serializer = Serializer::default();
-        serializer.fields.push(Rc::new(Field {
+        serializer.fields.push(Rc::new(SerializerField {
             var_name: "x".into(),
             send_node: Some(Rc::from("node")),
             field_type: Rc::new(FieldType::new("bool")),
@@ -4459,14 +4461,14 @@ fn selected_roots(class: &crate::Class) -> &[bool] {
 
 #[cfg(feature = "entity-field-selection")]
 fn load_selection_classes(parser: &mut Parser<'_>) {
-    use crate::entity::field::{Field, FieldDecoder, FieldModel, FieldType, Serializer};
+    use crate::entity::field::{FieldDecoder, FieldModel, FieldType, Serializer, SerializerField};
     use crate::parser::DemoCommands;
     use crate::proto::{c_demo_class_info::ClassT, CDemoClassInfo};
     use std::rc::Rc;
 
     let mut serializer = Serializer::default();
     for name in ["first", "target", "last"] {
-        serializer.fields.push(Rc::new(Field {
+        serializer.fields.push(Rc::new(SerializerField {
             var_name: name.into(),
             send_node: None,
             field_type: Rc::new(FieldType::new("bool")),

@@ -48,7 +48,7 @@ where
             ""
         };
 
-        let mut fields: Vec<Rc<Field>> = vec![];
+        let mut fields: Vec<Rc<SerializerField>> = vec![];
         let mut field_types: HashMap<&str, Rc<FieldType>> = HashMap::default();
         let mut symbols: HashMap<i32, Rc<str>> = HashMap::default();
 
@@ -129,7 +129,7 @@ where
                         decoder = FieldDecoder::CCSGameModeRules;
                     }
 
-                    let field = Field {
+                    let field = SerializerField {
                         var_name: var_name.into(),
                         send_node,
                         field_type,
