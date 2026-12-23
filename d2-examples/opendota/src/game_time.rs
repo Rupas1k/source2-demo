@@ -29,7 +29,6 @@ impl Singleton {
 #[derive(Default)]
 pub struct GameTime {
     rules: Singleton,
-    fields: ClassFields<crate::fields::ClockFields>,
     start_time: Option<f32>,
     observers: Vec<Rc<RefCell<dyn GameTimeObserver + 'static>>>,
 }
@@ -49,19 +48,19 @@ impl GameTime {
             bail!("No CDOTAGamerulesProxy.")
         };
 
-        let clock = self.fields.get(game_rules.class());
-        if let Some(time) = clock.game_time(game_rules) {
+        let clock = crate::fields::ClockFields::get(game_rules);
+        if let Some(time) = clock.game_time() {
             return Ok((time * 30.0).round() as i32);
         }
 
-        let is_paused: bool = clock.game_paused(game_rules).context("m_pGameRules.m_bGamePaused")?;
+        let is_paused: bool = clock.game_paused().context("m_pGameRules.m_bGamePaused")?;
 
         let time_tick: i32 = match is_paused {
-            true => clock.pause_start_tick(game_rules).context("m_pGameRules.m_nPauseStartTick")?,
+            true => clock.pause_start_tick().context("m_pGameRules.m_nPauseStartTick")?,
             false => ctx.net_tick() as i32,
         };
 
-        let paused_ticks: i32 = clock.total_paused_ticks(game_rules).context("m_pGameRules.m_nTotalPausedTicks")?;
+        let paused_ticks: i32 = clock.total_paused_ticks().context("m_pGameRules.m_nTotalPausedTicks")?;
 
         Ok(time_tick - paused_ticks)
     }
@@ -80,10 +79,9 @@ impl GameTime {
             return Ok(());
         };
 
-        let start_time: f32 = {
-            let clock = self.fields.get(game_rules.class());
-            clock.game_start_time(game_rules).context("m_pGameRules.m_flGameStartTime")?
-        };
+        let start_time: f32 = crate::fields::ClockFields::get(game_rules)
+            .game_start_time()
+            .context("m_pGameRules.m_flGameStartTime")?;
 
         if start_time > 0.0 {
             self.start_time = Some(start_time);

@@ -9,9 +9,7 @@ fields! {
 }
 
 #[derive(Default)]
-struct DamageEvents {
-    names: ClassFields<NameFields>,
-}
+struct DamageEvents;
 
 #[observer]
 #[track_fields(NameFields)]
@@ -19,10 +17,8 @@ struct DamageEvents {
 impl DamageEvents {
     fn get_entity_name(&mut self, ctx: &Context, index: usize) -> anyhow::Result<String> {
         let entity = ctx.entities().get_by_index(index)?;
-        let index = self
-            .names
-            .get(entity.class())
-            .name_index(entity)
+        let index = NameFields::get(entity)
+            .name_index()
             .ok_or_else(|| anyhow::anyhow!("missing entity name index"))?;
         let names = ctx.string_tables().get_by_name("EntityNames")?;
         Ok(names.get_row(index)?.key().to_string())

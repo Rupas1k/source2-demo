@@ -8,9 +8,7 @@ fields! {
 }
 
 #[derive(Default)]
-struct HeroHealth {
-    fields: ClassFields<LifeFields>,
-}
+struct HeroHealth;
 
 #[observer]
 #[track_fields(
@@ -24,7 +22,7 @@ impl HeroHealth {
         if event != EntityEvents::Updated {
             return false;
         }
-        self.fields.get(entity.class()).life_state(entity) == Some(0)
+        LifeFields::get(entity).life_state() == Some(0)
     }
 
     // The callback adds health to the selection automatically.

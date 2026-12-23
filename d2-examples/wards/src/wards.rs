@@ -51,7 +51,6 @@ fields! {
 
 pub struct Wards {
     pending_events: VecDeque<PendingEvent>,
-    life_fields: ClassFields<LifeFields>,
     current_life_state: HashMap<u32, i32>,
     killers: HashMap<WardClass, VecDeque<Box<str>>>,
 
@@ -72,7 +71,6 @@ impl Default for Wards {
 
         Wards {
             pending_events: Default::default(),
-            life_fields: ClassFields::default(),
             current_life_state: HashMap::default(),
             killers,
             observers: Vec::new(),
@@ -138,7 +136,7 @@ impl Wards {
             self.current_life_state.remove(&entity.index());
             return Ok(());
         }
-        let Some(life_state) = self.life_fields.get(entity.class()).life_state(entity) else {
+        let Some(life_state) = LifeFields::get(entity).life_state() else {
             return Ok(());
         };
         if event == EntityEvents::Created {

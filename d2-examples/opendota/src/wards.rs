@@ -52,7 +52,6 @@ struct PendingEvent {
 
 pub struct Wards {
     pending_events: VecDeque<PendingEvent>,
-    life_fields: ClassFields<LifeFields>,
     current_life_state: HashMap<u32, i32>,
     killers: HashMap<WardClass, VecDeque<Box<str>>>,
     observers: Vec<Rc<RefCell<dyn WardsObserver + 'static>>>,
@@ -72,7 +71,6 @@ impl Default for Wards {
 
         Wards {
             pending_events: Default::default(),
-            life_fields: ClassFields::default(),
             current_life_state: HashMap::default(),
             killers,
             observers: Vec::new(),
@@ -126,10 +124,8 @@ impl Wards {
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
         match event {
             EntityEvents::Created | EntityEvents::Updated => {
-                let life_state = self
-                    .life_fields
-                    .get(entity.class())
-                    .life_state(entity)
+                let life_state = LifeFields::get(entity)
+                    .life_state()
                     .ok_or_else(|| anyhow::anyhow!("missing m_lifeState"))?;
                 self.pending_events.push_back(PendingEvent {
                     entity_idx: entity.index(),

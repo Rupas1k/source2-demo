@@ -2,9 +2,7 @@ use source2_demo::prelude::*;
 use std::io::BufReader;
 
 #[derive(Default)]
-struct DeathEvents {
-    names: ClassFields<NameFields>,
-}
+struct DeathEvents;
 
 fields! {
     NameFields {
@@ -19,10 +17,8 @@ fields! {
 impl DeathEvents {
     fn get_hero_name(&mut self, ctx: &Context, handle: usize) -> anyhow::Result<String> {
         let entity = ctx.entities().get_by_handle(handle)?;
-        let index = self
-            .names
-            .get(entity.class())
-            .name_index(entity)
+        let index = NameFields::get(entity)
+            .name_index()
             .ok_or_else(|| anyhow::anyhow!("missing hero name index"))?;
         let names = ctx.string_tables().get_by_name("EntityNames")?;
         Ok(names.get_row(index)?.key().to_string())

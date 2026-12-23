@@ -9,7 +9,6 @@ fields! {
 }
 
 struct LifeState {
-    fields: ClassFields<LifeFields>,
     current_life_state: HashMap<u32, i32>,
     output: Box<dyn Write>,
 }
@@ -17,7 +16,6 @@ struct LifeState {
 impl Default for LifeState {
     fn default() -> Self {
         LifeState {
-            fields: ClassFields::default(),
             current_life_state: HashMap::default(),
             output: Box::new(std::io::stdout()),
         }
@@ -29,7 +27,7 @@ impl Default for LifeState {
 impl LifeState {
     #[on_entity]
     fn handle_entities(&mut self, ctx: &Context, entity: &Entity) -> ObserverResult {
-        if let Some(new_state) = self.fields.get(entity.class()).life_state(entity) {
+        if let Some(new_state) = LifeFields::get(entity).life_state() {
             let old_state: i32 = *self.current_life_state.get(&entity.index()).unwrap_or(&2);
             if old_state != new_state {
                 match new_state {
