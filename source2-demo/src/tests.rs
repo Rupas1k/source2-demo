@@ -2779,11 +2779,16 @@ fn field_decoder_distinguishes_container_and_element_paths() {
             decoder,
         })
     }
+    let mut element_type = FieldType::new("uint32");
+    element_type.generic = Some(Box::new(FieldType::new("int8")));
     let mut inner = Serializer::default();
-    inner.fields.push(field(
-        FieldModel::ValueVector(FieldDecoder::Signed32),
-        FieldDecoder::Unsigned32,
-    ));
+    inner.fields.push(Rc::new(Field {
+        var_name: "test".into(),
+        send_node: None,
+        field_type: Rc::new(element_type),
+        model: FieldModel::ValueVector(FieldDecoder::Signed32),
+        decoder: FieldDecoder::Unsigned32,
+    }));
     let inner = Rc::new(inner);
     let mut serializer = Serializer::default();
     serializer.fields.push(field(
@@ -2794,42 +2799,47 @@ fn field_decoder_distinguishes_container_and_element_paths() {
         .fields
         .push(field(FieldModel::Vector(inner), FieldDecoder::Signed16));
     let mut path = FieldPath::default();
+    let check = |path: &FieldPath,
+                 name: &str,
+                 type_name: &str,
+                 decoder: fn(&FieldDecoder, bool) -> bool| {
+        assert_eq!(serializer.get_name(path).as_ref(), name);
+        assert_eq!(serializer.get_type(path).base.as_ref(), type_name);
+        let (found, container) = serializer.get_decoder(path);
+        assert!(decoder(found, container));
+    };
     path.inc_curr(1);
-    assert!(matches!(
-        serializer.get_decoder(&path),
-        (&FieldDecoder::Boolean, true)
-    ));
+    check(&path, "test", "uint32", |decoder, container| {
+        matches!(decoder, FieldDecoder::Boolean) && container
+    });
     path.push(0);
-    assert!(matches!(
-        serializer.get_decoder(&path),
-        (&FieldDecoder::Unsigned32, true)
-    ));
+    check(&path, "test.test", "uint32", |decoder, container| {
+        matches!(decoder, FieldDecoder::Unsigned32) && container
+    });
     path.push(2);
-    assert!(matches!(
-        serializer.get_decoder(&path),
-        (&FieldDecoder::Signed32, false)
-    ));
+    check(&path, "test.test.0002", "int8", |decoder, container| {
+        matches!(decoder, FieldDecoder::Signed32) && !container
+    });
     path.pop(2);
     path.inc_curr(1);
-    assert!(matches!(
-        serializer.get_decoder(&path),
-        (&FieldDecoder::Signed16, true)
-    ));
+    check(&path, "test", "uint32", |decoder, container| {
+        matches!(decoder, FieldDecoder::Signed16) && container
+    });
     path.push(12);
-    assert!(matches!(
-        serializer.get_decoder(&path),
-        (&FieldDecoder::Signed16, false)
-    ));
+    check(&path, "test.0012", "uint32", |decoder, container| {
+        matches!(decoder, FieldDecoder::Signed16) && !container
+    });
     path.push(0);
-    assert!(matches!(
-        serializer.get_decoder(&path),
-        (&FieldDecoder::Unsigned32, true)
-    ));
+    check(&path, "test.0012.test", "uint32", |decoder, container| {
+        matches!(decoder, FieldDecoder::Unsigned32) && container
+    });
     path.push(3);
-    assert!(matches!(
-        serializer.get_decoder(&path),
-        (&FieldDecoder::Signed32, false)
-    ));
+    check(
+        &path,
+        "test.0012.test.0003",
+        "int8",
+        |decoder, container| matches!(decoder, FieldDecoder::Signed32) && !container,
+    );
 }
 
 mod field_names {

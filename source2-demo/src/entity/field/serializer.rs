@@ -3,6 +3,7 @@ use crate::error::SerializerError;
 use crate::fields::Segment;
 use crate::HashMap;
 use std::cell::{RefCell, UnsafeCell};
+use std::fmt::Write;
 use std::rc::Rc;
 
 struct CacheCell<T>(UnsafeCell<T>);
@@ -78,54 +79,123 @@ fn segments(name: &str) -> impl Iterator<Item = Segment<'_>> + Clone {
     })
 }
 
+enum Visit<'a> {
+    Field(&'a Field),
+    /// `more` keeps the dot that separates a structured-vector index from its child.
+    Index {
+        value: u16,
+        more: bool,
+    },
+    Dot,
+}
+
+struct Position<'a> {
+    field: &'a Field,
+    /// The path ends on this value-vector element or structured-vector slot.
+    at_element: bool,
+}
+
 impl Serializer {
+    /// One descent for names, types, and decoders.
+    ///
+    /// A component past the field is an index. A structured vector then takes
+    /// one more component for the child field. A pointer does not. A path that
+    /// ends on a structured-vector slot stops there.
+    #[inline(always)]
+    fn walk<'a>(&'a self, fp: &FieldPath, mut visit: impl FnMut(Visit<'a>)) -> Position<'a> {
+        let mut serializer = self;
+        let mut field = &serializer.fields[fp.path[0] as usize];
+        let mut i = 0usize;
+        loop {
+            visit(Visit::Field(field));
+            let next = i + 1;
+            match &field.model {
+                FieldModel::Value => {
+                    return Position {
+                        field,
+                        at_element: false,
+                    };
+                }
+                FieldModel::Array => {
+                    if next <= fp.last_index() {
+                        visit(Visit::Index {
+                            value: fp.path[next],
+                            more: false,
+                        });
+                    }
+                    return Position {
+                        field,
+                        at_element: false,
+                    };
+                }
+                FieldModel::ValueVector(_) => {
+                    let at_element = next == fp.last_index();
+                    if next <= fp.last_index() {
+                        visit(Visit::Index {
+                            value: fp.path[next],
+                            more: false,
+                        });
+                    }
+                    return Position { field, at_element };
+                }
+                FieldModel::Vector(inner) => {
+                    if next > fp.last_index() {
+                        return Position {
+                            field,
+                            at_element: false,
+                        };
+                    }
+                    let index = fp.path[next];
+                    if next == fp.last_index() {
+                        visit(Visit::Index {
+                            value: index,
+                            more: false,
+                        });
+                        return Position {
+                            field,
+                            at_element: true,
+                        };
+                    }
+                    visit(Visit::Index {
+                        value: index,
+                        more: true,
+                    });
+                    i = next + 1;
+                    serializer = inner;
+                }
+                FieldModel::Pointer(inner) => {
+                    if next > fp.last_index() {
+                        return Position {
+                            field,
+                            at_element: false,
+                        };
+                    }
+                    visit(Visit::Dot);
+                    i = next;
+                    serializer = inner;
+                }
+            }
+            field = &serializer.fields[fp.path[i] as usize];
+        }
+    }
+
     #[inline]
     pub(crate) fn get_name(&self, fp: &FieldPath) -> Rc<str> {
         if let Some(name) = self.name_cache.get().get(fp) {
             return name.clone();
         }
 
-        let mut i = 0;
-        let mut current_serializer = self;
-        let mut current_field = &current_serializer.fields[fp.path[i] as usize];
         let mut name = String::new();
-        loop {
-            current_field.append_name(&mut name);
-            i += 1;
-            match &current_field.model {
-                FieldModel::Array | FieldModel::ValueVector(_) => {
-                    if i > fp.last_index() {
-                        break;
-                    }
-
-                    name += &format!(".{:04}", fp.path[i]);
-
-                    break;
+        self.walk(fp, |visit| match visit {
+            Visit::Field(field) => field.append_name(&mut name),
+            Visit::Index { value, more } => {
+                write!(name, ".{value:04}").unwrap();
+                if more {
+                    name.push('.');
                 }
-                FieldModel::Vector(serializer) => {
-                    if i > fp.last_index() {
-                        break;
-                    }
-
-                    name += &format!(".{:04}.", fp.path[i]);
-
-                    i += 1;
-
-                    current_serializer = serializer;
-                }
-                FieldModel::Pointer(serializer) => {
-                    if i > fp.last_index() {
-                        break;
-                    }
-
-                    name += ".";
-
-                    current_serializer = serializer;
-                }
-                FieldModel::Value => break,
             }
-            current_field = &current_serializer.fields[fp.path[i] as usize];
-        }
+            Visit::Dot => name.push('.'),
+        });
         let name = Rc::<str>::from(name);
         unsafe {
             (*self.name_cache.0.get()).insert(*fp, name.clone());
@@ -135,37 +205,12 @@ impl Serializer {
 
     #[inline]
     pub(crate) fn get_type(&self, fp: &FieldPath) -> &FieldType {
-        let mut i = 0;
-        let mut current_serializer = self;
-        let mut current_field = &current_serializer.fields[fp.path[i] as usize];
-        loop {
-            i += 1;
-            match &current_field.model {
-                FieldModel::Value | FieldModel::Array => return current_field.field_type.as_ref(),
-                FieldModel::ValueVector(_) => {
-                    if i == fp.last_index() {
-                        return current_field.field_type.as_ref().generic.as_ref().unwrap();
-                    }
-                    return current_field.field_type.as_ref();
-                }
-                FieldModel::Vector(serializer) => {
-                    if i >= fp.last_index() {
-                        return current_field.field_type.as_ref();
-                    }
-
-                    i += 1;
-
-                    current_serializer = serializer;
-                }
-                FieldModel::Pointer(serializer) => {
-                    if i > fp.last_index() {
-                        return current_field.field_type.as_ref();
-                    }
-
-                    current_serializer = serializer;
-                }
+        let position = self.walk(fp, |_| {});
+        match &position.field.model {
+            FieldModel::ValueVector(_) if position.at_element => {
+                position.field.field_type.generic.as_ref().unwrap()
             }
-            current_field = &current_serializer.fields[fp.path[i] as usize];
+            _ => position.field.field_type.as_ref(),
         }
     }
 
@@ -173,32 +218,18 @@ impl Serializer {
     /// (a vector length or pointer presence flag).
     #[inline]
     pub(crate) fn get_decoder(&self, fp: &FieldPath) -> (&FieldDecoder, bool) {
-        let mut field = &self.fields[fp.path[0] as usize];
-        let mut i = 0;
-        loop {
-            i += 1;
-            match &field.model {
-                FieldModel::Value | FieldModel::Array => return (&field.decoder, false),
-                FieldModel::ValueVector(decoder) => {
-                    if i == fp.last_index() {
-                        return (decoder, false);
-                    }
-                    return (&field.decoder, true);
-                }
-                FieldModel::Vector(serializer) => {
-                    if i >= fp.last_index() {
-                        return (&field.decoder, i > fp.last_index());
-                    }
-                    i += 1;
-                    field = &serializer.fields[fp.path[i] as usize];
-                }
-                FieldModel::Pointer(serializer) => {
-                    if i > fp.last_index() {
-                        return (&field.decoder, true);
-                    }
-                    field = &serializer.fields[fp.path[i] as usize];
+        let position = self.walk(fp, |_| {});
+        match &position.field.model {
+            FieldModel::Value | FieldModel::Array => (&position.field.decoder, false),
+            FieldModel::ValueVector(decoder) => {
+                if position.at_element {
+                    (decoder, false)
+                } else {
+                    (&position.field.decoder, true)
                 }
             }
+            FieldModel::Vector(_) => (&position.field.decoder, !position.at_element),
+            FieldModel::Pointer(_) => (&position.field.decoder, true),
         }
     }
 
