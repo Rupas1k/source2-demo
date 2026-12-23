@@ -2,13 +2,10 @@
 use crate::entity::field::Selection;
 use crate::entity::field::Serializer;
 use crate::error::ClassError;
-use crate::fields::DeclaredFieldCache;
+use crate::fields::{DeclaredFieldCache, FieldSetCache};
 use crate::HashMap;
-use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::rc::Rc;
-
-type FieldSetCache = RefCell<Vec<(TypeId, Box<dyn Any>)>>;
 
 /// Container for all entity classes in a replay.
 ///
