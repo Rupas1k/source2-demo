@@ -52,22 +52,15 @@ impl Field {
     #[doc(hidden)]
     #[inline]
     pub fn matches_path(&self, class: &Class, path: &FieldPath) -> bool {
-        class.matches_declared(self.parts, path)
+        self.matches_components(class, path.as_slice())
     }
 
     #[doc(hidden)]
     #[inline]
     pub fn matches_components(&self, class: &Class, components: &[u16]) -> bool {
-        if components.is_empty() || components.len() > 7 {
-            return false;
-        }
-        let mut stored = FieldPath::default().path;
-        stored[..components.len()].copy_from_slice(components);
-        let path = FieldPath {
-            path: stored,
-            last: (components.len() - 1) as u8,
-        };
-        self.matches_path(class, &path)
+        class
+            .declared_pattern(self.parts)
+            .is_some_and(|pattern| pattern.matches(components))
     }
 
     #[doc(hidden)]

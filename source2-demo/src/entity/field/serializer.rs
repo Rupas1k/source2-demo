@@ -256,7 +256,20 @@ impl Serializer {
         (next.len() == 0).then_some((fp, slots))
     }
 
-    pub(crate) fn resolve_path<'a>(
+    pub(crate) fn resolve_pattern(
+        &self,
+        parts: &[Segment],
+        allow_subtree: bool,
+    ) -> Option<FieldPattern> {
+        let mut wildcards = WildcardMask::default();
+        let path = self.resolve_path(parts.iter().copied(), allow_subtree, |slot| {
+            wildcards.record(slot);
+            Some(())
+        })?;
+        Some(FieldPattern { path, wildcards })
+    }
+
+    fn resolve_path<'a>(
         &self,
         parts: impl Iterator<Item = Segment<'a>> + Clone,
         allow_subtree: bool,

@@ -1,5 +1,5 @@
 use super::{FieldSet, Segment};
-use crate::entity::field::{FieldPath, WildcardMask};
+use crate::entity::field::FieldPattern;
 use crate::Class;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -30,41 +30,18 @@ impl Class {
         cached(self.field_sets.borrow().as_slice(), id)
     }
 
-    pub(crate) fn matches_declared(
+    pub(super) fn declared_pattern(
         &self,
         parts: &'static [Segment<'static>],
-        path: &FieldPath,
-    ) -> bool {
-        if let Some(pattern) = self
-            .field_patterns
-            .borrow()
-            .iter()
-            .find(|(key, _)| std::ptr::eq(*key, parts))
-            .map(|(_, pattern)| *pattern)
-        {
-            return pattern.matches(path);
+    ) -> Option<FieldPattern> {
+        let patterns = self.field_patterns.borrow();
+        if let Some((_, pattern)) = patterns.iter().find(|(key, _)| std::ptr::eq(*key, parts)) {
+            return *pattern;
         }
-        let mut wildcards = WildcardMask::default();
-        let resolved = self
-            .serializer
-            .resolve_path(parts.iter().copied(), false, |slot| {
-                wildcards.record(slot);
-                Some(())
-            });
-        let pattern = match resolved {
-            Some(path) => DeclaredPattern {
-                found: true,
-                path,
-                wildcards,
-            },
-            None => DeclaredPattern {
-                found: false,
-                path: FieldPath::default(),
-                wildcards: WildcardMask::default(),
-            },
-        };
+        drop(patterns);
+        let pattern = self.serializer.resolve_pattern(parts, false);
         self.field_patterns.borrow_mut().push((parts, pattern));
-        pattern.matches(path)
+        pattern
     }
 }
 
@@ -78,22 +55,6 @@ fn cached<T: 'static>(sets: &[(TypeId, Box<dyn Any>)], id: TypeId) -> Option<Rc<
     })
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct DeclaredPattern {
-    found: bool,
-    path: FieldPath,
-    wildcards: WildcardMask,
-}
-
-impl DeclaredPattern {
-    fn matches(self, path: &FieldPath) -> bool {
-        self.found
-            && self.path.last == path.last
-            && (0..=self.path.last).all(|slot| {
-                let index = usize::from(slot);
-                self.wildcards.contains(slot) || self.path.path[index] == path.path[index]
-            })
-    }
-}
-
-pub(crate) type DeclaredFieldCache = RefCell<Vec<(&'static [Segment<'static>], DeclaredPattern)>>;
+// A cached None records a declaration missing from this class.
+pub(crate) type DeclaredFieldCache =
+    RefCell<Vec<(&'static [Segment<'static>], Option<FieldPattern>)>>;

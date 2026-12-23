@@ -16,7 +16,7 @@ pub(crate) use decoder::*;
 pub(crate) use encoder::*;
 pub(crate) use model::*;
 pub use path::FieldPath;
-pub(crate) use path::WildcardMask;
+pub(crate) use path::{FieldPattern, WildcardMask};
 pub(crate) use properties::*;
 pub(crate) use r#type::*;
 pub(crate) use serializer::*;

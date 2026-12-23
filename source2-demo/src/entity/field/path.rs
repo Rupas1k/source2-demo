@@ -84,3 +84,23 @@ impl WildcardMask {
         Self(self.0 >> 1)
     }
 }
+
+/// A resolved declaration with one wildcard bit per numeric component.
+#[derive(Clone, Copy)]
+pub(crate) struct FieldPattern {
+    pub(crate) path: FieldPath,
+    pub(crate) wildcards: WildcardMask,
+}
+
+impl FieldPattern {
+    #[inline]
+    pub(crate) fn matches(self, components: &[u16]) -> bool {
+        let expected = self.path.as_slice();
+        expected.len() == components.len()
+            && expected
+                .iter()
+                .zip(components)
+                .enumerate()
+                .all(|(slot, (a, b))| self.wildcards.contains(slot as u8) || a == b)
+    }
+}

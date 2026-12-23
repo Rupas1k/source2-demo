@@ -121,22 +121,10 @@ impl Class {
                     continue;
                 }
                 for parts in paths {
-                    let mut wildcards = WildcardMask::default();
-                    let Some(path) =
-                        self.serializer
-                            .resolve_path(parts.iter().copied(), true, |slot| {
-                                wildcards.record(slot);
-                                Some(())
-                            })
-                    else {
-                        continue;
-                    };
-                    mask.insert(
-                        count,
-                        path.path[0],
-                        &path.as_slice()[1..],
-                        wildcards.without_root(),
-                    );
+                    if let Some(pattern) = self.serializer.resolve_pattern(parts, true) {
+                        let path = pattern.path.as_slice();
+                        mask.insert(count, path[0], &path[1..], pattern.wildcards.without_root());
+                    }
                 }
             }
             if let Some(keep) = filter.roots {
