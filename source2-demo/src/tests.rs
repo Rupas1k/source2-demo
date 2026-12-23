@@ -2889,12 +2889,12 @@ mod field_names {
             roots: None,
             sets: &[(|_| true, Players::COMPILED)],
         }]);
-        let readers = Players::new(&class);
         let entity = crate::Entity::new(0, 1, class.into(), Default::default());
-        assert_eq!(readers.health(&entity, 0), None);
-        assert_eq!(readers.slot(&entity, 0), None);
-        assert_eq!(readers.special(&entity, 0), None);
-        assert_eq!(readers.missing(&entity), None);
+        let readers = Players::get(&entity);
+        assert_eq!(readers.health(0), None);
+        assert_eq!(readers.slot(0), None);
+        assert_eq!(readers.special(0), None);
+        assert_eq!(readers.missing(), None);
         let players = |path: &[u16]| {
             let mut fp = crate::entity::field::FieldPath::default();
             fp.path[0] = 0;
@@ -2960,9 +2960,9 @@ mod field_names {
         assert!(!fixed.retains(&other));
         assert!(all.retains(&other));
         let entity = Entity::new(0, 1, class.clone(), Default::default());
-        assert_eq!(Fixed::new(&class).row(&entity), None);
-        assert_eq!(Fixed::new(&class).health(&entity, 3), None);
-        assert_eq!(All::new(&class).row(&entity, 1), None);
+        assert_eq!(Fixed::get(&entity).row(), None);
+        assert_eq!(Fixed::get(&entity).health(3), None);
+        assert_eq!(All::get(&entity).row(1), None);
     }
 
     #[cfg(feature = "entity-field-selection")]
@@ -2993,17 +2993,16 @@ mod field_names {
             FieldValue::Unsigned32(7),
             class.serializer.get_decoder(&item).1,
         );
-        let slots = Slots::new(&class);
         for length in [0, 2] {
             let mut entity = Entity::new(0, 1, class.clone(), baseline.clone());
-            assert_eq!(slots.item(&entity), Some(7));
+            assert_eq!(Slots::get(&entity).item(), Some(7));
             for n in [length, 5] {
                 entity.state.set(
                     &len,
                     FieldValue::Unsigned32(n),
                     class.serializer.get_decoder(&len).1,
                 );
-                assert_eq!(slots.item(&entity), None);
+                assert_eq!(Slots::get(&entity).item(), None);
             }
         }
     }
@@ -3041,7 +3040,6 @@ mod field_names {
         }
         class.selected = Some(class.selection_mask(&[position()]));
         let class = Rc::new(class);
-        let fields = Position::new(&class);
         let mut decoder = FieldReader::default();
         for bits in [None, Some(36)] {
             // PushOneLeftDeltaOneRightZero, two PlusOne codes, Finish, three varints.
@@ -3060,7 +3058,7 @@ mod field_names {
                 .get_value(&class.serializer.get_path("body.z").unwrap())
                 .is_none());
             let entity = Entity::new(0, 1, class.clone(), state);
-            assert_eq!(fields.y(&entity), Some(2));
+            assert_eq!(Position::get(&entity).y(), Some(2));
         }
     }
 
@@ -3102,28 +3100,30 @@ mod field_names {
         ));
         let schema = Rc::new(schema);
         let class = Rc::new(Class::new(1, "CDOTA_PlayerResource".into(), schema.clone()));
-        let readers = Players::new(&class);
         let mut entity = Entity::new(1, 1, class, Default::default());
         let path = schema.get_path("m_vecPlayerTeamData.0003.m_vecPlayerEventData.0001.m_vecPeriodicResources.0002.m_unPeriodicResourceID").unwrap();
         assert_eq!(path.as_slice(), &[0, 3, 0, 1, 0, 2, 0]);
         entity.state.set(&path, FieldValue::Unsigned32(15), false);
-        assert_eq!(readers.resource(&entity, 3, 1, 2), Some(15));
-        assert_eq!(readers.fixed(&entity, 3, 2), Some(15));
-        assert_eq!(readers.resource(&entity, 3, 2, 1), None);
-        assert_eq!(readers.resource(&entity, 3, 65537, 2), None);
+        let readers = Players::get(&entity);
+        assert_eq!(readers.resource(3, 1, 2), Some(15));
+        assert_eq!(readers.fixed(3, 2), Some(15));
+        assert_eq!(readers.resource(3, 2, 1), None);
+        assert_eq!(readers.resource(3, 65537, 2), None);
+        drop(readers);
         let suggestion = schema
             .get_path("m_vecPlayerTeamData.0003.m_nSuggestedHeroes.0002")
             .unwrap();
         entity
             .state
             .set(&suggestion, FieldValue::Unsigned32(42), false);
-        assert_eq!(readers.suggested(&entity, 3, 2), Some(42));
+        assert_eq!(Players::get(&entity).suggested(3, 2), Some(42));
         let events = schema
             .get_path("m_vecPlayerTeamData.0003.m_vecPlayerEventData")
             .unwrap();
         entity.state.set(&events, FieldValue::Unsigned32(1), true);
-        assert_eq!(readers.resource(&entity, 3, 1, 2), None);
-        assert_eq!(readers.suggested(&entity, 3, 2), Some(42));
+        let readers = Players::get(&entity);
+        assert_eq!(readers.resource(3, 1, 2), None);
+        assert_eq!(readers.suggested(3, 2), Some(42));
     }
 
     #[test]
@@ -3160,7 +3160,6 @@ mod field_names {
         }
         let schema = schema();
         let class = Rc::new(Class::new(1, "Team".into(), schema.clone()));
-        let readers = Readers::new(&class);
         let mut entity = Entity::new(1, 1, class, Default::default());
         for (name, value) in [("items.0001", 6), ("players.0002.hp", 42)] {
             entity.state.set(
@@ -3169,10 +3168,11 @@ mod field_names {
                 false,
             );
         }
-        assert_eq!(readers.first(&entity), Some(6));
-        assert_eq!(readers.hp(&entity, 2), Some(42));
-        assert_eq!(readers.hp(&entity, 1), None);
-        assert_eq!(readers.missing(&entity), None);
+        let readers = Readers::get(&entity);
+        assert_eq!(readers.first(), Some(6));
+        assert_eq!(readers.hp(2), Some(42));
+        assert_eq!(readers.hp(1), None);
+        assert_eq!(readers.missing(), None);
     }
 
     #[test]
@@ -3188,7 +3188,6 @@ mod field_names {
                 invalid[slot]: u32 = "items.*.hp",
             }
         }
-        let readers = Readers::new(&class);
         let mut entity = Entity::new(1, 1, class, Default::default());
         for (name, value) in [
             ("players.0000.hp", 90),
@@ -3200,14 +3199,17 @@ mod field_names {
                 .state
                 .set(&path, FieldValue::Unsigned32(value), false);
         }
-        assert_eq!(readers.item(&entity, 2), Some(7));
-        assert_eq!(readers.invalid(&entity, 2), None);
-        assert_eq!(readers.hp(&entity, 1), Some(42));
-        assert_eq!(readers.hp(&entity, 65536), None);
+        let readers = Readers::get(&entity);
+        assert_eq!(readers.item(2), Some(7));
+        assert_eq!(readers.invalid(2), None);
+        assert_eq!(readers.hp(1), Some(42));
+        assert_eq!(readers.hp(65536), None);
+        drop(readers);
         let length = serializer.get_path("players").unwrap();
         entity.state.set(&length, FieldValue::Unsigned32(1), true);
-        assert_eq!(readers.hp(&entity, 1), None);
-        assert_eq!(readers.hp(&entity, 0), Some(90));
+        let readers = Readers::get(&entity);
+        assert_eq!(readers.hp(1), None);
+        assert_eq!(readers.hp(0), Some(90));
     }
 
     #[test]
@@ -3225,10 +3227,26 @@ mod field_names {
         let first_paths = class.cached_field_set::<Stats>();
         let second_paths = class.cached_field_set::<Stats>();
         assert!(Rc::ptr_eq(&first_paths, &second_paths));
+        let copied = (*class).clone();
+        assert!(!Rc::ptr_eq(
+            &first_paths,
+            &copied.cached_field_set::<Stats>()
+        ));
+        assert!(Rc::ptr_eq(
+            &first_paths,
+            &class.cached_field_set::<Stats>()
+        ));
         let reused = Class::new(1, "Team".into(), serializer.clone());
         assert!(!Rc::ptr_eq(
             &first_paths,
             &reused.cached_field_set::<Stats>()
+        ));
+        crate::fields! { Marks { item: u32 = "items.0001" } }
+        let marks = class.cached_field_set::<Marks>();
+        assert!(Rc::ptr_eq(&marks, &class.cached_field_set::<Marks>()));
+        assert!(Rc::ptr_eq(
+            &first_paths,
+            &class.cached_field_set::<Stats>()
         ));
         let other_class = Class::new(20, "Other".into(), serializer.clone());
         let other_paths = other_class.cached_field_set::<Stats>();
@@ -3317,23 +3335,23 @@ mod field_names {
                 wrong_type: String = "players.0001.hp",
             }
         }
-        let readers = Readers::new(&class);
         let path = serializer.get_path("players.0001.hp").unwrap();
         let mut entity = Entity::new(1, 1, class.clone(), Default::default());
-        assert_eq!(readers.hp(&entity), None);
+        assert_eq!(Readers::get(&entity).hp(), None);
         for value in [100, 42] {
             entity
                 .state
                 .set(&path, FieldValue::Unsigned32(value), false);
-            assert_eq!(readers.hp(&entity), Some(value));
-            assert_eq!(readers.wrong_type(&entity), None);
+            assert_eq!(Readers::get(&entity).hp(), Some(value));
+            assert_eq!(Readers::get(&entity).wrong_type(), None);
         }
+        let held = Rc::clone(&Readers::get(&entity).fields);
         let other = Entity::new(2, 1, class, entity.state.clone());
-        assert_eq!(readers.hp(&other), Some(42));
+        assert_eq!(Readers::get(&other).hp(), Some(42));
         entity.class = Rc::new(Class::new(2, "Other".into(), serializer));
-        assert_eq!(readers.hp(&entity), None);
+        assert_eq!(held.hp(&entity), None);
         entity.class = Rc::new(Class::new(1, "Team".into(), schema()));
-        assert_eq!(readers.hp(&entity), None);
+        assert_eq!(held.hp(&entity), None);
     }
 
     #[test]
@@ -3352,14 +3370,14 @@ mod field_names {
         schema.fields.push(value);
         let path = schema.get_path("body.node.位置").unwrap();
         let class = crate::Class::new(1, "Test".into(), schema.into());
-        let fields = Readers::new(&class);
         let mut entity = crate::Entity::new(1, 1, class.into(), Default::default());
         entity
             .state
             .set(&path, crate::FieldValue::Unsigned32(42), false);
-        assert_eq!(fields.qualified(&entity), Some(42));
-        assert_eq!(fields.short(&entity), Some(42));
-        assert_eq!(fields.missing(&entity), None);
+        let fields = Readers::get(&entity);
+        assert_eq!(fields.qualified(), Some(42));
+        assert_eq!(fields.short(), Some(42));
+        assert_eq!(fields.missing(), None);
     }
 
     #[test]
@@ -4273,10 +4291,10 @@ fn field_sets_accept_qualified_types_and_class_predicates() {
     impl Selected {}
 
     let class = crate::Class::new(1, "TeamBlue".into(), Default::default());
-    let fields = sets::Players::new(&class);
     let entity = crate::Entity::new(1, 1, class.into(), Default::default());
-    assert_eq!(fields.hp(&entity, 0), None);
-    assert_eq!(fields.pos(&entity), None);
+    let fields = sets::Players::get(&entity);
+    assert_eq!(fields.hp(0), None);
+    assert_eq!(fields.pos(), None);
 
     let [(matches, paths)] = Selected.tracked_field_sets() else {
         panic!()
@@ -4330,9 +4348,9 @@ fn observers_share_selected_fields_unless_one_needs_full_state() {
     let classes = &parser.context.classes.classes_vec;
     let class = &classes[0];
     let entity = crate::Entity::new(1, 1, class.clone(), Default::default());
-    assert_eq!(FirstFields::new(class).first(&entity), None);
-    assert_eq!(LastFields::new(class).last(&entity), None);
-    assert_eq!(TargetFields::new(class).target(&entity), None);
+    assert_eq!(FirstFields::get(&entity).first(), None);
+    assert_eq!(LastFields::get(&entity).last(), None);
+    assert_eq!(TargetFields::get(&entity).target(), None);
     assert_eq!(selected_roots(class), [true, false, true]);
     assert_eq!(selected_roots(&classes[1]), [true; 3]);
 

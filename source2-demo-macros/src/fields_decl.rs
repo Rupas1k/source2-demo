@@ -112,7 +112,7 @@ pub fn expand(input: TokenStream) -> TokenStream {
             #key: paths.next().and_then(|parts| ::source2_demo::__paths::ResolvedField::resolve(class, parts))
         }
     });
-    let direct = fields.iter().map(|field| direct_method(field, &vis));
+    let direct = fields.iter().map(direct_method);
     let bound = fields.iter().map(|field| bound_method(field, &vis));
     let view_doc = format!("Entity-bound reader for [`{name}`].");
 
@@ -139,11 +139,6 @@ pub fn expand(input: TokenStream) -> TokenStream {
         }
 
         impl #name {
-            /// Resolve the declared fields for this class and replay.
-            #vis fn new(class: &::source2_demo::Class) -> Self {
-                <Self as ::source2_demo::__paths::FieldSet>::new(class)
-            }
-
             /// Paths for this entity's class, resolved once and bound to `entity`.
             #[inline]
             #vis fn get(entity: &::source2_demo::Entity) -> #view<'_> {
@@ -162,7 +157,7 @@ pub fn expand(input: TokenStream) -> TokenStream {
     }
 }
 
-fn direct_method(field: &FieldDecl, vis: &Visibility) -> TokenStream {
+fn direct_method(field: &FieldDecl) -> TokenStream {
     let FieldDecl {
         attrs,
         name,
@@ -176,7 +171,7 @@ fn direct_method(field: &FieldDecl, vis: &Visibility) -> TokenStream {
         #(#attrs)*
         #[doc = concat!("Read `", #path, "` from the current entity state.")]
         #[inline]
-        #vis fn #name(&self, entity: &::source2_demo::Entity, #(#args),*) -> ::core::option::Option<#ty> {
+        fn #name(&self, entity: &::source2_demo::Entity, #(#args),*) -> ::core::option::Option<#ty> {
             self.#name.as_ref()?.read(entity, [#(#read_args),*])
         }
     }

@@ -7,7 +7,7 @@ use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-type FieldSetCache = Rc<RefCell<Vec<(TypeId, Box<dyn Any>)>>>;
+type FieldSetCache = RefCell<Vec<(TypeId, Box<dyn Any>)>>;
 
 /// Container for all entity classes in a replay.
 ///
@@ -183,15 +183,30 @@ impl Classes {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Class {
     pub(crate) id: i32,
     pub(crate) name: Box<str>,
     pub(crate) serializer: Rc<Serializer>,
-    /// Resolved `fields!` sets, shared by every entity of this class.
+    /// Resolved `fields!` sets. Entities share them by holding the same `Rc<Class>`.
     pub(crate) field_sets: FieldSetCache,
     #[cfg(feature = "entity-field-selection")]
     pub(crate) selected: Option<Selection>,
+}
+
+impl Clone for Class {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            name: self.name.clone(),
+            serializer: Rc::clone(&self.serializer),
+            // A by-value copy is a different class value. Copying the cache
+            // would fork it, and the parser shares classes through `Rc<Class>`.
+            field_sets: RefCell::default(),
+            #[cfg(feature = "entity-field-selection")]
+            selected: self.selected.clone(),
+        }
+    }
 }
 
 impl Class {
@@ -200,7 +215,7 @@ impl Class {
             id,
             name,
             serializer,
-            field_sets: Rc::default(),
+            field_sets: RefCell::default(),
             #[cfg(feature = "entity-field-selection")]
             selected: None,
         }

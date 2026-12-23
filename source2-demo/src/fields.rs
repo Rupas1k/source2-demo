@@ -2,7 +2,7 @@
 
 use crate::entity::field::{FieldPath, Serializer};
 use crate::{Class, Entity, FieldValue};
-use std::any::TypeId;
+use std::any::{Any, TypeId};
 use std::rc::{Rc, Weak};
 
 #[doc(hidden)]
@@ -141,24 +141,32 @@ impl Class {
     #[inline]
     pub fn cached_field_set<T: FieldSet + 'static>(&self) -> Rc<T> {
         let id = TypeId::of::<T>();
-        if let Some((_, value)) = self
-            .field_sets
-            .borrow()
-            .iter()
-            .find(|(key, _)| *key == id)
-        {
-            return value
-                .downcast_ref::<Rc<T>>()
-                .expect("field set cache type")
-                .clone();
+        if let Some(fields) = self.field_set(id) {
+            return fields;
         }
-
+        // `T::new` may resolve other sets. Release the cache before calling it.
         let created = Rc::new(T::new(self));
-        self.field_sets
-            .borrow_mut()
-            .push((id, Box::new(Rc::clone(&created))));
+        let mut sets = self.field_sets.borrow_mut();
+        if let Some(fields) = cached::<T>(&sets, id) {
+            return fields;
+        }
+        sets.push((id, Box::new(Rc::clone(&created))));
         created
     }
+
+    fn field_set<T: FieldSet + 'static>(&self, id: TypeId) -> Option<Rc<T>> {
+        cached(self.field_sets.borrow().as_slice(), id)
+    }
+}
+
+fn cached<T: 'static>(sets: &[(TypeId, Box<dyn Any>)], id: TypeId) -> Option<Rc<T>> {
+    sets.iter().find_map(|(stored, value)| {
+        if *stored == id {
+            value.downcast_ref::<Rc<T>>().map(Rc::clone)
+        } else {
+            None
+        }
+    })
 }
 
 #[doc(hidden)]
@@ -193,7 +201,7 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// `HeroFields::get(entity)` resolves each path once per class and returns a reader bound
 /// to that entity. The cache lives on the class and is dropped with the replay. Index
 /// arguments follow the wildcard order. The entity itself is not passed again.
-/// The generated type, constructor and accessors share the declared visibility.
+/// The generated type and its bound accessors share the declared visibility.
 /// Accessors read current values. Missing properties, untracked
 /// values, mismatched classes or replay schemas, absent indices and failed
 /// conversions return `None`. For a name supplied at runtime, use
