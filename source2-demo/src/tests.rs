@@ -3766,6 +3766,76 @@ mod field_capture {
         assert_eq!(matching.borrow().0, 1);
         assert_eq!(selected.borrow().0, 0);
     }
+
+    #[test]
+    fn descriptors_capture_the_field_a_reader_resolves() {
+        crate::fields! {
+            Mark { value: bool = "x" }
+        }
+        struct Seen(usize);
+        #[observer]
+        impl Seen {
+            #[on_field_update(field = Mark::value)]
+            fn changed(&mut self, update: &EntityFieldUpdate) -> ObserverResult {
+                assert_eq!(update.name, "node.x");
+                assert_eq!(update.after, FieldValue::Boolean(true));
+                self.0 += 1;
+                Ok(())
+            }
+        }
+        struct Mixed(Vec<String>);
+        #[observer]
+        impl Mixed {
+            #[on_field_update(field = any(Mark::value, ends_with("mana")))]
+            fn changed(&mut self, update: &EntityFieldUpdate) -> ObserverResult {
+                self.0.push(update.name.clone());
+                Ok(())
+            }
+        }
+
+        let mut replay = Vec::new();
+        let mut parser = test_parser(&mut replay);
+        let mut serializer = Serializer::default();
+        serializer.fields.push(std::rc::Rc::new(Field {
+            var_name: "x".into(),
+            send_node: Some("node".into()),
+            field_type: std::rc::Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+        serializer.fields.push(std::rc::Rc::new(Field {
+            var_name: "mana".into(),
+            send_node: None,
+            field_type: std::rc::Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+        let class = std::rc::Rc::new(Class::new(0, "CTest".into(), serializer.into()));
+        parser.context.entities.entities_vec[0].class = class.clone();
+
+        let seen = parser.add_observer(Seen(0));
+        assert!(seen.field_capture_filter().is_none());
+        let paths = seen.field_path_filter().unwrap();
+        let value = class.serializer.get_path("x").unwrap();
+        let mana = class.serializer.get_path("mana").unwrap();
+        assert!(paths(&class, &value));
+        assert!(!paths(&class, &mana));
+        parser
+            .read_entity_fields(
+                &mut SliceReader::new(&[0b1010]),
+                0,
+                None,
+                crate::EntityEvents::Updated,
+            )
+            .unwrap();
+        assert_eq!(seen.borrow().0, 1);
+
+        let mixed = parser.add_observer(Mixed(Vec::new()));
+        assert!(mixed.field_capture_filter().is_none());
+        let paths = mixed.field_path_filter().unwrap();
+        assert!(paths(&class, &value));
+        assert!(paths(&class, &mana));
+    }
 }
 
 mod field_rewrite {
@@ -4197,6 +4267,68 @@ mod field_rewrite {
         assert_eq!(
             writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
             [0, EDITED]
+        );
+    }
+
+    #[test]
+    fn declared_fields_rewrite_the_resolved_path() {
+        crate::fields! {
+            Targets { target: bool = "target" }
+        }
+        struct Flip;
+        #[rewriter]
+        impl Flip {
+            #[rewrite_field(field = Targets::target)]
+            fn flip(&mut self, value: bool) -> bool {
+                !value
+            }
+        }
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        let flip = writer.add_rewriter(Flip);
+        assert!(!flip.field_rewrite_uses_name());
+        assert!(flip.field_rewrite_filter()("CTest", None));
+        assert!(!flip.field_rewrite_filter()("CTest", Some("target")));
+        assert_eq!(
+            writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
+            [0, EDITED]
+        );
+
+        crate::fields! {
+            Mark { value: bool = "x" }
+        }
+        struct SendNode;
+        #[rewriter]
+        impl SendNode {
+            #[rewrite_field(field = Mark::value)]
+            fn flip(&mut self, value: bool) -> bool {
+                !value
+            }
+        }
+        let mut serializer = Serializer::default();
+        serializer.fields.push(Rc::new(Field {
+            var_name: "x".into(),
+            send_node: Some(Rc::from("node")),
+            field_type: Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+        let class = Rc::new(Class::new(3, "CMarked".into(), serializer.into()));
+        let entity = Entity::new(0, 1, class.clone(), Default::default());
+        let path = class.serializer.get_path("x").unwrap();
+        assert_eq!(class.serializer.get_name(&path).as_ref(), "node.x");
+        let mut send = SendNode;
+        assert_eq!(
+            DemoRewriter::replace_entity_field_by_path(
+                &mut send,
+                &Context::default(),
+                EntityEvents::Updated,
+                &entity,
+                "node.x",
+                &path,
+                &FieldValue::Boolean(false),
+            ),
+            Some(FieldValue::Boolean(true))
         );
     }
 
@@ -4672,6 +4804,97 @@ fn unrestricted_callbacks_require_full_state_and_updates_alone_never_limit_state
 
     assert!(All.field_tracking_filter().is_none());
     assert!(UpdatesOnly.field_tracking_filter().is_none());
+}
+
+#[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
+#[test]
+fn declared_field_updates_select_only_that_path() {
+    use crate::prelude::*;
+
+    struct Precise(Vec<String>);
+    #[observer]
+    #[track_fields(FirstFields)]
+    impl Precise {
+        #[on_field_update(class = "CTest", field = TargetFields::target)]
+        fn changed(&mut self, update: &EntityFieldUpdate) -> ObserverResult {
+            self.0.push(update.name.clone());
+            Ok(())
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.add_observer(Precise(Vec::new()));
+    assert!(observer.borrow().field_tracking_filter().is_none());
+    load_selection_classes(&mut parser);
+    let classes = &parser.context.classes.classes_vec;
+    assert_eq!(selected_roots(&classes[0]), [true, true, false]);
+    assert_eq!(selected_roots(&classes[1]), [true, false, false]);
+    parser.context.entities.entities_vec[0].class = classes[0].clone();
+    let mut reader = SliceReader::new(&[0b1010_0000, 0b0101_0110]);
+    reader.skip_bits(2);
+    parser
+        .read_entity_fields(&mut reader, 0, Some(8), crate::EntityEvents::Updated)
+        .unwrap();
+    assert_eq!(observer.borrow().0, ["target"]);
+}
+
+#[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
+#[test]
+fn descriptor_conjunctions_select_only_those_paths() {
+    use crate::prelude::*;
+
+    struct Both;
+    #[observer]
+    #[track_fields(FirstFields)]
+    impl Both {
+        #[on_field_update(class = "CTest", field = all(TargetFields::target, LastFields::last))]
+        fn changed(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+            Ok(())
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.add_observer(Both);
+    assert!(observer.borrow().field_tracking_filter().is_none());
+    load_selection_classes(&mut parser);
+    let classes = &parser.context.classes.classes_vec;
+    assert_eq!(selected_roots(&classes[0]), [true, true, true]);
+    assert_eq!(selected_roots(&classes[1]), [true, false, false]);
+}
+
+#[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
+#[test]
+fn negated_descriptors_keep_every_other_root() {
+    use crate::prelude::*;
+
+    struct Excluded(Vec<String>);
+    #[observer]
+    #[track_fields(FirstFields)]
+    impl Excluded {
+        #[on_field_update(field = not(TargetFields::target))]
+        fn changed(&mut self, update: &EntityFieldUpdate) -> ObserverResult {
+            self.0.push(update.name.clone());
+            Ok(())
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.add_observer(Excluded(Vec::new()));
+    assert!(observer.borrow().field_tracking_filter().is_some());
+    load_selection_classes(&mut parser);
+    let classes = &parser.context.classes.classes_vec;
+    assert_eq!(selected_roots(&classes[0]), [true, false, true]);
+    assert_eq!(selected_roots(&classes[1]), [true, false, true]);
+    parser.context.entities.entities_vec[0].class = classes[0].clone();
+    let mut reader = SliceReader::new(&[0b1010_0000, 0b0101_0110]);
+    reader.skip_bits(2);
+    parser
+        .read_entity_fields(&mut reader, 0, Some(8), crate::EntityEvents::Updated)
+        .unwrap();
+    assert_eq!(observer.borrow().0, ["first", "last"]);
 }
 
 #[test]

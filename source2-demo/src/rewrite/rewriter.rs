@@ -1,4 +1,4 @@
-use crate::entity::field::FieldValue;
+use crate::entity::field::{FieldPath, FieldValue};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
 use crate::parser::Context;
@@ -6,6 +6,7 @@ use crate::proto::{
     CDemoStringTables, CSvcMsgCreateStringTable, CSvcMsgUpdateStringTable, EDemoCommands, Message,
 };
 use crate::string_table::StringTableEntryUpdate;
+use crate::Class;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -167,6 +168,21 @@ pub trait DemoRewriter {
         |_, _| true
     }
 
+    /// Accept a field by its numeric path. `None` leaves matching to
+    /// [`Self::field_rewrite_filter`].
+    #[doc(hidden)]
+    fn field_path_filter(&self) -> Option<fn(&Class, &FieldPath) -> bool> {
+        None
+    }
+
+    /// When false, a rejected path does not resolve the field name.
+    /// The string filter is still called with a missing field to decide
+    /// whether the rewriter applies to a class.
+    #[doc(hidden)]
+    fn field_rewrite_uses_name(&self) -> bool {
+        true
+    }
+
     /// Returns a replacement value for a decoded entity field.
     ///
     /// Requires [`RewriteInterests::ENTITY_FIELDS`] to be set. The first
@@ -180,6 +196,19 @@ pub trait DemoRewriter {
         value: &FieldValue,
     ) -> Option<FieldValue> {
         None
+    }
+
+    #[doc(hidden)]
+    fn replace_entity_field_by_path(
+        &mut self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+        field_name: &str,
+        _path: &FieldPath,
+        value: &FieldValue,
+    ) -> Option<FieldValue> {
+        self.replace_entity_field(ctx, event, entity, field_name, value)
     }
 
     /// Decides whether an entity should enter the decoded field rewrite path.
@@ -293,6 +322,14 @@ where
         self.borrow().field_rewrite_filter()
     }
 
+    fn field_path_filter(&self) -> Option<fn(&Class, &FieldPath) -> bool> {
+        self.borrow().field_path_filter()
+    }
+
+    fn field_rewrite_uses_name(&self) -> bool {
+        self.borrow().field_rewrite_uses_name()
+    }
+
     fn replace_entity_field(
         &mut self,
         ctx: &Context,
@@ -303,6 +340,19 @@ where
     ) -> Option<FieldValue> {
         self.borrow_mut()
             .replace_entity_field(ctx, event, entity, field_name, value)
+    }
+
+    fn replace_entity_field_by_path(
+        &mut self,
+        ctx: &Context,
+        event: EntityEvents,
+        entity: &Entity,
+        field_name: &str,
+        path: &FieldPath,
+        value: &FieldValue,
+    ) -> Option<FieldValue> {
+        self.borrow_mut()
+            .replace_entity_field_by_path(ctx, event, entity, field_name, path, value)
     }
 
     fn should_rewrite_entity(

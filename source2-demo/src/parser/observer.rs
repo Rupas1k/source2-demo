@@ -2,6 +2,8 @@
 use crate::metadata::EntityFieldUpdate;
 use crate::parser::Context;
 use crate::proto::*;
+#[cfg(feature = "entity-field-updates")]
+use crate::Class;
 use crate::{Entity, EntityEvents, GameEvent, StringTable};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -420,6 +422,15 @@ pub trait Observer {
         None
     }
 
+    /// Accept a write by its numeric path. `None` leaves matching to
+    /// [`Self::field_capture_filter`]. A path-only observer skips name lookup
+    /// for writes this returns false.
+    #[doc(hidden)]
+    #[cfg(feature = "entity-field-updates")]
+    fn field_path_filter(&self) -> Option<fn(&Class, &crate::__paths::FieldPath) -> bool> {
+        None
+    }
+
     /// Receives explicit field writes after the decoder applies them.
     #[cfg(feature = "entity-field-updates")]
     fn on_entity_field_updates(
@@ -691,6 +702,11 @@ where
     #[cfg(feature = "entity-field-updates")]
     fn field_capture_filter(&self) -> Option<fn(&str, &str) -> bool> {
         self.borrow().field_capture_filter()
+    }
+
+    #[cfg(feature = "entity-field-updates")]
+    fn field_path_filter(&self) -> Option<fn(&Class, &crate::__paths::FieldPath) -> bool> {
+        self.borrow().field_path_filter()
     }
 
     #[cfg(feature = "entity-field-updates")]

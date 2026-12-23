@@ -34,11 +34,19 @@ impl ClassFilterCache {
     fn matching_name(&mut self, filters: &[FieldRewriteFilter], fp: &FieldPath) -> Option<Rc<str>> {
         let class = &self.class;
         let resolve = || {
-            let name = class.serializer.get_name(fp);
-            filters
+            let path_hit = filters
                 .iter()
-                .any(|filter| (filter.matches)(class.name(), Some(&name)))
-                .then_some(name)
+                .any(|filter| filter.paths.is_some_and(|matches| matches(class, fp)));
+            let uses_name = filters.iter().any(|filter| filter.uses_name);
+            if !path_hit && !uses_name {
+                return None;
+            }
+            let name = class.serializer.get_name(fp);
+            (path_hit
+                || filters
+                    .iter()
+                    .any(|filter| filter.uses_name && (filter.matches)(class.name(), Some(&name))))
+            .then_some(name)
         };
         if fp.last == 0 {
             self.roots[fp.path[0] as usize]
@@ -318,7 +326,9 @@ where
                 let value = decoder.decode(reader);
                 let value_end = bit_position(reader);
 
-                if let Some(next_value) = self.replace_entity_field(event, entity, &name, &value) {
+                if let Some(next_value) =
+                    self.replace_entity_field(event, entity, &name, &fp, &value)
+                {
                     entity.state.set(&fp, next_value.clone(), container);
                     self.entity_rewrite.replacements.push(FieldReplacement {
                         length_index: self.entity_rewrite.length_index,
@@ -340,7 +350,8 @@ where
             let Some(value) = entity.state.get_value(&field.fp) else {
                 continue;
             };
-            let replacement = self.replace_entity_field(event, entity, &field.name, value);
+            let replacement =
+                self.replace_entity_field(event, entity, &field.name, &field.fp, value);
 
             if let Some(next_value) = replacement {
                 entity

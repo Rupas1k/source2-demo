@@ -30,7 +30,8 @@ use std::collections::VecDeque;
 #[cfg(feature = "entity-field-updates")]
 pub(crate) struct FieldUpdateRecipient {
     observer: usize,
-    filter: Option<fn(&str, &str) -> bool>,
+    names: Option<fn(&str, &str) -> bool>,
+    paths: Option<fn(&crate::Class, &crate::entity::field::FieldPath) -> bool>,
 }
 
 #[cfg(feature = "entity-field-selection")]

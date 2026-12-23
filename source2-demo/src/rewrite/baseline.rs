@@ -94,6 +94,7 @@ where
                 EntityEvents::Created,
                 &entity,
                 &field.name,
+                &field.fp,
                 entity
                     .state
                     .get_value(&field.fp)

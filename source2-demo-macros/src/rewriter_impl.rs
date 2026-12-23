@@ -285,6 +285,25 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 field_name: &str,
                 value: &::source2_demo::FieldValue,
             ) -> Option<::source2_demo::FieldValue> {
+                self.replace_entity_field_by_path(
+                    ctx,
+                    event,
+                    entity,
+                    field_name,
+                    &::source2_demo::__paths::FieldPath::default(),
+                    value,
+                )
+            }
+
+            fn replace_entity_field_by_path(
+                &mut self,
+                ctx: &::source2_demo::Context,
+                event: ::source2_demo::EntityEvents,
+                entity: &::source2_demo::Entity,
+                field_name: &str,
+                _field_path: &::source2_demo::__paths::FieldPath,
+                value: &::source2_demo::FieldValue,
+            ) -> Option<::source2_demo::FieldValue> {
                 #replace_entity_field_body
                 None
             }
@@ -323,7 +342,7 @@ fn rewrite_field_body(attr: &syn::Attribute, method: &syn::ImplItemFn, filters: 
         ensure_rewrite_field_raw_value(method)?;
     }
     let class_predicate = filter.matches_entity();
-    let field_predicate = filter.matches_field();
+    let field_predicate = filter.matches_rewrite_field();
     filters.push(filter);
     let value_predicate = rewrite_field_value_predicate(method)?;
     let args = rewrite_field_method_args(method)?;

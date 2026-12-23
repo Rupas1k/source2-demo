@@ -1,6 +1,6 @@
 //! Attribute syntax: which keys are present, and that each key appears once.
 
-use super::predicate::{class_predicates, may_match_descendant, string_predicate};
+use super::predicate::{class_predicate, class_predicates, field_predicate, string_predicate};
 use super::{FieldFilter, Tracking};
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -36,20 +36,20 @@ impl FieldFilter {
             return Ok(filter);
         }
         attr.parse_nested_meta(|meta| {
-            let (slot, target) = if path_is(&meta.path, "class") {
-                (&mut filter.class, quote!(_class_name))
-            } else if path_is(&meta.path, "field") {
-                (&mut filter.field, quote!(field_name))
-            } else {
+            let class_key = path_is(&meta.path, "class");
+            let field_key = path_is(&meta.path, "field");
+            if !class_key && !field_key {
                 return Err(meta.error("expected `class = ...` or `field = ...`"));
-            };
-            if slot.is_some() {
+            }
+            let slot_filled = if class_key { filter.class.is_some() } else { filter.field.is_some() };
+            if slot_filled {
                 return Err(meta.error("duplicate filter"));
             }
             let expr = meta.value()?.parse()?;
-            *slot = Some(string_predicate(&target, &expr)?);
-            if path_is(&meta.path, "field") {
-                filter.descendants = Some(may_match_descendant(&expr)?);
+            if class_key {
+                filter.class = Some(class_predicate(&expr)?);
+            } else {
+                filter.field = Some(field_predicate(&expr)?);
             }
             Ok(())
         })?;
@@ -85,18 +85,12 @@ impl Parse for EntityCallback {
                     tracking: Vec::new(),
                 });
             }
-            return Err(syn::Error::new(
-                name.span(),
-                "write `class = \"...\"` when selecting fields",
-            ));
+            return Err(syn::Error::new(name.span(), "write `class = \"...\"` when selecting fields"));
         }
         let named = named_class_and_sets(input)?;
         if let Some(group) = &named.fields {
             if !cfg!(feature = "entity-field-selection") {
-                return Err(syn::Error::new(
-                    group.span,
-                    "track_fields requires the entity-field-selection feature",
-                ));
+                return Err(syn::Error::new(group.span, "track_fields requires the entity-field-selection feature"));
             }
         }
         let (dispatch, selection) = match named.class {
@@ -138,42 +132,22 @@ impl Parse for ParsedSets {
             if !input.is_empty() {
                 return Err(input.error("unexpected tokens after the field set list"));
             }
-            return Ok(Self(
-                sets.into_iter()
-                    .map(|set| Tracking {
-                        class: quote!(true),
-                        set,
-                    })
-                    .collect(),
-            ));
+            return Ok(Self(sets.into_iter().map(|set| Tracking { class: quote!(true), set }).collect()));
         }
         if input.peek(Ident) && input.peek2(Token![=]) {
             let named = named_class_and_sets(input)?;
-            let sets = named
-                .fields
-                .ok_or_else(|| input.error("expected fields = MyFields"))?
-                .sets;
+            let sets = named.fields.ok_or_else(|| input.error("expected fields = MyFields"))?.sets;
             let class = match named.class {
                 Some(expr) => string_predicate(&quote!(_class_name), &expr)?,
                 None => quote!(true),
             };
-            return Ok(Self(
-                sets.into_iter()
-                    .map(|set| Tracking {
-                        class: class.clone(),
-                        set,
-                    })
-                    .collect(),
-            ));
+            return Ok(Self(sets.into_iter().map(|set| Tracking { class: class.clone(), set }).collect()));
         }
         let set = input.parse()?;
         if !input.is_empty() {
             return Err(input.error("expected one field set or a list such as `[A, B]`"));
         }
-        Ok(Self(vec![Tracking {
-            class: quote!(true),
-            set,
-        }]))
+        Ok(Self(vec![Tracking { class: quote!(true), set }]))
     }
 }
 
@@ -207,10 +181,7 @@ fn named_class_and_sets(input: ParseStream) -> syn::Result<ClassAndSets> {
                 sets: field_set_list(input)?,
             });
         } else {
-            return Err(syn::Error::new(
-                key.span(),
-                "expected one field set and an optional class predicate",
-            ));
+            return Err(syn::Error::new(key.span(), "expected one field set and an optional class predicate"));
         }
         if input.is_empty() {
             break;

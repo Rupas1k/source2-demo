@@ -839,19 +839,31 @@ fn observer_field_update_body(
         ));
     }
     let class_matches = filter.matches_entity();
-    let field_matches = filter.matches_field();
+    let field_matches = filter.matches_update();
+    let bind_name = filter.update_needs_name();
     capture_filters.push(filter);
     if per_write != Some(true) {
         return Ok(quote! { if #class_matches { #call } });
     }
+    let check = if bind_name {
+        quote! {
+            let field_name = update.name.as_str();
+            if #field_matches {
+                #call
+            }
+        }
+    } else {
+        quote! {
+            if #field_matches {
+                #call
+            }
+        }
+    };
 
     Ok(quote! {
         if #class_matches {
             for update in updates {
-                let field_name = update.name.as_str();
-                if #field_matches {
-                    #call
-                }
+                #check
             }
         }
     })

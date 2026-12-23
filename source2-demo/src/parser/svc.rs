@@ -343,39 +343,52 @@ where
                     self.field_recipients
                         .push(crate::parser::FieldUpdateRecipient {
                             observer: i,
-                            filter: observer.field_capture_filter(),
+                            names: observer.field_capture_filter(),
+                            paths: observer.field_path_filter(),
                         });
                 }
             }
         }
         let entity = &mut self.context.entities.entities_vec[index];
-        let serializer = &entity.class.serializer;
+        let class = &entity.class;
+        let serializer = &class.serializer;
         if self.field_recipients.is_empty() {
             self.field_reader
-                .read_class_fields(reader, &entity.class, &mut entity.state, bits);
+                .read_class_fields(reader, class, &mut entity.state, bits);
             return Ok(());
         }
 
-        let class_name = entity.class.name();
-        let capture_all = self.field_recipients.iter().any(|r| r.filter.is_none());
+        let class_name = class.name();
+        let capture_all = self
+            .field_recipients
+            .iter()
+            .any(|recipient| recipient.names.is_none() && recipient.paths.is_none());
 
         let mut updates = std::mem::take(&mut self.field_updates);
         let mut count = 0;
         self.field_reader.read_fields_with(
             reader,
-            &entity.class,
+            class,
             &mut entity.state,
             bits,
             |path, previous, value| {
-                let name = serializer.get_name(path);
-                if !capture_all
-                    && !self
-                        .field_recipients
-                        .iter()
-                        .any(|r| r.filter.is_some_and(|matches| matches(class_name, &name)))
-                {
-                    return;
+                let mut resolved = None;
+                if !capture_all {
+                    let matched = self.field_recipients.iter().any(|recipient| {
+                        if recipient.paths.is_some_and(|matches| matches(class, path)) {
+                            return true;
+                        }
+                        let Some(matches) = recipient.names else {
+                            return false;
+                        };
+                        let name = resolved.get_or_insert_with(|| serializer.get_name(path));
+                        matches(class_name, name)
+                    });
+                    if !matched {
+                        return;
+                    }
                 }
+                let name = resolved.unwrap_or_else(|| serializer.get_name(path));
                 let field_type = serializer.get_type(path);
                 if let Some(update) = updates.get_mut(count) {
                     path.as_slice().clone_into(&mut update.path);

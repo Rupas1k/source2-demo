@@ -12,24 +12,65 @@ pub(super) enum Predicate {
     StartsWith(syn::LitStr),
     EndsWith(syn::LitStr),
     Contains(syn::LitStr),
+    Descriptor(syn::Expr),
     Any(Vec<Predicate>),
     All(Vec<Predicate>),
     Not(Box<Predicate>),
 }
 
+impl Predicate {
+    pub(super) fn contains_descriptor(&self) -> bool {
+        match self {
+            Self::Descriptor(_) => true,
+            Self::Any(predicates) | Self::All(predicates) => predicates.iter().any(Self::contains_descriptor),
+            Self::Not(predicate) => predicate.contains_descriptor(),
+            _ => false,
+        }
+    }
+
+    /// Every positive leaf is a descriptor, so selection can keep those paths
+    /// and skip the broad root filter. `all` of descriptors qualifies: one
+    /// write still cannot satisfy both, and selecting both is enough.
+    /// `not` and any string atom do not.
+    pub(super) fn declared_only(&self) -> bool {
+        match self {
+            Self::Descriptor(_) => true,
+            Self::Any(predicates) | Self::All(predicates) => !predicates.is_empty() && predicates.iter().all(Self::declared_only),
+            _ => false,
+        }
+    }
+
+    pub(super) fn needs_name(&self) -> bool {
+        match self {
+            Self::Descriptor(_) => false,
+            Self::Any(predicates) | Self::All(predicates) => predicates.iter().any(Self::needs_name),
+            Self::Not(predicate) => predicate.needs_name(),
+            _ => true,
+        }
+    }
+}
+
 pub(super) fn string_predicate(target: &TokenStream, expr: &Expr) -> syn::Result<TokenStream> {
-    Ok(emit_predicate(target, &parse_predicate(expr)?))
+    Ok(emit_predicate(target, &parse_predicate(expr, false)?))
 }
 
 pub(super) fn class_predicates(expr: &Expr) -> syn::Result<(TokenStream, TokenStream)> {
-    let predicate = parse_predicate(expr)?;
+    let predicate = parse_predicate(expr, false)?;
     Ok((
         emit_predicate(&quote!(entity.class().name()), &predicate),
         emit_predicate(&quote!(_class_name), &predicate),
     ))
 }
 
-fn parse_predicate(expr: &Expr) -> syn::Result<Predicate> {
+pub(super) fn field_predicate(expr: &Expr) -> syn::Result<Predicate> {
+    parse_predicate(expr, true)
+}
+
+pub(super) fn class_predicate(expr: &Expr) -> syn::Result<Predicate> {
+    parse_predicate(expr, false)
+}
+
+fn parse_predicate(expr: &Expr, allow_descriptor: bool) -> syn::Result<Predicate> {
     match expr {
         Expr::Lit(expr_lit) => {
             let Lit::Str(value) = &expr_lit.lit else {
@@ -54,13 +95,23 @@ fn parse_predicate(expr: &Expr) -> syn::Result<Predicate> {
                     if call.args.is_empty() {
                         return Err(syn::Error::new_spanned(expr, "`any` needs at least one argument"));
                     }
-                    Ok(Predicate::Any(call.args.iter().map(parse_predicate).collect::<syn::Result<Vec<_>>>()?))
+                    Ok(Predicate::Any(
+                        call.args
+                            .iter()
+                            .map(|arg| parse_predicate(arg, allow_descriptor))
+                            .collect::<syn::Result<Vec<_>>>()?,
+                    ))
                 }
                 "all" => {
                     if call.args.is_empty() {
                         return Err(syn::Error::new_spanned(expr, "`all` needs at least one argument"));
                     }
-                    Ok(Predicate::All(call.args.iter().map(parse_predicate).collect::<syn::Result<Vec<_>>>()?))
+                    Ok(Predicate::All(
+                        call.args
+                            .iter()
+                            .map(|arg| parse_predicate(arg, allow_descriptor))
+                            .collect::<syn::Result<Vec<_>>>()?,
+                    ))
                 }
                 "not" => {
                     if call.args.len() != 1 {
@@ -69,13 +120,17 @@ fn parse_predicate(expr: &Expr) -> syn::Result<Predicate> {
                     let Some(arg) = call.args.first() else {
                         return Err(syn::Error::new_spanned(expr, "`not` needs exactly one argument"));
                     };
-                    Ok(Predicate::Not(Box::new(parse_predicate(arg)?)))
+                    Ok(Predicate::Not(Box::new(parse_predicate(arg, allow_descriptor)?)))
                 }
                 _ => Err(syn::Error::new_spanned(
                     ident,
                     "unknown predicate; expected exact, starts_with, ends_with, contains, any, all, or not",
                 )),
             }
+        }
+        Expr::Path(path) if allow_descriptor && (path.qself.is_some() || path.path.segments.len() >= 2) => Ok(Predicate::Descriptor(expr.clone())),
+        Expr::Path(path) if path.qself.is_some() || path.path.segments.len() >= 2 => {
+            Err(syn::Error::new_spanned(expr, "field descriptors belong in `field = ...`"))
         }
         _ => Err(syn::Error::new_spanned(expr, "expected string literal or predicate call")),
     }
@@ -95,37 +150,4 @@ fn single_string_arg<'a>(expr: &Expr, args: &'a Punctuated<Expr, Token![,]>) -> 
         return Err(syn::Error::new_spanned(expr, "predicate argument must be a string literal"));
     };
     Ok(value)
-}
-
-// A callback sees complete paths, but selection must decide at the root before
-// dynamic indices are known. Keep a subtree whenever a match is possible.
-pub(super) fn may_match_descendant(expr: &Expr) -> syn::Result<TokenStream> {
-    let (value, prefix) = match expr {
-        Expr::Lit(syn::ExprLit { lit: Lit::Str(value), .. }) => (value, false),
-        Expr::Call(call) => {
-            let Expr::Path(path) = call.func.as_ref() else {
-                return Ok(quote!(true));
-            };
-            if path.path.is_ident("any") || path.path.is_ident("all") {
-                let parts = call.args.iter().map(may_match_descendant).collect::<syn::Result<Vec<_>>>()?;
-                return Ok(if path.path.is_ident("any") {
-                    quote!(false #( || (#parts) )*)
-                } else {
-                    quote!(true #( && (#parts) )*)
-                });
-            }
-            let prefix = path.path.is_ident("starts_with");
-            if !prefix && !path.path.is_ident("exact") {
-                return Ok(quote!(true));
-            }
-            (single_string_arg(expr, &call.args)?, prefix)
-        }
-        _ => return Ok(quote!(true)),
-    };
-    let below = quote!(#value.strip_prefix(field_name).is_some_and(|suffix| suffix.starts_with('.')));
-    Ok(if prefix {
-        quote!(field_name.starts_with(#value) || #below)
-    } else {
-        below
-    })
 }

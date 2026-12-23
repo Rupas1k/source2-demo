@@ -48,6 +48,8 @@ struct DecodedEntityField {
 
 struct FieldRewriteFilter {
     matches: fn(&str, Option<&str>) -> bool,
+    paths: Option<fn(&crate::Class, &FieldPath) -> bool>,
+    uses_name: bool,
     standalone: bool,
     enabled: bool,
 }
@@ -159,6 +161,8 @@ where
             self.entity_rewrite.filter_cache.clear();
             self.entity_rewrite.filters.push(FieldRewriteFilter {
                 matches: rewriter.field_rewrite_filter(),
+                paths: rewriter.field_path_filter(),
+                uses_name: rewriter.field_rewrite_uses_name(),
                 standalone: rewriter.is_entity_filter_only(),
                 enabled: false,
             });
@@ -267,6 +271,7 @@ where
         event: EntityEvents,
         entity: &Entity,
         field_name: &str,
+        path: &FieldPath,
         value: &FieldValue,
     ) -> Option<FieldValue> {
         let ctx = &self.parser.context;
@@ -275,7 +280,7 @@ where
             .zip(&self.entity_rewrite.filters)
             .filter(|(_, filter)| filter.enabled)
             .find_map(|(mut rewriter, _)| {
-                rewriter.replace_entity_field(ctx, event, entity, field_name, value)
+                rewriter.replace_entity_field_by_path(ctx, event, entity, field_name, path, value)
             })
     }
 
