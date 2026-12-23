@@ -213,7 +213,8 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// vector element such as `players.0003` or `players.*` retains all descendants
 /// of the matching elements. The element has no scalar value, so its generated
 /// accessor returns `None`. Use a child path such as `players.*.hp` to read a
-/// value. Repeat the attribute to combine sets. Tracking does not subscribe to
+/// value. Repeat the attribute to combine sets, or pass a list such as
+/// `fields = [HeroFields, PositionFields]`. Tracking does not subscribe to
 /// updates.
 ///
 /// ```

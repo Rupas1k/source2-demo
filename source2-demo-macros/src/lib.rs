@@ -1061,6 +1061,9 @@ pub fn on_tick_end(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// A positional string matches exactly. Named filters also accept the predicates
 /// supported by [`rewrite_field`], for example `#[on_entity(class = starts_with("CDOTA_"))]`.
+/// `fields` selects those sets for the same class predicate. A list is allowed.
+/// Write `class = "..."` when `fields` is present; a positional class cannot
+/// select fields. A bare `#[on_entity]` does not add a set.
 #[proc_macro_attribute]
 pub fn on_entity(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
@@ -1074,15 +1077,19 @@ pub fn __fields(input: TokenStream) -> TokenStream {
 
 /// Retain the paths declared by a `fields!` type. Place below `#[observer]`
 /// on the impl. Use the short form for all classes, or supply a class predicate.
-/// Repeat the attribute to combine sets. Read with `MyFields::get(entity)`, which
-/// resolves the paths once per class and binds the reader to that entity.
+/// Repeat the attribute to combine sets, or pass a list that shares one class
+/// predicate: `fields = [HeroFields, PositionFields]` and
+/// `#[track_fields([LifeFields, NameFields])]`. An empty list is an error.
+/// Read with `MyFields::get(entity)`, which resolves the paths once per class
+/// and binds the reader to that entity. `#[on_entity(..., fields = MyFields)]`
+/// selects the same paths for that callback.
 ///
 /// ```ignore
 /// fields! { Life { state: i32 = "m_lifeState" } }
 /// fields! { Position { x: u32 = "CBodyComponent.m_cellX" } }
 /// #[observer]
-/// #[track_fields(Life)]
-/// #[track_fields(class = starts_with("CDOTA_"), fields = Position)]
+/// #[track_fields([Life, Position])]
+/// #[track_fields(class = starts_with("CDOTA_"), fields = [Life, Position])]
 /// impl Stats {}
 /// ```
 ///
