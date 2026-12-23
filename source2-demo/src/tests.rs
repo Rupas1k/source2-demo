@@ -2860,8 +2860,9 @@ mod field_names {
     #[cfg(feature = "entity-field-selection")]
     #[test]
     fn nested_selection_combines_wildcards_fixed_indices_and_pointer_state() {
+        use crate::fields::FieldSet;
         use crate::parser::FieldSelection;
-        use crate::{Class, FieldSet};
+        use crate::Class;
         crate::fields! {
             pub Players {
                 health[player]: u32 = "players.*.body.hp",
@@ -2916,8 +2917,9 @@ mod field_names {
     #[cfg(feature = "entity-field-selection")]
     #[test]
     fn selection_can_end_at_a_structured_vector_element() {
+        use crate::fields::FieldSet;
         use crate::parser::FieldSelection;
-        use crate::{Class, Entity, FieldSet};
+        use crate::{Class, Entity};
         crate::fields! {
             Fixed {
                 row: u32 = "players.0003",
@@ -2967,8 +2969,9 @@ mod field_names {
     #[test]
     fn selected_value_vector_truncates_without_mutating_the_baseline() {
         use crate::entity::field::FieldState;
+        use crate::fields::FieldSet;
         use crate::parser::FieldSelection;
-        use crate::{Class, Entity, FieldSet, FieldValue};
+        use crate::{Class, Entity, FieldValue};
         crate::fields! { Slots { item: u32 = "items.0003" } }
         let mut schema = Serializer::default();
         schema.fields.push(field(
@@ -3009,9 +3012,10 @@ mod field_names {
     #[test]
     fn nested_selection_skips_siblings_and_preserves_payload_alignment() {
         use crate::entity::field::FieldState;
+        use crate::fields::FieldSet;
         use crate::parser::FieldSelection;
         use crate::stream::reader::{BitsReader, FieldReader, SliceReader};
-        use crate::{Class, Entity, FieldSet};
+        use crate::{Class, Entity};
 
         crate::fields! { Position { y: u32 = "body.y" } }
         let mut body = Serializer::default();
@@ -3062,7 +3066,7 @@ mod field_names {
 
     #[test]
     fn nested_player_fields_follow_wildcards_in_path_order() {
-        use crate::{Class, Entity, FieldValue, IndexedFieldHandle};
+        use crate::{Class, Entity, FieldValue};
 
         crate::fields! {
             Players {
@@ -3099,10 +3103,6 @@ mod field_names {
         let schema = Rc::new(schema);
         let class = Rc::new(Class::new(1, "CDOTA_PlayerResource".into(), schema.clone()));
         let readers = Players::new(&class);
-        let pattern = "m_vecPlayerTeamData.*.m_nSuggestedHeroes.*";
-        assert!(class.indexed_field::<u32>(pattern).is_err());
-        assert!(IndexedFieldHandle::<u32, 3>::new(&class, pattern).is_err());
-        assert!(IndexedFieldHandle::<u32, 0>::new(&class, "m_vecPlayerTeamData").is_err());
         let mut entity = Entity::new(1, 1, class, Default::default());
         let path = schema.get_path("m_vecPlayerTeamData.0003.m_vecPlayerEventData.0001.m_vecPeriodicResources.0002.m_unPeriodicResourceID").unwrap();
         assert_eq!(path.as_slice(), &[0, 3, 0, 1, 0, 2, 0]);
@@ -3147,7 +3147,7 @@ mod field_names {
 
     #[test]
     fn declared_fields_read_scalar_and_indexed_values() {
-        use crate::{Class, Entity, FieldSet, FieldValue};
+        use crate::{Class, Entity, FieldValue};
 
         crate::fields! {
             /// Test declaration
@@ -3158,7 +3158,6 @@ mod field_names {
                 missing: bool = "absent",
             }
         }
-        assert_eq!(Readers::PATHS, &["items.0001", "players.*.hp", "absent"]);
         let schema = schema();
         let class = Rc::new(Class::new(1, "Team".into(), schema.clone()));
         let readers = Readers::new(&class);
@@ -3177,18 +3176,19 @@ mod field_names {
     }
 
     #[test]
-    fn indexed_handles_read_arrays_and_follow_vector_shrinks() {
+    fn indexed_fields_read_arrays_and_follow_vector_shrinks() {
         use crate::{Class, Entity, FieldValue};
 
         let serializer = schema();
         let class = Rc::new(Class::new(1, "Team".into(), serializer.clone()));
-        let hp = class.indexed_field::<u32>("players.*.hp").unwrap();
-        let items = class.indexed_field::<u32>("items.*").unwrap();
-        for invalid in ["players.0001.hp", "players.*", "players.*.*", "items.*.hp"] {
-            assert!(class.indexed_field::<u32>(invalid).is_err());
+        crate::fields! {
+            Readers {
+                hp[player]: u32 = "players.*.hp",
+                item[slot]: u32 = "items.*",
+                invalid[slot]: u32 = "items.*.hp",
+            }
         }
-        assert!(class.field::<u32>("items.*").is_err());
-
+        let readers = Readers::new(&class);
         let mut entity = Entity::new(1, 1, class, Default::default());
         for (name, value) in [
             ("players.0000.hp", 90),
@@ -3200,13 +3200,14 @@ mod field_names {
                 .state
                 .set(&path, FieldValue::Unsigned32(value), false);
         }
-        assert_eq!(entity.get_at(&items, 2), Some(7));
-        assert_eq!(entity.get_at(&hp, 1), Some(42));
-        assert_eq!(entity.get_at(&hp, 65536), None);
+        assert_eq!(readers.item(&entity, 2), Some(7));
+        assert_eq!(readers.invalid(&entity, 2), None);
+        assert_eq!(readers.hp(&entity, 1), Some(42));
+        assert_eq!(readers.hp(&entity, 65536), None);
         let length = serializer.get_path("players").unwrap();
         entity.state.set(&length, FieldValue::Unsigned32(1), true);
-        assert_eq!(entity.get_at(&hp, 1), None);
-        assert_eq!(entity.get_at(&hp, 0), Some(90));
+        assert_eq!(readers.hp(&entity, 1), None);
+        assert_eq!(readers.hp(&entity, 0), Some(90));
     }
 
     #[test]
@@ -3274,30 +3275,34 @@ mod field_names {
     }
 
     #[test]
-    fn field_handles_follow_values_and_reject_other_classes_and_replays() {
+    fn declared_fields_follow_values_and_reject_other_classes_and_replays() {
         use crate::{Class, Entity, FieldValue};
 
         let serializer = schema();
         let class = Rc::new(Class::new(1, "Team".into(), serializer.clone()));
-        let hp = class.field::<u32>("players.0001.hp").unwrap();
-        let wrong_type = class.field::<String>("players.0001.hp").unwrap();
-        assert!(class.field::<u32>("missing").is_err());
+        crate::fields! {
+            Readers {
+                hp: u32 = "players.0001.hp",
+                wrong_type: String = "players.0001.hp",
+            }
+        }
+        let readers = Readers::new(&class);
         let path = serializer.get_path("players.0001.hp").unwrap();
         let mut entity = Entity::new(1, 1, class.clone(), Default::default());
-        assert_eq!(entity.get(&hp), None);
+        assert_eq!(readers.hp(&entity), None);
         for value in [100, 42] {
             entity
                 .state
                 .set(&path, FieldValue::Unsigned32(value), false);
-            assert_eq!(entity.get(&hp), Some(value));
-            assert_eq!(entity.get(&wrong_type), None);
+            assert_eq!(readers.hp(&entity), Some(value));
+            assert_eq!(readers.wrong_type(&entity), None);
         }
         let other = Entity::new(2, 1, class, entity.state.clone());
-        assert_eq!(other.get(&hp), Some(42));
+        assert_eq!(readers.hp(&other), Some(42));
         entity.class = Rc::new(Class::new(2, "Other".into(), serializer));
-        assert_eq!(entity.get(&hp), None);
+        assert_eq!(readers.hp(&entity), None);
         entity.class = Rc::new(Class::new(1, "Team".into(), schema()));
-        assert_eq!(entity.get(&hp), None);
+        assert_eq!(readers.hp(&entity), None);
     }
 
     #[test]

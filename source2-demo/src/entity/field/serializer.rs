@@ -212,13 +212,6 @@ impl Serializer {
         path.ok_or_else(|| SerializerError::NoFieldPath(name.to_string()))
     }
 
-    pub(crate) fn indexed_path<const N: usize>(&self, name: &str) -> Option<(FieldPath, [u8; N])> {
-        if N == 0 {
-            return None;
-        }
-        self.resolve(segments(name))
-    }
-
     pub(crate) fn resolve<'a, const N: usize>(
         &self,
         parts: impl Iterator<Item = Segment<'a>> + Clone,

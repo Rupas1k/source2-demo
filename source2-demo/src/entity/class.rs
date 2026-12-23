@@ -1,48 +1,9 @@
 #[cfg(feature = "entity-field-selection")]
 use crate::entity::field::Selection;
-use crate::entity::field::{FieldPath, Serializer};
-use crate::error::{ClassError, SerializerError};
+use crate::entity::field::Serializer;
+use crate::error::ClassError;
 use crate::HashMap;
-use std::marker::PhantomData;
-use std::rc::{Rc, Weak};
-
-/// A property resolved once for repeated reads from entities of the same class.
-///
-/// Resolve a new handle for each replay. The handle stores a path, so reads
-/// return the current value even after the entity has been updated.
-#[derive(Clone, Debug)]
-pub struct FieldHandle<T> {
-    pub(super) class_id: i32,
-    pub(super) serializer: Weak<Serializer>,
-    pub(super) path: FieldPath,
-    marker: PhantomData<fn() -> T>,
-}
-
-/// A property with `N` array or vector indices supplied at read time.
-///
-/// Indices replace wildcards from left to right. Fixed indices stay unchanged.
-/// Handles are specific to one class and replay.
-#[derive(Clone, Debug)]
-pub struct IndexedFieldHandle<T, const N: usize = 1> {
-    pub(super) field: FieldHandle<T>,
-    pub(super) slots: [u8; N],
-}
-
-impl<T, const N: usize> IndexedFieldHandle<T, N> {
-    /// Resolve a path with exactly `N` wildcard indices, where `N` is positive.
-    /// Use [`Entity::get_at_indices`](crate::Entity::get_at_indices) to read it.
-    /// Invalid paths and mismatched wildcard counts return an error.
-    pub fn new(class: &Class, name: &str) -> Result<Self, SerializerError> {
-        let (path, slots) = class
-            .serializer
-            .indexed_path(name)
-            .ok_or_else(|| SerializerError::NoFieldPath(name.to_owned()))?;
-        Ok(Self {
-            field: class.handle(path),
-            slots,
-        })
-    }
-}
+use std::rc::Rc;
 
 /// Container for all entity classes in a replay.
 ///
@@ -275,62 +236,5 @@ impl Class {
     /// ```
     pub fn id(&self) -> i32 {
         self.id
-    }
-
-    /// Resolve a property with one wildcard index for [`Entity::get_at`](crate::Entity::get_at).
-    ///
-    /// For example, use `m_hItems.*` or `m_vecPlayerTeamData.*.m_iKills`.
-    /// For multiple wildcards use [`IndexedFieldHandle::new`].
-    pub fn indexed_field<T>(&self, name: &str) -> Result<IndexedFieldHandle<T>, SerializerError> {
-        IndexedFieldHandle::new(self, name)
-    }
-
-    /// Resolve a property name once for use with [`Entity::get`](crate::Entity::get).
-    ///
-    /// Resolution checks the path against the class schema. The conversion to
-    /// `T` happens when reading the value. With selective parsing, include the
-    /// property in the observer's tracked fields.
-    ///
-    /// ```no_run
-    /// use source2_demo::prelude::*;
-    /// # fn example(ctx: &Context) -> anyhow::Result<()> {
-    /// let class = ctx.classes().get_by_name("CCSPlayerPawn")?;
-    /// let health = class.field::<i32>("m_iHealth")?;
-    /// for entity in ctx.entities().iter() {
-    ///     if let Some(hp) = entity.get(&health) {
-    ///         println!("{} {hp}", entity.index());
-    ///     }
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn field<T>(&self, name: &str) -> Result<FieldHandle<T>, SerializerError> {
-        Ok(self.handle(self.serializer.get_path(name)?))
-    }
-
-    #[doc(hidden)]
-    pub fn compiled_field<T>(&self, parts: &[crate::fields::Segment]) -> Option<FieldHandle<T>> {
-        Some(self.handle(self.serializer.resolve::<0>(parts.iter().copied())?.0))
-    }
-
-    #[doc(hidden)]
-    pub fn compiled_indexed<T, const N: usize>(
-        &self,
-        parts: &[crate::fields::Segment],
-    ) -> Option<IndexedFieldHandle<T, N>> {
-        let (path, slots) = self.serializer.resolve(parts.iter().copied())?;
-        Some(IndexedFieldHandle {
-            field: self.handle(path),
-            slots,
-        })
-    }
-
-    fn handle<T>(&self, path: FieldPath) -> FieldHandle<T> {
-        FieldHandle {
-            class_id: self.id,
-            serializer: Rc::downgrade(&self.serializer),
-            path,
-            marker: PhantomData,
-        }
     }
 }

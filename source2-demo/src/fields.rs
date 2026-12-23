@@ -1,6 +1,7 @@
 //! Reusable property declarations for entity reads and selective parsing.
 
-use crate::entity::field::Serializer;
+use crate::entity::field::{FieldPath, Serializer};
+use crate::{Class, Entity, FieldValue};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -88,23 +89,53 @@ pub const fn compile<const N: usize>(path: &'static str, indices: usize) -> [Seg
     parts
 }
 
-/// Paths declared by a [`fields!`](crate::fields!) type.
-///
-/// With `entity-field-selection`, pass the type to `#[track_fields(MyFields)]`.
-/// The selection is static. Constructing handles is independent of selection.
+// Exported through __paths for fields! expansions in downstream crates.
+#[doc(hidden)]
 pub trait FieldSet: Sized {
-    /// Property paths, including any wildcard indices, in declaration order.
-    const PATHS: &'static [&'static str];
-
-    /// Compiled paths used to select fields when a class is loaded.
-    #[doc(hidden)]
     const COMPILED: &'static [&'static [Segment<'static>]];
 
-    /// Resolve this field set for one class and replay.
-    fn new(class: &crate::Class) -> Self;
+    fn new(class: &Class) -> Self;
 }
 
-/// Resolved [`FieldSet`] readers, cached by class ID and replay serializer.
+#[derive(Clone, Debug)]
+#[doc(hidden)]
+pub struct ResolvedField<const N: usize> {
+    class_id: i32,
+    serializer: Weak<Serializer>,
+    path: FieldPath,
+    slots: [u8; N],
+}
+
+impl<const N: usize> ResolvedField<N> {
+    pub fn resolve(class: &Class, parts: &[Segment]) -> Option<Self> {
+        let (path, slots) = class.serializer.resolve(parts.iter().copied())?;
+        Some(Self {
+            class_id: class.id,
+            serializer: Rc::downgrade(&class.serializer),
+            path,
+            slots,
+        })
+    }
+
+    #[inline]
+    pub fn read<'a, T>(&self, entity: &'a Entity, indices: [usize; N]) -> Option<T>
+    where
+        &'a FieldValue: TryInto<T>,
+    {
+        if entity.class.id != self.class_id
+            || Rc::as_ptr(&entity.class.serializer) != self.serializer.as_ptr()
+        {
+            return None;
+        }
+        let mut path = self.path;
+        for (slot, index) in self.slots.into_iter().zip(indices) {
+            path.path[usize::from(slot)] = index.try_into().ok()?;
+        }
+        entity.state.get_value(&path)?.try_into().ok()
+    }
+}
+
+/// Resolved [`fields!`](crate::fields!) readers, cached by class ID and replay serializer.
 ///
 /// Keep one cache per field set. Readers can be held across other lookups,
 /// including when a new replay reuses a class ID.
@@ -134,7 +165,7 @@ impl<T: FieldSet> ClassFields<T> {
     /// Resolve once per class. Returned readers stay bound to their original
     /// serializer and return `None` when used with entities from another replay.
     #[inline]
-    pub fn get(&self, class: &crate::Class) -> Rc<T> {
+    pub fn get(&self, class: &Class) -> Rc<T> {
         let id = class.id() as usize;
         if let Some(Some((serializer, fields))) = self.slots.borrow().get(id) {
             if serializer.as_ptr() == Rc::as_ptr(&class.serializer) {
@@ -184,12 +215,12 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// }
 /// ```
 ///
-/// Store the readers in [`ClassFields`](crate::ClassFields) so each class is resolved once per replay. The generated
-/// type, constructor and accessors share the declared visibility. Handles
-/// read current values. Missing properties, untracked
+/// Store readers in [`ClassFields`](crate::ClassFields) to resolve each class once per replay.
+/// The generated type, constructor and accessors share the declared visibility.
+/// Accessors read current values. Missing properties, untracked
 /// values, mismatched classes or replay schemas, absent indices and failed
-/// conversions return `None`. Use [`Class::field`](crate::Class::field) or
-/// [`Class::indexed_field`](crate::Class::indexed_field) for resolution errors.
+/// conversions return `None`. For a name supplied at runtime, use
+/// [`Entity::get_property`](crate::Entity::get_property).
 ///
 /// With the `entity-field-selection` feature, the same declaration can select
 /// state. Nested paths retain their ancestors and the requested children. A
@@ -229,17 +260,17 @@ macro_rules! fields {
     ) => {
         $(#[$docs])*
         $vis struct $name {
-            $($key: ::core::option::Option<$crate::fields!(@type $ty $($(, $index)+)?)>,)+
+            $($key: ::core::option::Option<$crate::__paths::ResolvedField<{ $crate::fields!(@count $($($index),+)?) }>>,)+
         }
 
-        impl $crate::FieldSet for $name {
-            const PATHS: &'static [&'static str] = &[$($path),+];
+        impl $crate::__paths::FieldSet for $name {
             const COMPILED: &'static [&'static [$crate::__paths::Segment<'static>]] =
                 &[$($crate::fields!(@parts $path $($(, $index)+)?)),+];
 
             fn new(class: &$crate::Class) -> Self {
+                let mut paths = Self::COMPILED.iter();
                 Self {
-                    $($key: $crate::fields!(@resolve class, $path $($(, $index)+)?),)+
+                    $($key: paths.next().and_then(|parts| $crate::__paths::ResolvedField::resolve(class, parts)),)+
                 }
             }
         }
@@ -247,7 +278,7 @@ macro_rules! fields {
         impl $name {
             /// Resolve the declared fields for this class and replay.
             $vis fn new(class: &$crate::Class) -> Self {
-                <Self as $crate::FieldSet>::new(class)
+                <Self as $crate::__paths::FieldSet>::new(class)
             }
 
             $(
@@ -255,30 +286,16 @@ macro_rules! fields {
                 #[doc = concat!("Read `", $path, "` from the current entity state.")]
                 #[inline]
                 $vis fn $key(&self, entity: &$crate::Entity $($(, $index: usize)+)?) -> ::core::option::Option<$ty> {
-                    $crate::fields!(@read entity, self.$key.as_ref()? $($(, $index)+)?)
+                    self.$key.as_ref()?.read(entity, [$($($index),+)?])
                 }
             )+
         }
     };
-    (@type $ty:ty) => { $crate::FieldHandle<$ty> };
-    (@type $ty:ty, $($index:ident),+) => {
-        $crate::IndexedFieldHandle<$ty, { [$(stringify!($index)),+].len() }>
-    };
+    (@count) => { 0 };
+    (@count $($index:ident),+) => { [$(stringify!($index)),+].len() };
     (@parts $path:literal $(, $index:ident)*) => {
         &$crate::__paths::compile::<{ $crate::__paths::segment_count($path) }>(
-            $path, [$(stringify!($index),)* ""].len() - 1
+            $path, $crate::fields!(@count $($index),*)
         )
-    };
-    (@resolve $class:ident, $path:literal) => {{
-        const PARTS: &[$crate::__paths::Segment<'static>] = $crate::fields!(@parts $path);
-        $class.compiled_field(PARTS)
-    }};
-    (@resolve $class:ident, $path:literal, $($index:ident),+) => {{
-        const PARTS: &[$crate::__paths::Segment<'static>] = $crate::fields!(@parts $path, $($index),+);
-        $class.compiled_indexed(PARTS)
-    }};
-    (@read $entity:ident, $field:expr) => { $entity.get($field) };
-    (@read $entity:ident, $field:expr, $($index:ident),+) => {
-        $entity.get_at_indices($field, [$($index),+])
     };
 }

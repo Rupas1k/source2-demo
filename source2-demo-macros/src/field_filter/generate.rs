@@ -32,7 +32,7 @@ pub(crate) fn tracking_method(filters: &[super::Tracking], callbacks: &[FieldFil
     }
     let sets = filters
         .iter()
-        .map(|super::Tracking { class, set }| quote!((|_class_name| #class, <#set as ::source2_demo::FieldSet>::COMPILED)));
+        .map(|super::Tracking { class, set }| quote!((|_class_name| #class, <#set as ::source2_demo::__paths::FieldSet>::COMPILED)));
     let required = callbacks.iter().map(|f| {
         let field = f.matches_field();
         f.matches_pair(match &f.descendants {

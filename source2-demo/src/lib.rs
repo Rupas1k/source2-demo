@@ -13,7 +13,9 @@ pub mod error;
 mod event;
 #[doc(hidden)]
 pub mod __paths {
-    pub use crate::fields::{compile, segment_count, Segment, TrackedFields};
+    pub use crate::fields::{
+        compile, segment_count, FieldSet, ResolvedField, Segment, TrackedFields,
+    };
 }
 mod fields;
 mod game;
@@ -102,7 +104,7 @@ pub mod proto {
 /// [`crate::writer`] instead.
 pub mod prelude {
     pub use crate::entity::field::FieldValue;
-    pub use crate::entity::{Entity, EntityEvents, EntityField, FieldHandle, IndexedFieldHandle};
+    pub use crate::entity::{Entity, EntityEvents, EntityField};
     pub use crate::error::ParserError;
     pub use crate::event::{EventValue, GameEvent, GameEventList};
     pub use crate::game::Game;
@@ -110,7 +112,7 @@ pub mod prelude {
     pub use crate::metadata::EntityFieldUpdate;
     pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
     pub use crate::string_table::{StringTable, StringTableRow, StringTables};
-    pub use crate::{fields, property, try_property, ClassFields, FieldSet};
+    pub use crate::{fields, property, try_property, ClassFields};
 
     pub use source2_demo_macros::*;
 
@@ -143,7 +145,7 @@ pub mod prelude {
 pub use crate::entity::field::{FieldRewriteResult, FieldValue, IntoFieldValue};
 pub use crate::entity::*;
 pub use crate::event::*;
-pub use crate::fields::{ClassFields, FieldSet};
+pub use crate::fields::ClassFields;
 pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
 pub use crate::string_table::{StringTable, StringTableRow, StringTables};
 pub use source2_demo_macros::*;
