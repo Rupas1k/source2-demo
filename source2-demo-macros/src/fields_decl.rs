@@ -262,24 +262,15 @@ mod tests {
     fn rejects_reserved_accessor_names() {
         for name in ["get", "new", "fields"] {
             let error = message(&format!(r#"Bad {{ {name}: u32 = "a" }}"#));
-            assert!(
-                error.contains(&format!("`{name}` is a reserved accessor name")),
-                "{error}"
-            );
+            assert!(error.contains(&format!("`{name}` is a reserved accessor name")), "{error}");
         }
     }
 
     #[test]
     fn checks_wildcard_shape_on_the_path() {
         let count = message(r#"Bad { kills[player, slot]: u32 = "players.*.kills" }"#);
-        assert!(
-            count.contains("field parameters must match wildcard count"),
-            "{count}"
-        );
+        assert!(count.contains("field parameters must match wildcard count"), "{count}");
         let partial = message(r#"Bad { kills[player]: u32 = "players.*x.kills" }"#);
-        assert!(
-            partial.contains("wildcard `*` must be its own path component"),
-            "{partial}"
-        );
+        assert!(partial.contains("wildcard `*` must be its own path component"), "{partial}");
     }
 }
