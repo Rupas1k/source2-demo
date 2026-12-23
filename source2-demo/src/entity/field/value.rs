@@ -27,7 +27,7 @@ use crate::error::FieldValueError;
 /// use source2_demo::prelude::*;
 ///
 /// # fn example(entity: &Entity) -> anyhow::Result<()> {
-/// let field_value = entity.get_property_by_name("m_iHealth")?;
+/// let field_value = entity.get_property("m_iHealth")?;
 /// let health: i32 = field_value.try_into()?;
 /// println!("Health: {}", health);
 /// # Ok(())

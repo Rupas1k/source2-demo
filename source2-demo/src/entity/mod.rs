@@ -306,13 +306,6 @@ impl Entity {
         &self.class
     }
 
-    /// See [`get_property`](Entity::get_property) - this method is deprecated
-    /// in favor of the more clearly named `get_property`.
-    #[deprecated]
-    pub fn get_property_by_name(&self, name: &str) -> Result<&FieldValue, EntityError> {
-        self.get_property_by_path(&self.class.serializer.get_path(name)?)
-    }
-
     /// Gets the value of an entity property by its name.
     ///
     /// This method looks up a property by its string name (e.g., "m_iHealth")

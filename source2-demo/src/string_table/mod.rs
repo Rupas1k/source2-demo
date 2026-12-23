@@ -172,13 +172,6 @@ impl StringTable {
         self.items.iter()
     }
 
-    /// See [`get_row`](StringTable::get_row) - this method is deprecated in
-    /// favor of the more clearly named `get_row`.
-    #[deprecated]
-    pub fn get_row_by_index(&self, idx: usize) -> Result<&StringTableRow, StringTableError> {
-        self.get_row(idx)
-    }
-
     /// Gets a specific row by its index in the string table.
     ///
     /// Each string table is essentially a list of key-value pairs.
