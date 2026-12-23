@@ -5130,6 +5130,38 @@ fn unrestricted_callbacks_require_full_state_and_updates_alone_never_limit_state
 
 #[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
 #[test]
+fn descriptor_only_callbacks_keep_full_state() {
+    use crate::prelude::*;
+
+    struct Health;
+    #[observer]
+    impl Health {
+        #[on_field_update(field = TargetFields::target)]
+        fn changed(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+            Ok(())
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.add_observer(Health);
+    assert!(observer.borrow().field_tracking_filter().is_none());
+    assert!(observer.borrow().tracked_field_sets().is_empty());
+    load_selection_classes(&mut parser);
+    assert!(parser
+        .context
+        .classes
+        .classes_vec
+        .iter()
+        .all(|class| class.selected.is_none()));
+    let class = &parser.context.classes.classes_vec[0];
+    let paths = observer.borrow().field_path_filter().unwrap();
+    assert!(paths(class, &class.serializer.get_path("target").unwrap()));
+    assert!(!paths(class, &class.serializer.get_path("first").unwrap()));
+}
+
+#[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
+#[test]
 fn declared_field_updates_select_only_that_path() {
     use crate::prelude::*;
 

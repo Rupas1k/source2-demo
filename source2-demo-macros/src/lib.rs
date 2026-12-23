@@ -1131,6 +1131,9 @@ pub fn track_fields(_attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// The parser captures metadata for writes needed by active handlers. With
 /// `#[track_fields]`, callback fields are included in the selection automatically.
+/// On its own, this attribute only filters which writes invoke the callback.
+/// Decoded entity state stays complete unless the observer also declares
+/// `#[track_fields]` or `#[on_entity(..., fields = ...)]`.
 /// A batch handler needs every write for its matching classes.
 /// Explicit capture predicates further restrict all handlers on that observer.
 #[cfg(feature = "entity-field-updates")]

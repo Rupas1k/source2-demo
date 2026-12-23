@@ -404,7 +404,8 @@ pub trait Observer {
     /// The third argument indicates whether the field can have descendants.
     /// Each match keeps that root and its whole subtree. Entity observers share
     /// the union of their selections. An entity observer without either a root filter
-    /// or tracked field sets requests full state for all observers.
+    /// or tracked field sets requests full state for all observers. A field-update
+    /// callback filters delivery and does not, by itself, select state.
     #[cfg(feature = "entity-field-selection")]
     fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
         None

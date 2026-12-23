@@ -55,7 +55,8 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 /// accessor returns `None`. Use a child path such as `players.*.hp` to read a
 /// value. Repeat the attribute to combine sets, or pass a list such as
 /// `fields = [HeroFields, PositionFields]`. Tracking does not subscribe to
-/// updates.
+/// updates. An `#[on_field_update]` predicate does not limit decoded state
+/// unless the observer also tracks fields.
 ///
 /// ```
 /// # #[cfg(feature = "entity-field-selection")]
