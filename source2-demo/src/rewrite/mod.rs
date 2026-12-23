@@ -280,7 +280,14 @@ where
             .zip(&self.entity_rewrite.filters)
             .filter(|(_, filter)| filter.enabled)
             .find_map(|(mut rewriter, _)| {
-                rewriter.replace_entity_field_by_path(ctx, event, entity, field_name, path, value)
+                rewriter.replace_entity_field_by_path(
+                    ctx,
+                    event,
+                    entity,
+                    field_name,
+                    Some(path),
+                    value,
+                )
             })
     }
 

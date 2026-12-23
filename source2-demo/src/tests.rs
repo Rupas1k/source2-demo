@@ -4659,7 +4659,7 @@ mod field_rewrite {
                 EntityEvents::Updated,
                 &entity,
                 "node.x",
-                &path,
+                Some(&path),
                 &FieldValue::Boolean(false),
             ),
             Some(FieldValue::Boolean(true))
@@ -4714,7 +4714,7 @@ mod field_rewrite {
                 EntityEvents::Updated,
                 &entity,
                 name,
-                path,
+                Some(path),
                 &FieldValue::Boolean(false),
             )
         };

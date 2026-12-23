@@ -198,6 +198,7 @@ pub trait DemoRewriter {
         None
     }
 
+    /// `path` is `None` when the caller only has a field name.
     #[doc(hidden)]
     fn replace_entity_field_by_path(
         &mut self,
@@ -205,7 +206,7 @@ pub trait DemoRewriter {
         event: EntityEvents,
         entity: &Entity,
         field_name: &str,
-        _path: &FieldPath,
+        _path: Option<&FieldPath>,
         value: &FieldValue,
     ) -> Option<FieldValue> {
         self.replace_entity_field(ctx, event, entity, field_name, value)
@@ -348,7 +349,7 @@ where
         event: EntityEvents,
         entity: &Entity,
         field_name: &str,
-        path: &FieldPath,
+        path: Option<&FieldPath>,
         value: &FieldValue,
     ) -> Option<FieldValue> {
         self.borrow_mut()

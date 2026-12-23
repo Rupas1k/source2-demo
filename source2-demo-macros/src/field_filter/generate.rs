@@ -63,10 +63,9 @@ pub(super) fn emit_update(predicate: &Predicate) -> TokenStream {
 pub(super) fn emit_rewrite_field(predicate: &Predicate) -> TokenStream {
     emit(predicate, &|atom| match atom {
         Predicate::Descriptor(expr) => quote! {
-            if *_field_path == ::source2_demo::__paths::FieldPath::default() {
-                #expr.matches(field_name)
-            } else {
-                #expr.matches_path(entity.class(), _field_path)
+            match _field_path {
+                Some(path) => #expr.matches_path(entity.class(), path),
+                None => #expr.matches(field_name),
             }
         },
         other => emit_predicate(&quote!(field_name), other),
