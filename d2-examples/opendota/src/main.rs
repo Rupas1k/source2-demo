@@ -344,17 +344,29 @@ impl App {
 }
 
 #[observer]
-#[track_fields(class = "CDOTA_PlayerResource", fields = PlayerFields)]
-#[track_fields(class = any("CDOTA_DataRadiant", "CDOTA_DataDire"), fields = TeamFields)]
-#[track_fields(class = "CDOTAGamerulesProxy", fields = DraftFields)]
 #[track_fields(OwnerFields)]
+#[track_fields(class = "CDOTA_PlayerResource", fields = PlayerFields)]
+#[track_fields(class = "CDOTAGamerulesProxy", fields = DraftFields)]
+#[track_fields(
+    class = any("CDOTA_DataRadiant", "CDOTA_DataDire"),
+    fields = TeamFields
+)]
 #[track_fields(
     class = starts_with("CDOTA_Unit_Hero_"),
     fields = [HeroFields, PositionFields]
 )]
-#[track_fields(class = starts_with("CDOTA_NPC_Observer_Ward"), fields = WardFields)]
 #[track_fields(
-    class = any("CDOTABaseAbility", starts_with("CDOTA_Ability"), "CDOTA_Item", "CDOTAItem", starts_with("CDOTA_Item_")),
+    class = starts_with("CDOTA_NPC_Observer_Ward"),
+    fields = WardFields
+)]
+#[track_fields(
+    class = any(
+        "CDOTABaseAbility",
+        starts_with("CDOTA_Ability"),
+        "CDOTA_Item",
+        "CDOTAItem",
+        starts_with("CDOTA_Item_")
+    ),
     fields = EquipmentFields
 )]
 #[uses_combat_log]
