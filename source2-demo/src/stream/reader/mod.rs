@@ -1,11 +1,13 @@
 pub(crate) mod field;
 mod framing;
 mod message;
+mod packet_entities;
 mod seekable;
 mod slice;
 mod traits;
 
 pub(crate) use super::field_path::FieldPathCodec;
+pub(crate) use packet_entities::PacketEntities;
 pub(crate) use traits::{BitsReader, MessageReader, OuterMessage};
 
 #[doc(hidden)]
