@@ -40,8 +40,8 @@ impl FieldReader {
     ) {
         let count = self.read_paths(reader);
         state.set_fields(&self.paths_buf[..count], |fp| {
-            let (decoder, vector_length) = serializer.get_decoder(fp);
-            (decoder.decode(reader), vector_length)
+            let (decoder, container) = serializer.get_decoder(fp);
+            (decoder.decode(reader), container)
         });
     }
 
@@ -88,11 +88,11 @@ impl FieldReader {
                     count
                 };
                 for fp in &paths[..last] {
-                    let (decoder, vector_length) = serializer.get_decoder(fp);
+                    let (decoder, container) = serializer.get_decoder(fp);
                     if selected(fp) {
                         state.set_fields_with(
                             std::slice::from_ref(fp),
-                            |_| (decoder.decode(reader), vector_length),
+                            |_| (decoder.decode(reader), container),
                             &mut on_write,
                         );
                     } else {
@@ -110,8 +110,8 @@ impl FieldReader {
         state.set_fields_with(
             &self.paths_buf[..count],
             |fp| {
-                let (decoder, vector_length) = serializer.get_decoder(fp);
-                (decoder.decode(reader), vector_length)
+                let (decoder, container) = serializer.get_decoder(fp);
+                (decoder.decode(reader), container)
             },
             on_write,
         );

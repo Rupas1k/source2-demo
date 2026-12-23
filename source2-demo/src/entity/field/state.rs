@@ -32,23 +32,23 @@ impl FieldState {
         Some(state)
     }
 
-    /// Sets the value at the path. Writing the length of a vector also drops
+    /// Writing a disabled pointer clears its descendants. A shorter vector drops
     /// the elements past the new length.
     #[inline]
-    pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue, vector_length: bool) {
-        Self::node(self.children.make_mut(), fp).store(v, vector_length);
+    pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue, container: bool) {
+        Self::node(self.children.make_mut(), fp).store(v, container);
     }
 
-    #[inline]
-    fn store(&mut self, value: FieldValue, vector_length: bool) {
-        if vector_length {
-            self.children.truncate(value.u32() as usize);
-        } else if matches!(value, FieldValue::Boolean(false)) {
-            // Only pointer presence flags can have both a boolean value and children.
-            // Detach this subtree without mutating a shared baseline.
-            self.children.shared = None;
+    #[inline(always)]
+    fn store(&mut self, value: FieldValue, container: bool) {
+        let stored = self.value.insert(value);
+        if container {
+            match stored {
+                FieldValue::Boolean(false) => self.children.truncate(0),
+                FieldValue::Boolean(true) => {}
+                value => self.children.truncate(value.u32() as usize),
+            }
         }
-        self.value = Some(value);
     }
 
     #[inline]
@@ -73,10 +73,10 @@ impl FieldState {
         // Detach a shared baseline only once for the entire update.
         let children = self.children.make_mut();
         for fp in paths {
-            let (value, vector_length) = decode(fp);
+            let (value, container) = decode(fp);
             let node = Self::node(children, fp);
             on_write(fp, &mut node.value, &value);
-            node.store(value, vector_length);
+            node.store(value, container);
         }
     }
 

@@ -75,19 +75,19 @@ impl EntityRewriteState {
         self.decoded_fields.clear();
         let cache = Self::class_cache(&mut self.filter_cache, class);
         entity.state.set_fields(&self.rewrite_paths, |fp| {
-            let (decoder, vector_length) = class.serializer.get_decoder(fp);
+            let (decoder, container) = class.serializer.get_decoder(fp);
             let value_start = bit_position(reader);
             let value = decoder.decode(reader);
             if let Some(name) = cache.matching_name(&self.filters, fp) {
                 self.decoded_fields.push(DecodedEntityField {
                     fp: *fp,
-                    vector_length,
+                    container,
                     name,
                     value_start,
                     value_end: bit_position(reader),
                 });
             }
-            (value, vector_length)
+            (value, container)
         });
     }
 }
@@ -289,8 +289,8 @@ where
             let serializer = &entity.class.serializer;
             if track {
                 entity.state.set_fields(paths, |fp| {
-                    let (decoder, vector_length) = serializer.get_decoder(fp);
-                    (decoder.decode(reader), vector_length)
+                    let (decoder, container) = serializer.get_decoder(fp);
+                    (decoder.decode(reader), container)
                 });
             } else {
                 for fp in paths {
@@ -305,7 +305,7 @@ where
         if !track {
             for i in 0..self.entity_rewrite.rewrite_paths.len() {
                 let fp = self.entity_rewrite.rewrite_paths[i];
-                let (decoder, vector_length) = entity.class.serializer.get_decoder(&fp);
+                let (decoder, container) = entity.class.serializer.get_decoder(&fp);
                 let cache = EntityRewriteState::class_cache(
                     &mut self.entity_rewrite.filter_cache,
                     &entity.class,
@@ -319,7 +319,7 @@ where
                 let value_end = bit_position(reader);
 
                 if let Some(next_value) = self.replace_entity_field(event, entity, &name, &value) {
-                    entity.state.set(&fp, next_value.clone(), vector_length);
+                    entity.state.set(&fp, next_value.clone(), container);
                     self.entity_rewrite.replacements.push(FieldReplacement {
                         length_index: self.entity_rewrite.length_index,
                         serializer: entity.class.serializer.clone(),
@@ -345,7 +345,7 @@ where
             if let Some(next_value) = replacement {
                 entity
                     .state
-                    .set(&field.fp, next_value.clone(), field.vector_length);
+                    .set(&field.fp, next_value.clone(), field.container);
                 self.entity_rewrite.replacements.push(FieldReplacement {
                     length_index: self.entity_rewrite.length_index,
                     serializer: entity.class.serializer.clone(),

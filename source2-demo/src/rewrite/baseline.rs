@@ -108,7 +108,7 @@ where
                     &mut writer,
                 )?;
                 decoder.encode(&mut writer, &next_value)?;
-                entity.state.set(&field.fp, next_value, field.vector_length);
+                entity.state.set(&field.fp, next_value, field.container);
                 copy_start = field.value_end;
             }
         }

@@ -169,8 +169,8 @@ impl Serializer {
         }
     }
 
-    /// Returns the decoder for the field at the path, and whether the path ends
-    /// at the length of a vector.
+    /// Returns the decoder and whether this write updates a container
+    /// (a vector length or pointer presence flag).
     #[inline]
     pub(crate) fn get_decoder(&self, fp: &FieldPath) -> (&FieldDecoder, bool) {
         let mut field = &self.fields[fp.path[0] as usize];
@@ -194,7 +194,7 @@ impl Serializer {
                 }
                 FieldModel::Pointer(serializer) => {
                     if i > fp.last_index() {
-                        return (&field.decoder, false);
+                        return (&field.decoder, true);
                     }
                     field = &serializer.fields[fp.path[i] as usize];
                 }

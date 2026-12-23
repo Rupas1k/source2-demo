@@ -2797,7 +2797,7 @@ fn field_decoder_distinguishes_container_and_element_paths() {
     path.inc_curr(1);
     assert!(matches!(
         serializer.get_decoder(&path),
-        (&FieldDecoder::Boolean, false)
+        (&FieldDecoder::Boolean, true)
     ));
     path.push(0);
     assert!(matches!(
@@ -3245,26 +3245,27 @@ mod field_names {
         schema.fields.push(pointer);
         let parent = schema.get_path("body").unwrap();
         let x = schema.get_path("body.x").unwrap();
+        let container = schema.get_decoder(&parent).1;
         let mut baseline = FieldState::default();
-        baseline.set(&parent, Boolean(true), false);
+        baseline.set(&parent, Boolean(true), container);
         baseline.set(&x, Unsigned32(77), false);
         for batched in [true, false] {
             let mut state = baseline.clone();
             if batched {
                 state.set_fields_with(
                     &[parent],
-                    |_| (Boolean(false), false),
+                    |_| (Boolean(false), container),
                     |_, old, new| {
                         assert_eq!(*old, Some(Boolean(true)));
                         assert_eq!(new, &Boolean(false));
                     },
                 );
             } else {
-                state.set(&parent, Boolean(false), false);
+                state.set(&parent, Boolean(false), container);
             }
             assert_eq!(state.get_value(&parent), Some(&Boolean(false)));
             assert_eq!(state.get_value(&x), None);
-            state.set(&parent, Boolean(true), false);
+            state.set(&parent, Boolean(true), container);
             assert_eq!(state.get_value(&x), None);
             state.set(&x, Unsigned32(22), false);
             assert_eq!(state.get_value(&x), Some(&Unsigned32(22)));
