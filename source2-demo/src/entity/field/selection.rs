@@ -122,10 +122,13 @@ impl Class {
                 }
                 for parts in paths {
                     let mut wildcards = 0u8;
-                    let Some(path) = self.serializer.resolve_path(parts.iter().copied(), |slot| {
-                        wildcards |= 1 << slot;
-                        Some(())
-                    }) else {
+                    let Some(path) =
+                        self.serializer
+                            .resolve_path(parts.iter().copied(), true, |slot| {
+                                wildcards |= 1 << slot;
+                                Some(())
+                            })
+                    else {
                         continue;
                     };
                     mask.insert(count, path.path[0], &path.as_slice()[1..], wildcards >> 1);

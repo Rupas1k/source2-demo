@@ -225,7 +225,7 @@ impl Serializer {
     ) -> Option<(FieldPath, [u8; N])> {
         let mut slots = [0; N];
         let mut next = slots.iter_mut();
-        let fp = self.resolve_path(parts, |slot| {
+        let fp = self.resolve_path(parts, false, |slot| {
             *next.next()? = slot;
             Some(())
         })?;
@@ -235,6 +235,7 @@ impl Serializer {
     pub(crate) fn resolve_path<'a>(
         &self,
         parts: impl Iterator<Item = Segment<'a>> + Clone,
+        allow_subtree: bool,
         mut wildcard: impl FnMut(u8) -> Option<()>,
     ) -> Option<FieldPath> {
         let mut parts = parts.peekable();
@@ -278,6 +279,10 @@ impl Serializer {
                     };
                     *fp.path.get_mut(usize::from(fp.last))? = value;
                     if let FieldModel::Vector(inner) = &field.model {
+                        // A structured element is a selectable subtree, not a scalar handle.
+                        if allow_subtree && parts.peek().is_none() {
+                            break;
+                        }
                         serializer = inner;
                         fp.last += 1;
                     } else {

@@ -193,9 +193,12 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 ///
 /// With the `entity-field-selection` feature, the same declaration can select
 /// state. Nested paths retain their ancestors and the requested children. A
-/// wildcard selects every index at that level. Repeat the
-/// attribute to combine sets. Tracking does not create
-/// handles or subscribe to updates.
+/// wildcard selects every index at that level. A path ending at a structured
+/// vector element such as `players.0003` or `players.*` retains all descendants
+/// of the matching elements. The element has no scalar value, so its generated
+/// accessor returns `None`. Use a child path such as `players.*.hp` to read a
+/// value. Repeat the attribute to combine sets. Tracking does not subscribe to
+/// updates.
 ///
 /// ```
 /// # #[cfg(feature = "entity-field-selection")]

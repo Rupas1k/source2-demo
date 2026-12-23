@@ -2915,6 +2915,98 @@ mod field_names {
 
     #[cfg(feature = "entity-field-selection")]
     #[test]
+    fn selection_can_end_at_a_structured_vector_element() {
+        use crate::parser::FieldSelection;
+        use crate::{Class, Entity, FieldSet};
+        crate::fields! {
+            Fixed {
+                row: u32 = "players.0003",
+                health[player]: u32 = "players.*.hp",
+            }
+        }
+        crate::fields! { All { row[player]: u32 = "players.*" } }
+        let mut child = Serializer::default();
+        child.fields.push(field("hp", FieldModel::Value));
+        child.fields.push(field("items", FieldModel::Array));
+        let mut schema = Serializer::default();
+        schema
+            .fields
+            .push(field("players", FieldModel::Vector(child.into())));
+        let class = Rc::new(Class::new(1, "Team".into(), schema.into()));
+        let fixed = class.selection_mask(&[FieldSelection {
+            roots: None,
+            sets: &[(|_| true, Fixed::COMPILED)],
+        }]);
+        let all = class.selection_mask(&[FieldSelection {
+            roots: None,
+            sets: &[(|_| true, All::COMPILED)],
+        }]);
+        for name in [
+            "players",
+            "players.0001.hp",
+            "players.0003.hp",
+            "players.0003.items.0001",
+        ] {
+            let path = class.serializer.get_path(name).unwrap();
+            assert!(fixed.retains(&path));
+            assert!(all.retains(&path));
+        }
+        let other = class
+            .serializer
+            .get_path("players.0001.items.0001")
+            .unwrap();
+        assert!(!fixed.retains(&other));
+        assert!(all.retains(&other));
+        let entity = Entity::new(0, 1, class.clone(), Default::default());
+        assert_eq!(Fixed::new(&class).row(&entity), None);
+        assert_eq!(Fixed::new(&class).health(&entity, 3), None);
+        assert_eq!(All::new(&class).row(&entity, 1), None);
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[test]
+    fn selected_value_vector_truncates_without_mutating_the_baseline() {
+        use crate::entity::field::FieldState;
+        use crate::parser::FieldSelection;
+        use crate::{Class, Entity, FieldSet, FieldValue};
+        crate::fields! { Slots { item: u32 = "items.0003" } }
+        let mut schema = Serializer::default();
+        schema.fields.push(field(
+            "items",
+            FieldModel::ValueVector(FieldDecoder::Unsigned32),
+        ));
+        let class = Rc::new(Class::new(1, "Team".into(), schema.into()));
+        let mask = class.selection_mask(&[FieldSelection {
+            roots: None,
+            sets: &[(|_| true, Slots::COMPILED)],
+        }]);
+        let len = class.serializer.get_path("items").unwrap();
+        let item = class.serializer.get_path("items.0003").unwrap();
+        assert!(mask.retains(&len) && mask.retains(&item));
+        assert!(!mask.retains(&class.serializer.get_path("items.0002").unwrap()));
+        let mut baseline = FieldState::default();
+        baseline.set(
+            &item,
+            FieldValue::Unsigned32(7),
+            class.serializer.get_decoder(&item).1,
+        );
+        let slots = Slots::new(&class);
+        for length in [0, 2] {
+            let mut entity = Entity::new(0, 1, class.clone(), baseline.clone());
+            assert_eq!(slots.item(&entity), Some(7));
+            for n in [length, 5] {
+                entity.state.set(
+                    &len,
+                    FieldValue::Unsigned32(n),
+                    class.serializer.get_decoder(&len).1,
+                );
+                assert_eq!(slots.item(&entity), None);
+            }
+        }
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[test]
     fn nested_selection_skips_siblings_and_preserves_payload_alignment() {
         use crate::entity::field::FieldState;
         use crate::parser::FieldSelection;
