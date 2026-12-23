@@ -1516,6 +1516,38 @@ fn replacement_invalidates_the_decoded_baseline() {
 }
 
 #[test]
+fn stale_entity_handles_do_not_resolve_after_index_reuse() {
+    use crate::error::EntityError;
+
+    let class = crate::Class::new(0, "CTest".into(), Default::default());
+    let mut entities = crate::Entities::default();
+    let index = 66;
+    entities.entities_vec[index] = Entity::new(index as u32, 341, class.into(), Default::default());
+    let handle = entities.entities_vec[index].handle();
+    assert_eq!(handle, 5_587_010);
+    assert_eq!(
+        entities.get_by_handle(handle as usize).unwrap().handle(),
+        handle
+    );
+    assert!(entities.get_by_handle(index).is_err());
+
+    let stale = handle ^ (2 << 14);
+    assert_eq!(stale, 5_619_778);
+    assert!(matches!(
+        entities.get_by_handle(stale as usize),
+        Err(EntityError::HandleNotFound(found)) if found == stale as usize
+    ));
+
+    entities.entities_vec[index].serial = 343;
+    assert!(entities.get_by_handle(handle as usize).is_err());
+    let reused = entities.entities_vec[index].handle();
+    assert_eq!(
+        entities.get_by_handle(reused as usize).unwrap().serial(),
+        343
+    );
+}
+
+#[test]
 fn parser_run_to_end_dispatches_demo_tick_and_stop_observers() {
     let replay = replay_with_playback_ticks(
         20,

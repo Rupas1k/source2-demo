@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{bail, Context as _, Result};
 
 use source2_demo::prelude::*;
 
@@ -14,7 +14,7 @@ impl Singleton {
     pub fn get<'a>(&self, ctx: &'a Context, class: &str) -> Result<&'a Entity> {
         if let Some(handle) = self.handle.get() {
             if let Ok(entity) = ctx.entities().get_by_handle(handle as usize) {
-                if entity.handle() == handle && entity.class().name() == class {
+                if entity.class().name() == class {
                     return Ok(entity);
                 }
             }

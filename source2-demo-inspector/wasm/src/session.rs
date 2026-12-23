@@ -141,7 +141,6 @@ impl ReplaySession {
             .entities()
             .get_by_handle(handle as usize)
             .ok()
-            .filter(|entity| entity.handle() == handle)
             .map(Entity::index)
     }
 
@@ -187,10 +186,7 @@ impl ReplaySession {
                     index,
                     name: name.clone(),
                     field: field.name,
-                    value: field
-                        .value
-                        .map(format_field_value)
-                        .unwrap_or_default(),
+                    value: field.value.map(format_field_value).unwrap_or_default(),
                 });
             }
         }

@@ -33,13 +33,13 @@ impl DamageEvents {
 
         let victim_class = ctx
             .entities()
-            .get_by_handle(msg.entindex_victim() as usize)?
+            .get_by_index(msg.entindex_victim() as usize)?
             .class()
             .name();
 
         let attacker_class = ctx
             .entities()
-            .get_by_handle(msg.entindex_attacker() as usize)?
+            .get_by_index(msg.entindex_attacker() as usize)?
             .class()
             .name();
 
