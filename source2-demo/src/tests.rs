@@ -3234,6 +3234,45 @@ mod field_names {
     }
 
     #[test]
+    fn disabling_a_pointer_detaches_its_children_from_the_baseline() {
+        use crate::entity::field::FieldState;
+        use crate::FieldValue::{Boolean, Unsigned32};
+        let mut body = Serializer::default();
+        body.fields.push(field("x", FieldModel::Value));
+        let mut schema = Serializer::default();
+        let mut pointer = field("body", FieldModel::Pointer(body.into()));
+        Rc::get_mut(&mut pointer).unwrap().decoder = FieldDecoder::Boolean;
+        schema.fields.push(pointer);
+        let parent = schema.get_path("body").unwrap();
+        let x = schema.get_path("body.x").unwrap();
+        let mut baseline = FieldState::default();
+        baseline.set(&parent, Boolean(true), false);
+        baseline.set(&x, Unsigned32(77), false);
+        for batched in [true, false] {
+            let mut state = baseline.clone();
+            if batched {
+                state.set_fields_with(
+                    &[parent],
+                    |_| (Boolean(false), false),
+                    |_, old, new| {
+                        assert_eq!(*old, Some(Boolean(true)));
+                        assert_eq!(new, &Boolean(false));
+                    },
+                );
+            } else {
+                state.set(&parent, Boolean(false), false);
+            }
+            assert_eq!(state.get_value(&parent), Some(&Boolean(false)));
+            assert_eq!(state.get_value(&x), None);
+            state.set(&parent, Boolean(true), false);
+            assert_eq!(state.get_value(&x), None);
+            state.set(&x, Unsigned32(22), false);
+            assert_eq!(state.get_value(&x), Some(&Unsigned32(22)));
+            assert_eq!(baseline.get_value(&x), Some(&Unsigned32(77)));
+        }
+    }
+
+    #[test]
     fn field_handles_follow_values_and_reject_other_classes_and_replays() {
         use crate::{Class, Entity, FieldValue};
 

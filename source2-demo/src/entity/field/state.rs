@@ -36,12 +36,19 @@ impl FieldState {
     /// the elements past the new length.
     #[inline]
     pub(crate) fn set(&mut self, fp: &FieldPath, v: FieldValue, vector_length: bool) {
-        let length = vector_length.then(|| v.u32() as usize);
-        let node = Self::node(self.children.make_mut(), fp);
-        node.value = Some(v);
-        if let Some(length) = length {
-            node.children.truncate(length);
+        Self::node(self.children.make_mut(), fp).store(v, vector_length);
+    }
+
+    #[inline]
+    fn store(&mut self, value: FieldValue, vector_length: bool) {
+        if vector_length {
+            self.children.truncate(value.u32() as usize);
+        } else if matches!(value, FieldValue::Boolean(false)) {
+            // Only pointer presence flags can have both a boolean value and children.
+            // Detach this subtree without mutating a shared baseline.
+            self.children.shared = None;
         }
+        self.value = Some(value);
     }
 
     #[inline]
@@ -69,11 +76,7 @@ impl FieldState {
             let (value, vector_length) = decode(fp);
             let node = Self::node(children, fp);
             on_write(fp, &mut node.value, &value);
-            let length = vector_length.then(|| value.u32() as usize);
-            node.value = Some(value);
-            if let Some(length) = length {
-                node.children.truncate(length);
-            }
+            node.store(value, vector_length);
         }
     }
 
