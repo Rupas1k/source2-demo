@@ -1380,6 +1380,57 @@ fn baseline_ids(parser: &Parser<'_>) -> Vec<i32> {
 }
 
 #[test]
+#[should_panic(expected = "register entity observers before parsing begins")]
+fn late_entity_observer_registration_panics() {
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemPacket, 5, demo_packet_payload(&[])),
+        ],
+    );
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    parser.jump_to_tick(1).unwrap();
+    parser.add_observer(KeepEntities);
+}
+
+#[test]
+fn stateless_observers_can_register_after_a_jump() {
+    use crate::prelude::*;
+
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemPacket, 5, demo_packet_payload(&[])),
+            (EDemoCommands::DemStop, 10, Vec::new()),
+        ],
+    );
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    parser.jump_to_tick(1).unwrap();
+
+    #[derive(Default)]
+    struct Ticks(u32);
+    #[observer]
+    impl Ticks {
+        #[on_tick_start]
+        fn tick(&mut self) -> ObserverResult {
+            self.0 += 1;
+            Ok(())
+        }
+    }
+
+    let ticks = parser.register_observer::<Ticks>();
+    parser.run_to_tick(5).unwrap();
+    assert_eq!(ticks.borrow().0, 1);
+
+    let mut tracked = Parser::from_slice(&replay).unwrap();
+    tracked.register_observer::<KeepEntities>();
+    tracked.jump_to_tick(1).unwrap();
+    tracked.register_observer::<KeepEntities>();
+}
+
+#[test]
 fn backward_jump_clears_baseline_state() {
     let replay = baseline_replay();
     let mut parser = Parser::from_slice(&replay).unwrap();

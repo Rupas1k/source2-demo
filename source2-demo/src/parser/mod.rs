@@ -404,14 +404,27 @@ where
     /// in registration order.
     ///
     /// # Panics
-    /// Adding an entity observer after classes have loaded with selective
-    /// tracking would require reconstructing skipped fields and panics.
+    /// The first observer that reads entity state must be registered before
+    /// parsing begins. Register it before [`run_to_tick`](crate::DemoRunner::run_to_tick),
+    /// [`run_to_end`](crate::DemoRunner::run_to_end), or
+    /// [`jump_to_tick`](crate::DemoRunner::jump_to_tick). Entity packets are
+    /// skipped until something asks for them, so that observer cannot rebuild
+    /// state that was never decoded. A later entity observer is accepted while
+    /// entity state is already being decoded. Observers that do not read
+    /// entities can be added at any time. Adding an entity observer after
+    /// classes have loaded with selective tracking also panics.
     pub fn add_observer<T>(&mut self, observer: T) -> Rc<RefCell<T>>
     where
         T: Observer + 'a,
     {
         let rc = Rc::new(RefCell::new(observer));
         let mask = rc.borrow().interests();
+        if mask.contains(Interests::ENTITY_STATE) && self.prologue_completed {
+            assert!(
+                self.global_mask.contains(Interests::ENTITY_STATE),
+                "register entity observers before parsing begins"
+            );
+        }
         #[cfg(feature = "entity-field-selection")]
         if mask.contains(Interests::ENTITY_STATE) {
             let first = !self.global_mask.contains(Interests::ENTITY_STATE);

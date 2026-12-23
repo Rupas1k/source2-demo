@@ -80,7 +80,13 @@ pub trait DemoRunner {
     /// calling observers for intermediate events. Useful for jumping to
     /// a specific point in a replay quickly.
     ///
-    /// After jumping, you can continue parsing normally with observers active.
+    /// After jumping, continue with [`run_to_tick`](DemoRunner::run_to_tick) or
+    /// [`run_to_end`](DemoRunner::run_to_end). The first observer that reads
+    /// entity state must already be registered. A jump does not decode entities
+    /// nobody asked for, and registering that first observer later cannot
+    /// rebuild the missing state. Another entity observer can be registered
+    /// later while entity state is already being decoded. Observers that do not
+    /// read entities can still be registered after the jump.
     ///
     /// # Arguments
     ///
@@ -99,11 +105,9 @@ pub trait DemoRunner {
     /// let replay = std::fs::File::open("replay.dem")?;
     /// let mut parser = Parser::from_reader(&replay)?;
     ///
-    /// // Jump to 10 minutes in
-    /// parser.jump_to_tick(18000)?;
-    ///
-    /// // Now register observers and continue
+    /// // Register entity observers before any parsing, including a jump.
     /// parser.register_observer::<MyObserver>();
+    /// parser.jump_to_tick(18000)?;
     /// parser.run_to_tick(20000)?;
     /// # Ok(())
     /// # }
