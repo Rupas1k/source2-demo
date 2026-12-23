@@ -189,6 +189,9 @@ impl<R: MessageReader> Parser<'_, R> {
         self.tick_finalized = false;
         self.reader.seek_command(16)?;
         self.context.clear_entities_and_tables();
+        // Classes, serializers, and replay metadata stay. Baselines are replay
+        // position state and are rebuilt from the commands read after this.
+        self.context.baselines = Default::default();
         Ok(())
     }
 

@@ -370,8 +370,9 @@ use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Pa
 use crate::proto::CitadelUserMessageIds;
 use crate::proto::{
     csvc_msg_game_event, csvc_msg_game_event_list, CDemoFileInfo, CDemoPacket, CNetMsgTick,
-    CSvcMsgGameEvent, CSvcMsgGameEventList, CSvcMsgServerInfo, CUserMessageSayText2,
-    EBaseGameEvents, EBaseUserMessages, EDemoCommands, Message, NetMessages, SvcMessages,
+    CSvcMsgCreateStringTable, CSvcMsgGameEvent, CSvcMsgGameEventList, CSvcMsgServerInfo,
+    CSvcMsgUpdateStringTable, CUserMessageSayText2, EBaseGameEvents, EBaseUserMessages,
+    EDemoCommands, Message, NetMessages, SvcMessages,
 };
 #[cfg(feature = "dota")]
 use crate::proto::{CDotaUserMsgChatMessage, EDotaUserMessages};
@@ -386,7 +387,7 @@ use crate::CombatLogEntry;
 use crate::{Entity, FieldValue, GameEvent, StringTable};
 use bitter::{BitReader, LittleEndianReader};
 use source2_demo_macros::{
-    observer, on_game_event, on_message, rewrite_demo_message, rewrite_field,
+    observer, on_entity, on_game_event, on_message, rewrite_demo_message, rewrite_field,
     rewrite_packet_message, rewriter, wants_full_packet_snapshot,
 };
 use std::io::Cursor;
@@ -1305,6 +1306,162 @@ fn parser_jump_to_zero_keeps_first_gameplay_tick_available() {
     parser.jump_to_tick(0).unwrap();
     assert_eq!(parser.context().tick(), 0);
     assert_eq!(parser.replay_position(), start);
+}
+
+#[derive(Default)]
+struct KeepEntities;
+
+#[observer]
+impl KeepEntities {
+    #[on_entity]
+    fn entity(&mut self, _: &Entity) -> ObserverResult {
+        Ok(())
+    }
+}
+
+fn baseline_entry(sequential: bool, key: &str, value: u8) -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut bits = BitstreamWriter::new(&mut data);
+    bits.write_bit(sequential).unwrap();
+    if !sequential {
+        bits.write_var_u32(0).unwrap();
+    }
+    bits.write_bit(true).unwrap();
+    bits.write_bit(false).unwrap();
+    for byte in key.bytes() {
+        bits.write_bits(8, u64::from(byte)).unwrap();
+    }
+    bits.write_bits(8, 0).unwrap();
+    bits.write_bit(true).unwrap();
+    bits.write_bits(17, 1).unwrap();
+    bits.write_bits(8, u64::from(value)).unwrap();
+    bits.flush().unwrap();
+    drop(bits);
+    data
+}
+
+fn baseline_replay() -> Vec<u8> {
+    let created = CSvcMsgCreateStringTable {
+        name: Some("instancebaseline".into()),
+        num_entries: Some(1),
+        string_data: Some(baseline_entry(true, "0", 1)),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    let updated = CSvcMsgUpdateStringTable {
+        table_id: Some(0),
+        num_changed_entries: Some(1),
+        string_data: Some(baseline_entry(false, "1", 2)),
+    }
+    .encode_to_vec();
+    replay_with_playback_ticks(
+        20,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (
+                EDemoCommands::DemPacket,
+                1,
+                demo_packet_payload(&[(SvcMessages::SvcCreateStringTable as i32, &created)]),
+            ),
+            (
+                EDemoCommands::DemPacket,
+                5,
+                demo_packet_payload(&[(SvcMessages::SvcUpdateStringTable as i32, &updated)]),
+            ),
+            (EDemoCommands::DemStop, 10, Vec::new()),
+        ],
+    )
+}
+
+fn baseline_ids(parser: &Parser<'_>) -> Vec<i32> {
+    let mut ids: Vec<i32> = parser.context.baselines.baselines.keys().copied().collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn backward_jump_clears_baseline_state() {
+    let replay = baseline_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    parser.register_observer::<KeepEntities>();
+    parser.jump_to_tick(5).unwrap();
+    assert_eq!(baseline_ids(&parser), vec![0, 1]);
+    parser
+        .context
+        .baselines
+        .states
+        .insert(1, crate::entity::field::FieldState::default());
+
+    parser.jump_to_tick(1).unwrap();
+    assert_eq!(baseline_ids(&parser), vec![0]);
+    assert!(parser.context.baselines.states.is_empty());
+}
+
+#[test]
+fn sequential_and_jumped_baselines_match() {
+    let replay = baseline_replay();
+    for tick in [1, 5] {
+        let mut sequential = Parser::from_slice(&replay).unwrap();
+        sequential.register_observer::<KeepEntities>();
+        sequential.run_to_tick(tick).unwrap();
+
+        let mut jumped = Parser::from_slice(&replay).unwrap();
+        jumped.register_observer::<KeepEntities>();
+        jumped.jump_to_tick(tick).unwrap();
+        assert_eq!(baseline_ids(&sequential), baseline_ids(&jumped));
+    }
+}
+
+#[test]
+fn replacement_invalidates_the_decoded_baseline() {
+    use crate::entity::field::{
+        FieldDecoder, FieldModel, FieldState, FieldType, Serializer, SerializerField,
+    };
+    use crate::stream::reader::FieldReader;
+
+    let mut serializer = Serializer::default();
+    for name in ["first", "target", "last"] {
+        serializer.fields.push(std::rc::Rc::new(SerializerField {
+            var_name: name.into(),
+            send_node: None,
+            field_type: std::rc::Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+    }
+    let serializer = std::rc::Rc::new(serializer);
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let path = serializer.get_path("target").unwrap();
+    let decode = |input: u8| {
+        let mut state = FieldState::default();
+        FieldReader::default().read_fields(
+            &mut SliceReader::new(&[input]),
+            &serializer,
+            &mut state,
+        );
+        state
+    };
+    let input = 0b1010_1000;
+    let edited = input | (1 << 6);
+    parser.context.baselines.add_baseline(0, vec![input].into());
+    parser.context.baselines.states.insert(0, decode(input));
+    parser
+        .context
+        .baselines
+        .add_baseline(0, vec![edited].into());
+    let encoded = parser.context.baselines.baselines[&0][0];
+    let current = parser
+        .context
+        .baselines
+        .states
+        .entry(0)
+        .or_insert_with(|| decode(encoded));
+    assert_eq!(current.get_value(&path), decode(edited).get_value(&path));
+    assert_ne!(
+        decode(input).get_value(&path),
+        decode(edited).get_value(&path)
+    );
 }
 
 #[test]
