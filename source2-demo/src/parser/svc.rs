@@ -26,10 +26,7 @@ pub trait SvcMsg {
         string_table: CSvcMsgUpdateStringTable,
     ) -> Result<(), ParserError>;
 
-    fn packet_entities(
-        &mut self,
-        packet_entities: CSvcMsgPacketEntities,
-    ) -> Result<(), ParserError>;
+    fn packet_entities(&mut self, msg: &[u8]) -> Result<(), ParserError>;
 
     fn entity_created(
         &mut self,
@@ -156,10 +153,8 @@ where
         Ok(())
     }
 
-    fn packet_entities(
-        &mut self,
-        packet_entities: CSvcMsgPacketEntities,
-    ) -> Result<(), ParserError> {
+    fn packet_entities(&mut self, msg: &[u8]) -> Result<(), ParserError> {
+        let packet_entities = PacketEntities::parse(msg)?;
         #[cfg(feature = "entity-field-selection")]
         if !self.field_selection.is_empty() {
             return self.decode_entities::<true>(&packet_entities);
@@ -282,19 +277,71 @@ where
     }
 }
 
+/// The three `CSVCMsg_PacketEntities` fields the entity decoder reads.
+///
+/// The bytes stay in the packet buffer. Prost would copy `entity_data` and
+/// `serialized_entities` into new vectors on every packet.
+struct PacketEntities<'a> {
+    updated_entries: i32,
+    entity_data: &'a [u8],
+    serialized_entities: &'a [u8],
+}
+
+impl<'a> PacketEntities<'a> {
+    fn parse(mut buf: &'a [u8]) -> Result<Self, ParserError> {
+        use source2_demo_protobufs::prost::encoding::{
+            check_wire_type, decode_key, decode_length_delimiter, decode_varint, skip_field,
+            DecodeContext, WireType,
+        };
+
+        let mut updated_entries = 0i32;
+        let mut entity_data: &'a [u8] = &[];
+        let mut serialized_entities: &'a [u8] = &[];
+        while !buf.is_empty() {
+            let (tag, wire_type) = decode_key(&mut buf)?;
+            match tag {
+                2 => {
+                    check_wire_type(WireType::Varint, wire_type)?;
+                    updated_entries = decode_varint(&mut buf)? as i32;
+                }
+                7 | 13 => {
+                    check_wire_type(WireType::LengthDelimited, wire_type)?;
+                    let len = decode_length_delimiter(&mut buf)?;
+                    if len > buf.len() {
+                        return Err(ParserError::InvalidFrame("truncated packet entities"));
+                    }
+                    let (data, rest) = buf.split_at(len);
+                    buf = rest;
+                    if tag == 7 {
+                        entity_data = data;
+                    } else {
+                        serialized_entities = data;
+                    }
+                }
+                _ => skip_field(wire_type, tag, &mut buf, DecodeContext::default())?,
+            }
+        }
+        Ok(Self {
+            updated_entries,
+            entity_data,
+            serialized_entities,
+        })
+    }
+}
+
 impl<R: MessageReader> Parser<'_, R> {
     // Choose the decoding path once per packet so full state needs no per-entity filter checks.
     fn decode_entities<const SELECT: bool>(
         &mut self,
-        packet_entities: &CSvcMsgPacketEntities,
+        packet_entities: &PacketEntities<'_>,
     ) -> Result<(), ParserError> {
-        let mut reader = SliceReader::new(packet_entities.entity_data());
-        let mut lengths = packet_entities.serialized_entities();
+        let mut reader = SliceReader::new(packet_entities.entity_data);
+        let mut lengths = packet_entities.serialized_entities;
         let use_lengths = SELECT && !lengths.is_empty();
 
         let mut index = usize::MAX;
 
-        for _ in 0..packet_entities.updated_entries() {
+        for _ in 0..packet_entities.updated_entries {
             index = index.wrapping_add((reader.read_ubit_var() + 1) as usize);
 
             let cmd = reader.read_bits(2);

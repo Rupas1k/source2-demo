@@ -134,7 +134,7 @@ where
                 }
             }
             SvcMessages::SvcPacketEntities if self.anyone_interested(Interests::ENTITY_STATE) => {
-                self.packet_entities(CSvcMsgPacketEntities::decode(msg)?)?
+                self.packet_entities(msg)?
             }
             _ => {}
         }
