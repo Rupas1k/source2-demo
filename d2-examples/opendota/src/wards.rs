@@ -80,10 +80,6 @@ impl Default for Wards {
 
 #[allow(unused_variables)]
 #[observer]
-#[track_fields(
-    class = starts_with("CDOTA_NPC_Observer_Ward"),
-    fields = LifeFields
-)]
 #[uses_combat_log]
 impl Wards {
     #[on_tick_end]
@@ -120,7 +116,10 @@ impl Wards {
         Ok(())
     }
 
-    #[on_entity(class = any("CDOTA_NPC_Observer_Ward", "CDOTA_NPC_Observer_Ward_TrueSight"))]
+    #[on_entity(
+        class = any("CDOTA_NPC_Observer_Ward", "CDOTA_NPC_Observer_Ward_TrueSight"),
+        fields = LifeFields
+    )]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
         match event {
             EntityEvents::Created | EntityEvents::Updated => {

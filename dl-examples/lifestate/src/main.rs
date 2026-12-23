@@ -24,9 +24,8 @@ impl Default for LifeState {
 }
 
 #[observer]
-#[track_fields(LifeFields)]
 impl LifeState {
-    #[on_entity]
+    #[on_entity(fields = LifeFields)]
     fn handle_entities(&mut self, ctx: &Context, entity: &Entity) -> ObserverResult {
         if let Some(new_state) = LifeFields::get(entity).life_state() {
             let old_state: i32 = *self.current_life_state.get(&entity.index()).unwrap_or(&2);

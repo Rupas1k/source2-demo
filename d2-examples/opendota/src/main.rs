@@ -348,16 +348,14 @@ impl App {
 #[track_fields(class = any("CDOTA_DataRadiant", "CDOTA_DataDire"), fields = TeamFields)]
 #[track_fields(class = "CDOTAGamerulesProxy", fields = DraftFields)]
 #[track_fields(OwnerFields)]
-#[track_fields(class = starts_with("CDOTA_Unit_Hero_"), fields = HeroFields)]
-#[track_fields(class = starts_with("CDOTA_Unit_Hero_"), fields = PositionFields)]
+#[track_fields(
+    class = starts_with("CDOTA_Unit_Hero_"),
+    fields = [HeroFields, PositionFields]
+)]
 #[track_fields(class = starts_with("CDOTA_NPC_Observer_Ward"), fields = WardFields)]
 #[track_fields(
     class = any("CDOTABaseAbility", starts_with("CDOTA_Ability"), "CDOTA_Item", "CDOTAItem", starts_with("CDOTA_Item_")),
     fields = EquipmentFields
-)]
-#[track_fields(
-    class = any("CDOTAWearableItem", "CDOTA_Item", "CDOTAItem", starts_with("CDOTA_Item_")),
-    fields = DropFields
 )]
 #[uses_combat_log]
 impl App {
@@ -779,7 +777,10 @@ impl App {
         Ok(())
     }
 
-    #[on_entity(class = any("CDOTAWearableItem", starts_with("CDOTA_Item_")))]
+    #[on_entity(
+        class = any("CDOTAWearableItem", starts_with("CDOTA_Item_")),
+        fields = DropFields
+    )]
     fn on_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> ObserverResult {
         if event == EntityEvents::Created {
             let entity_name = entity.class().name();
