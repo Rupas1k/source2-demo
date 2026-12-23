@@ -7,6 +7,12 @@ fields! {
     }
 }
 
+fields! {
+    HeroFields {
+        health: i32 = "m_iHealth",
+    }
+}
+
 #[derive(Default)]
 struct HeroHealth;
 
@@ -25,10 +31,10 @@ impl HeroHealth {
         LifeFields::get(entity).life_state() == Some(0)
     }
 
-    // The callback adds health to the selection automatically.
+    // The descriptor adds health to the selection automatically.
     #[on_field_update(
         class = starts_with("CDOTA_Unit_Hero_"),
-        field = ends_with("m_iHealth")
+        field = HeroFields::health
     )]
     fn health(
         &mut self,

@@ -858,6 +858,9 @@ pub fn replace_entity_field(attr: TokenStream, item: TokenStream) -> TokenStream
 /// `Option<T>` to rewrite with `Some(value)` or leave the field unchanged with
 /// `None`. The replacement must convert into `FieldValue`.
 ///
+/// `field` accepts the same predicates as `on_field_update`, including a
+/// `fields!` descriptor such as `HeroFields::health`.
+///
 /// # Examples
 ///
 /// ```no_run
@@ -1102,9 +1105,12 @@ pub fn __fields(input: TokenStream) -> TokenStream {
 /// observer without a selection requires full state. Untracked fields are
 /// absent from baselines and entity state. When combined with `#[track_fields]`,
 /// `#[on_field_update]` automatically includes any fields its handler may need.
-/// A nested callback match retains the entire root. Broad predicates such as `ends_with`
-/// may retain every container in a matching class. An unrestricted callback
-/// requests full state. Tracking a field alone does not trigger a callback.
+/// A `fields!` descriptor selects that path. `not` and a predicate that mixes a
+/// descriptor with a string pattern keep a conservative superset, so a nested
+/// declaration is not dropped. A nested string match retains the entire root.
+/// Broad predicates such as `ends_with` may retain every container in a matching
+/// class. An unrestricted callback requests full state. Tracking a field alone
+/// does not trigger a callback.
 #[cfg(feature = "entity-field-selection")]
 #[proc_macro_attribute]
 pub fn track_fields(_attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -1116,9 +1122,12 @@ pub fn track_fields(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Use `&[EntityFieldUpdate]` for a batch or `&EntityFieldUpdate` for one call per write.
 /// Both forms may take `&Context` and `&Entity` and return `ObserverResult`.
 ///
-/// Both forms accept `class`. Individual writes also accept `field` for the dotted
-/// field name. Filters use the same predicates as [`rewrite_field`], for example
-/// `#[on_field_update(class = starts_with("CDOTA_"), field = any("m_iHealth", ends_with("m_lifeState")))]`.
+/// Both forms accept `class`. Individual writes also accept `field`. Name a
+/// `fields!` descriptor, such as `field = HeroFields::health`, or use the same
+/// string predicates as [`rewrite_field`]. `any`, `all`, and `not` combine the
+/// two: `field = any(HeroFields::health, ends_with("m_iMana"))`. A descriptor
+/// matches the field the reader would resolve, including a short name, a
+/// send-node prefix, a pointer, and a nested vector.
 ///
 /// The parser captures metadata for writes needed by active handlers. With
 /// `#[track_fields]`, callback fields are included in the selection automatically.
