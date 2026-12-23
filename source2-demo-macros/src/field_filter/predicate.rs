@@ -26,9 +26,33 @@ pub(super) struct FieldPredicate {
 
 impl FieldPredicate {
     fn new(expr: Predicate) -> Self {
+        let expr = normalize(expr);
         let mut analysis = Analysis::default();
         analysis.visit(&expr);
         Self { expr, analysis }
+    }
+}
+
+/// Move `not` onto atoms. `not(not(x))` cancels. `not(any(...))` and
+/// `not(all(...))` become `all(not(...))` and `any(not(...))`. Selection
+/// cannot see a descriptor buried under `not`, so
+/// `not(any(not(field), "other"))` would drop a qualified field the callback
+/// still accepts.
+fn normalize(predicate: Predicate) -> Predicate {
+    match predicate {
+        Predicate::Any(children) => Predicate::Any(children.into_iter().map(normalize).collect()),
+        Predicate::All(children) => Predicate::All(children.into_iter().map(normalize).collect()),
+        Predicate::Not(inner) => negate(normalize(*inner)),
+        other => other,
+    }
+}
+
+fn negate(predicate: Predicate) -> Predicate {
+    match predicate {
+        Predicate::Not(inner) => *inner,
+        Predicate::Any(children) => Predicate::All(children.into_iter().map(negate).collect()),
+        Predicate::All(children) => Predicate::Any(children.into_iter().map(negate).collect()),
+        other => Predicate::Not(Box::new(other)),
     }
 }
 

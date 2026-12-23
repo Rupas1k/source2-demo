@@ -5187,6 +5187,113 @@ fn negated_descriptors_keep_every_other_root() {
     assert_eq!(observer.borrow().0, ["first", "last"]);
 }
 
+#[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
+#[test]
+fn nested_negation_keeps_a_qualified_field() {
+    use crate::entity::field::{FieldDecoder, FieldModel, FieldType, Serializer, SerializerField};
+    use crate::parser::DemoCommands;
+    use crate::prelude::*;
+    use crate::proto::{c_demo_class_info::ClassT, CDemoClassInfo};
+    use std::rc::Rc;
+
+    struct Watch;
+    #[observer]
+    #[track_fields(FirstFields)]
+    impl Watch {
+        #[on_field_update(field = not(not(TargetFields::target)))]
+        fn watch(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+            Ok(())
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    parser.add_observer(Watch);
+    let mut serializer = Serializer::default();
+    for name in ["first", "target", "last"] {
+        serializer.fields.push(Rc::new(SerializerField {
+            var_name: name.into(),
+            send_node: Some("node".into()),
+            field_type: Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+    }
+    let serializer = Rc::new(serializer);
+    let mut classes = CDemoClassInfo::default();
+    parser
+        .context
+        .serializers
+        .insert("CTest".into(), serializer);
+    classes.classes.push(ClassT {
+        class_id: Some(0),
+        network_name: Some("CTest".into()),
+        ..Default::default()
+    });
+    parser.dem_class_info(classes).unwrap();
+
+    let class = &parser.context.classes.classes_vec[0];
+    let path = class.serializer.get_path("target").unwrap();
+    assert_eq!(class.serializer.get_name(&path).as_ref(), "node.target");
+    assert!(Watch.field_path_filter().unwrap()(class, &path));
+    assert!(class.selected.as_ref().unwrap().retains(&path));
+}
+
+#[cfg(all(feature = "entity-field-selection", feature = "entity-field-updates"))]
+#[test]
+fn distributed_negation_keeps_a_qualified_field() {
+    use crate::entity::field::{FieldDecoder, FieldModel, FieldType, Serializer, SerializerField};
+    use crate::parser::DemoCommands;
+    use crate::prelude::*;
+    use crate::proto::{c_demo_class_info::ClassT, CDemoClassInfo};
+    use std::rc::Rc;
+
+    struct Watch;
+    #[observer]
+    #[track_fields(FirstFields)]
+    impl Watch {
+        #[on_field_update(field = not(any(not(TargetFields::target), "other")))]
+        fn watch(&mut self, _: &EntityFieldUpdate) -> ObserverResult {
+            Ok(())
+        }
+    }
+
+    let replay = minimal_replay();
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    parser.add_observer(Watch);
+    let mut serializer = Serializer::default();
+    for name in ["first", "target", "last"] {
+        serializer.fields.push(Rc::new(SerializerField {
+            var_name: name.into(),
+            send_node: Some("node".into()),
+            field_type: Rc::new(FieldType::new("bool")),
+            model: FieldModel::Value,
+            decoder: FieldDecoder::Boolean,
+        }));
+    }
+    let serializer = Rc::new(serializer);
+    let mut classes = CDemoClassInfo::default();
+    parser
+        .context
+        .serializers
+        .insert("CTest".into(), serializer);
+    classes.classes.push(ClassT {
+        class_id: Some(0),
+        network_name: Some("CTest".into()),
+        ..Default::default()
+    });
+    parser.dem_class_info(classes).unwrap();
+
+    let class = &parser.context.classes.classes_vec[0];
+    let target = class.serializer.get_path("target").unwrap();
+    let first = class.serializer.get_path("first").unwrap();
+    assert_eq!(class.serializer.get_name(&target).as_ref(), "node.target");
+    let keep = Watch.field_path_filter().unwrap();
+    assert!(keep(class, &target));
+    assert!(!keep(class, &first));
+    assert!(class.selected.as_ref().unwrap().retains(&target));
+}
+
 #[test]
 fn named_observer_filters_preserve_exact_and_unfiltered_handlers() {
     use crate::prelude::*;
