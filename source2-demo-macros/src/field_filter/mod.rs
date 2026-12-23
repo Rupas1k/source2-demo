@@ -53,7 +53,8 @@ impl FieldFilter {
         self.field.as_ref().is_some_and(|p| p.analysis.needs_name)
     }
 
-    /// Rewrite callback check. Descriptors consult `_field_path` as well as the name.
+    /// Rewrite callback check. A numeric path is authoritative for a descriptor.
+    /// Textual matching is only the fallback when the caller has no path.
     pub(crate) fn matches_rewrite_field(&self) -> TokenStream {
         match &self.field {
             Some(field) => generate::emit_rewrite_field(&field.expr),

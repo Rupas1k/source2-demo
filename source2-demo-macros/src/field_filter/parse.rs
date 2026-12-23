@@ -218,9 +218,7 @@ mod tests {
 
     fn attribute(source: &str) -> syn::Attribute {
         let tokens: proc_macro2::TokenStream = source.parse().expect("tokens");
-        let mut attrs = syn::Attribute::parse_outer
-            .parse2(tokens)
-            .expect("attribute");
+        let mut attrs = syn::Attribute::parse_outer.parse2(tokens).expect("attribute");
         attrs.pop().expect("one attribute")
     }
 
@@ -262,10 +260,7 @@ mod tests {
             Err(error) => error.to_string(),
             Ok(_) => panic!("positional class should not select fields"),
         };
-        assert!(
-            error.contains("write `class = \"...\"` when selecting fields"),
-            "{error}"
-        );
+        assert!(error.contains("write `class = \"...\"` when selecting fields"), "{error}");
     }
 
     #[test]
@@ -281,10 +276,7 @@ mod tests {
                 Err(error) => error.to_string(),
                 Ok(_) => panic!("fields need the selection feature"),
             };
-            assert!(
-                error.contains("track_fields requires the entity-field-selection feature"),
-                "{error}"
-            );
+            assert!(error.contains("track_fields requires the entity-field-selection feature"), "{error}");
         }
     }
 }

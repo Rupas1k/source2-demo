@@ -4553,6 +4553,76 @@ mod field_rewrite {
     }
 
     #[test]
+    fn descriptor_and_string_rewriters_do_not_share_an_alias() {
+        use crate::entity::field::FieldPath;
+
+        crate::fields! {
+            Alias { value: bool = "x" }
+        }
+        struct Both;
+        #[rewriter]
+        impl Both {
+            #[rewrite_field(field = Alias::value)]
+            fn resolved(&mut self, _: bool) -> bool {
+                true
+            }
+
+            #[rewrite_field(field = "x")]
+            fn spelled(&mut self, _: bool) -> bool {
+                false
+            }
+        }
+
+        let mut serializer = Serializer::default();
+        for send_node in [Some(Rc::from("node")), None] {
+            serializer.fields.push(Rc::new(SerializerField {
+                var_name: "x".into(),
+                send_node,
+                field_type: Rc::new(FieldType::new("bool")),
+                model: FieldModel::Value,
+                decoder: FieldDecoder::Boolean,
+            }));
+        }
+        let class = Rc::new(Class::new(0, "CMarked".into(), serializer.into()));
+        let entity = Entity::new(0, 1, class.clone(), Default::default());
+        let resolved = class.serializer.get_path("x").unwrap();
+        assert_eq!(class.serializer.get_name(&resolved).as_ref(), "node.x");
+        let alias = FieldPath {
+            path: [1, 0, 0, 0, 0, 0, 0],
+            last: 0,
+        };
+        assert_eq!(class.serializer.get_name(&alias).as_ref(), "x");
+        let mut both = Both;
+        let mut rewrite = |name: &str, path: &FieldPath| {
+            DemoRewriter::replace_entity_field_by_path(
+                &mut both,
+                &Context::default(),
+                EntityEvents::Updated,
+                &entity,
+                name,
+                path,
+                &FieldValue::Boolean(false),
+            )
+        };
+        assert_eq!(
+            rewrite("node.x", &resolved),
+            Some(FieldValue::Boolean(true))
+        );
+        assert_eq!(rewrite("x", &alias), Some(FieldValue::Boolean(false)));
+        assert_eq!(
+            DemoRewriter::replace_entity_field(
+                &mut both,
+                &Context::default(),
+                EntityEvents::Updated,
+                &entity,
+                "x",
+                &FieldValue::Boolean(false),
+            ),
+            Some(FieldValue::Boolean(true))
+        );
+    }
+
+    #[test]
     fn standalone_tracking_veto_preserves_replacements() {
         struct Tracking(bool);
         #[rewriter]
