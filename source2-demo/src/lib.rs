@@ -13,8 +13,9 @@ pub mod error;
 mod event;
 #[doc(hidden)]
 pub mod __paths {
+    pub use crate::entity::field::FieldPath;
     pub use crate::fields::{
-        compile, segment_count, FieldSet, ResolvedField, Segment, TrackedFields,
+        compile, segment_count, FieldSet, NameCompare, ResolvedField, Segment, TrackedFields,
     };
 }
 mod fields;
@@ -107,6 +108,7 @@ pub mod prelude {
     pub use crate::entity::{Entity, EntityEvents, EntityField};
     pub use crate::error::ParserError;
     pub use crate::event::{EventValue, GameEvent, GameEventList};
+    pub use crate::fields::Field;
     pub use crate::game::Game;
     #[cfg(feature = "entity-field-updates")]
     pub use crate::metadata::EntityFieldUpdate;
@@ -145,6 +147,7 @@ pub mod prelude {
 pub use crate::entity::field::{FieldRewriteResult, FieldValue, IntoFieldValue};
 pub use crate::entity::*;
 pub use crate::event::*;
+pub use crate::fields::Field;
 pub use crate::parser::{Context, DemoRunner, Interests, Observer, ObserverResult, Parser};
 pub use crate::string_table::{StringTable, StringTableRow, StringTables};
 pub use source2_demo_macros::*;

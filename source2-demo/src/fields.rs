@@ -1,8 +1,9 @@
 //! Reusable property declarations for entity reads and selective parsing.
 
-use crate::entity::field::{FieldPath, Serializer};
+use crate::entity::field::{FieldPath, Serializer, WildcardMask};
 use crate::{Class, Entity, FieldValue};
 use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 #[doc(hidden)]
@@ -159,6 +160,45 @@ impl Class {
     }
 }
 
+impl Class {
+    pub(crate) fn matches_declared(
+        &self,
+        parts: &'static [Segment<'static>],
+        path: &FieldPath,
+    ) -> bool {
+        if let Some(pattern) = self
+            .field_patterns
+            .borrow()
+            .iter()
+            .find(|(key, _)| std::ptr::eq(*key, parts))
+            .map(|(_, pattern)| *pattern)
+        {
+            return pattern.matches(path);
+        }
+        let mut wildcards = WildcardMask::default();
+        let resolved = self
+            .serializer
+            .resolve_path(parts.iter().copied(), false, |slot| {
+                wildcards.record(slot);
+                Some(())
+            });
+        let pattern = match resolved {
+            Some(path) => DeclaredPattern {
+                found: true,
+                path,
+                wildcards,
+            },
+            None => DeclaredPattern {
+                found: false,
+                path: FieldPath::default(),
+                wildcards: WildcardMask::default(),
+            },
+        };
+        self.field_patterns.borrow_mut().push((parts, pattern));
+        pattern.matches(path)
+    }
+}
+
 fn cached<T: 'static>(sets: &[(TypeId, Box<dyn Any>)], id: TypeId) -> Option<Rc<T>> {
     sets.iter().find_map(|(stored, value)| {
         if *stored == id {
@@ -171,6 +211,135 @@ fn cached<T: 'static>(sets: &[(TypeId, Box<dyn Any>)], id: TypeId) -> Option<Rc<
 
 #[doc(hidden)]
 pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>]]);
+
+/// A field path declared by [`fields!`].
+///
+/// Reading, observing, rewriting, and selective decoding all use this
+/// descriptor. Its representation stays private so path compilation and
+/// matching can change without an API break.
+///
+/// [`Field::matches`] compares the declared spelling. A `*` matches one
+/// numeric component. Observers and rewriters resolve the path through the
+/// class serializer, so a short name, a send-node prefix, a pointer, and a
+/// nested vector refer to the same field as the reader.
+pub struct Field {
+    parts: &'static [Segment<'static>],
+}
+
+impl Field {
+    #[doc(hidden)]
+    pub const fn new(parts: &'static [Segment<'static>]) -> Self {
+        Self { parts }
+    }
+
+    #[doc(hidden)]
+    pub const fn parts(&self) -> &'static [Segment<'static>] {
+        self.parts
+    }
+
+    /// Whether `name` is this field's declared spelling.
+    ///
+    /// Components separated by `.` must match. A wildcard matches one component
+    /// made only of digits, including a zero-padded index such as `0001`.
+    pub fn matches(&self, name: &str) -> bool {
+        let mut components = name.split('.');
+        for part in self.parts {
+            let Some(component) = components.next() else {
+                return false;
+            };
+            if part.wildcard {
+                if component.is_empty() || !component.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return false;
+                }
+            } else if component != part.text {
+                return false;
+            }
+        }
+        components.next().is_none()
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn matches_path(&self, class: &Class, path: &FieldPath) -> bool {
+        class.matches_declared(self.parts, path)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn matches_components(&self, class: &Class, components: &[u16]) -> bool {
+        if components.is_empty() || components.len() > 7 {
+            return false;
+        }
+        let mut stored = FieldPath::default().path;
+        stored[..components.len()].copy_from_slice(components);
+        let path = FieldPath {
+            path: stored,
+            last: (components.len() - 1) as u8,
+        };
+        self.matches_path(class, &path)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn name_matches(
+        class: &Class,
+        path: &FieldPath,
+        cached: &mut Option<Rc<str>>,
+        needle: &str,
+        compare: NameCompare,
+    ) -> bool {
+        let name = cached_name(class, path, cached);
+        match compare {
+            NameCompare::Equal => name == needle,
+            NameCompare::StartsWith => name.starts_with(needle),
+            NameCompare::EndsWith => name.ends_with(needle),
+            NameCompare::Contains => name.contains(needle),
+        }
+    }
+}
+
+/// How a string predicate compares a resolved field name.
+///
+/// Generated observers and rewriters pass this to [`Field::name_matches`].
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum NameCompare {
+    /// The field name equals the needle.
+    Equal,
+    /// The field name starts with the needle.
+    StartsWith,
+    /// The field name ends with the needle.
+    EndsWith,
+    /// The field name contains the needle.
+    Contains,
+}
+
+fn cached_name<'a>(class: &Class, path: &FieldPath, cached: &'a mut Option<Rc<str>>) -> &'a str {
+    if cached.is_none() {
+        *cached = Some(class.serializer.get_name(path));
+    }
+    cached.as_deref().expect("cached field name")
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DeclaredPattern {
+    found: bool,
+    path: FieldPath,
+    wildcards: WildcardMask,
+}
+
+impl DeclaredPattern {
+    fn matches(self, path: &FieldPath) -> bool {
+        self.found
+            && self.path.last == path.last
+            && (0..=self.path.last).all(|slot| {
+                let index = usize::from(slot);
+                self.wildcards.contains(slot) || self.path.path[index] == path.path[index]
+            })
+    }
+}
+
+pub(crate) type DeclaredFieldCache = RefCell<Vec<(&'static [Segment<'static>], DeclaredPattern)>>;
 
 /// Declare reusable typed property readers for one entity class.
 ///
@@ -195,13 +364,20 @@ pub type TrackedFields = (fn(&str) -> bool, &'static [&'static [Segment<'static>
 ///     let fields = HeroFields::get(hero);
 ///     let health = fields.health();
 ///     let first_item = fields.items(0);
+///     assert!(HeroFields::health.matches("m_iHealth"));
+///     assert!(HeroFields::items.matches("m_hItems.0002"));
+///     assert!(!HeroFields::items.matches("m_hItems.0002.owner"));
 /// }
 /// ```
 ///
 /// `HeroFields::get(entity)` resolves each path once per class and returns a reader bound
 /// to that entity. The cache lives on the class and is dropped with the replay. Index
 /// arguments follow the wildcard order. The entity itself is not passed again.
-/// The generated type and its bound accessors share the declared visibility.
+/// Each declaration is also a [`Field`] descriptor, for example
+/// `HeroFields::health`. Use that descriptor as `field` on `#[on_field_update]`
+/// and `#[rewrite_field]`. `any`, `all`, and `not` combine descriptors with
+/// string predicates. The generated type and its bound accessors share the
+/// declared visibility.
 /// Accessors read current values. Missing properties, untracked
 /// values, mismatched classes or replay schemas, absent indices and failed
 /// conversions return `None`. For a name supplied at runtime, use

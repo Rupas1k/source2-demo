@@ -1,5 +1,11 @@
+/// Numeric components of one serializer field.
+///
+/// The layout is private. `fields!` descriptors compare these components after
+/// resolving a path against a class, which keeps send nodes and wildcards
+/// consistent with readers.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct FieldPath {
+pub struct FieldPath {
     pub(crate) path: [u16; 7],
     pub(crate) last: u8,
 }
@@ -49,5 +55,32 @@ impl FieldPath {
     #[inline]
     pub(crate) fn inc_curr(&mut self, val: u16) {
         self.inc(self.last_index(), val);
+    }
+}
+
+/// Slots recorded while resolving a declared path.
+///
+/// Bit `n` is set when component `n` is a wildcard. A resolved path has at
+/// most seven components, so the bit index fits in a `u8`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WildcardMask(u8);
+
+impl WildcardMask {
+    #[inline]
+    pub(crate) fn record(&mut self, slot: u8) {
+        debug_assert!(slot < 8);
+        self.0 |= 1u8 << slot;
+    }
+
+    #[inline]
+    pub(crate) fn contains(self, slot: u8) -> bool {
+        self.0 & (1u8 << slot) != 0
+    }
+
+    /// Drop the root component. Selection inserts `path[1..]`.
+    #[cfg(feature = "entity-field-selection")]
+    #[inline]
+    pub(crate) fn without_root(self) -> Self {
+        Self(self.0 >> 1)
     }
 }

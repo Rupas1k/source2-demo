@@ -1,4 +1,4 @@
-use super::FieldModel;
+use super::{FieldModel, WildcardMask};
 use crate::parser::FieldSelection;
 use crate::Class;
 
@@ -18,7 +18,7 @@ struct Children {
 }
 
 impl Node {
-    fn insert(&mut self, path: &[u16], wildcards: u8) {
+    fn insert(&mut self, path: &[u16], wildcards: WildcardMask) {
         let Some((&index, rest)) = path.split_first() else {
             *self = Self::All;
             return;
@@ -29,7 +29,7 @@ impl Node {
         let Self::Children(children) = self else {
             return;
         };
-        let child = if wildcards & 1 != 0 {
+        let child = if wildcards.contains(0) {
             &mut children.any
         } else {
             let fixed = &mut children.fixed;
@@ -41,7 +41,7 @@ impl Node {
                 });
             &mut fixed[i].1
         };
-        child.insert(rest, wildcards >> 1);
+        child.insert(rest, wildcards.without_root());
     }
 
     #[inline]
@@ -75,7 +75,7 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
-    fn insert(&mut self, count: usize, root: u16, path: &[u16], wildcards: u8) {
+    fn insert(&mut self, count: usize, root: u16, path: &[u16], wildcards: WildcardMask) {
         if self.roots.is_empty() {
             self.roots = vec![false; count].into_boxed_slice();
         }
@@ -121,17 +121,22 @@ impl Class {
                     continue;
                 }
                 for parts in paths {
-                    let mut wildcards = 0u8;
+                    let mut wildcards = WildcardMask::default();
                     let Some(path) =
                         self.serializer
                             .resolve_path(parts.iter().copied(), true, |slot| {
-                                wildcards |= 1 << slot;
+                                wildcards.record(slot);
                                 Some(())
                             })
                     else {
                         continue;
                     };
-                    mask.insert(count, path.path[0], &path.as_slice()[1..], wildcards >> 1);
+                    mask.insert(
+                        count,
+                        path.path[0],
+                        &path.as_slice()[1..],
+                        wildcards.without_root(),
+                    );
                 }
             }
             if let Some(keep) = filter.roots {
@@ -143,7 +148,7 @@ impl Class {
                         &name,
                         !matches!(field.model, FieldModel::Value),
                     ) {
-                        mask.insert(count, index as u16, &[], 0);
+                        mask.insert(count, index as u16, &[], WildcardMask::default());
                     }
                 }
             }

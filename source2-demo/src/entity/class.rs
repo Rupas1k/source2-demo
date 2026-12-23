@@ -2,6 +2,7 @@
 use crate::entity::field::Selection;
 use crate::entity::field::Serializer;
 use crate::error::ClassError;
+use crate::fields::DeclaredFieldCache;
 use crate::HashMap;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -190,6 +191,8 @@ pub struct Class {
     pub(crate) serializer: Rc<Serializer>,
     /// Resolved `fields!` sets. Entities share them by holding the same `Rc<Class>`.
     pub(crate) field_sets: FieldSetCache,
+    /// Numeric paths for `fields!` descriptors, resolved once per class.
+    pub(crate) field_patterns: DeclaredFieldCache,
     #[cfg(feature = "entity-field-selection")]
     pub(crate) selected: Option<Selection>,
 }
@@ -203,6 +206,7 @@ impl Clone for Class {
             // A by-value copy is a different class value. Copying the cache
             // would fork it, and the parser shares classes through `Rc<Class>`.
             field_sets: RefCell::default(),
+            field_patterns: RefCell::default(),
             #[cfg(feature = "entity-field-selection")]
             selected: self.selected.clone(),
         }
@@ -216,6 +220,7 @@ impl Class {
             name,
             serializer,
             field_sets: RefCell::default(),
+            field_patterns: RefCell::default(),
             #[cfg(feature = "entity-field-selection")]
             selected: None,
         }

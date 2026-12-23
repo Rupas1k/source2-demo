@@ -36,12 +36,7 @@ impl Parse for FieldsInput {
         if fields.is_empty() {
             return Err(syn::Error::new(name.span(), "declare at least one field"));
         }
-        Ok(Self {
-            attrs,
-            vis,
-            name,
-            fields,
-        })
+        Ok(Self { attrs, vis, name, fields })
     }
 }
 
@@ -91,12 +86,7 @@ pub fn expand(input: TokenStream) -> TokenStream {
 fn try_expand(input: TokenStream) -> syn::Result<TokenStream> {
     let parsed = parse2::<FieldsInput>(input)?;
     validate(&parsed.fields)?;
-    let FieldsInput {
-        attrs,
-        vis,
-        name,
-        fields,
-    } = parsed;
+    let FieldsInput { attrs, vis, name, fields } = parsed;
     let view = format_ident!("{name}Ref");
     let compiled = fields.iter().map(|field| {
         let path = &field.path;
@@ -119,7 +109,7 @@ fn try_expand(input: TokenStream) -> syn::Result<TokenStream> {
             #key: paths.next().and_then(|parts| ::source2_demo::__paths::ResolvedField::resolve(class, parts))
         }
     });
-    let direct = fields.iter().map(direct_method);
+    let descriptors = fields.iter().map(|field| descriptor(field, &vis));
     let bound = fields.iter().map(|field| bound_method(field, &vis));
     let view_doc = format!("Entity-bound reader for [`{name}`].");
 
@@ -146,6 +136,8 @@ fn try_expand(input: TokenStream) -> syn::Result<TokenStream> {
         }
 
         impl #name {
+            #(#descriptors)*
+
             /// Paths for this entity's class, resolved once and bound to `entity`.
             #[inline]
             #vis fn get(entity: &::source2_demo::Entity) -> #view<'_> {
@@ -154,8 +146,6 @@ fn try_expand(input: TokenStream) -> syn::Result<TokenStream> {
                     entity,
                 }
             }
-
-            #(#direct)*
         }
 
         impl #view<'_> {
@@ -169,16 +159,10 @@ fn validate(fields: &[FieldDecl]) -> syn::Result<()> {
     for field in fields {
         let name = field.name.to_string();
         if matches!(name.as_str(), "get" | "new" | "fields") {
-            return Err(syn::Error::new(
-                field.name.span(),
-                format!("`{name}` is a reserved accessor name"),
-            ));
+            return Err(syn::Error::new(field.name.span(), format!("`{name}` is a reserved accessor name")));
         }
         if names.iter().any(|seen: &String| seen == &name) {
-            return Err(syn::Error::new(
-                field.name.span(),
-                format!("duplicate field `{name}`"),
-            ));
+            return Err(syn::Error::new(field.name.span(), format!("duplicate field `{name}`")));
         }
         names.push(name);
         check_wildcards(field)?;
@@ -192,38 +176,25 @@ fn check_wildcards(field: &FieldDecl) -> syn::Result<()> {
         if component == "*" {
             wildcards += 1;
         } else if component.contains('*') {
-            return Err(syn::Error::new(
-                field.path.span(),
-                "wildcard `*` must be its own path component",
-            ));
+            return Err(syn::Error::new(field.path.span(), "wildcard `*` must be its own path component"));
         }
     }
     if wildcards != field.indices.len() {
-        return Err(syn::Error::new(
-            field.path.span(),
-            "field parameters must match wildcard count",
-        ));
+        return Err(syn::Error::new(field.path.span(), "field parameters must match wildcard count"));
     }
     Ok(())
 }
 
-fn direct_method(field: &FieldDecl) -> TokenStream {
-    let FieldDecl {
-        attrs,
-        name,
-        indices,
-        ty,
-        path,
-    } = field;
-    let args = index_args(indices);
-    let read_args = indices.iter();
+fn descriptor(field: &FieldDecl, vis: &Visibility) -> TokenStream {
+    let FieldDecl { name, path, .. } = field;
+    let segments = path.value().bytes().filter(|byte| *byte == b'.').count() + 1;
+    let indices = field.indices.len();
     quote! {
-        #(#attrs)*
-        #[doc = concat!("Read `", #path, "` from the current entity state.")]
-        #[inline]
-        fn #name(&self, entity: &::source2_demo::Entity, #(#args),*) -> ::core::option::Option<#ty> {
-            self.#name.as_ref()?.read(entity, [#(#read_args),*])
-        }
+        #[allow(non_upper_case_globals)]
+        #[doc = concat!("Declared path `", #path, "`.")]
+        #vis const #name: ::source2_demo::Field = ::source2_demo::Field::new(
+            &::source2_demo::__paths::compile::<#segments>(#path, #indices)
+        );
     }
 }
 
@@ -242,16 +213,13 @@ fn bound_method(field: &FieldDecl, vis: &Visibility) -> TokenStream {
         #[doc = concat!("Read `", #path, "` from the bound entity.")]
         #[inline]
         #vis fn #name(&self, #(#args),*) -> ::core::option::Option<#ty> {
-            self.fields.#name(self.entity, #(#read_args),*)
+            self.fields.#name.as_ref()?.read(self.entity, [#(#read_args),*])
         }
     }
 }
 
 fn index_args(indices: &[Ident]) -> Vec<TokenStream> {
-    indices
-        .iter()
-        .map(|index| quote!(#index: usize))
-        .collect()
+    indices.iter().map(|index| quote!(#index: usize)).collect()
 }
 
 #[cfg(test)]

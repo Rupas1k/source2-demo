@@ -3232,10 +3232,7 @@ mod field_names {
             &first_paths,
             &copied.cached_field_set::<Stats>()
         ));
-        assert!(Rc::ptr_eq(
-            &first_paths,
-            &class.cached_field_set::<Stats>()
-        ));
+        assert!(Rc::ptr_eq(&first_paths, &class.cached_field_set::<Stats>()));
         let reused = Class::new(1, "Team".into(), serializer.clone());
         assert!(!Rc::ptr_eq(
             &first_paths,
@@ -3244,20 +3241,14 @@ mod field_names {
         crate::fields! { Marks { item: u32 = "items.0001" } }
         let marks = class.cached_field_set::<Marks>();
         assert!(Rc::ptr_eq(&marks, &class.cached_field_set::<Marks>()));
-        assert!(Rc::ptr_eq(
-            &first_paths,
-            &class.cached_field_set::<Stats>()
-        ));
+        assert!(Rc::ptr_eq(&first_paths, &class.cached_field_set::<Stats>()));
         let other_class = Class::new(20, "Other".into(), serializer.clone());
         let other_paths = other_class.cached_field_set::<Stats>();
         assert!(Rc::ptr_eq(
             &other_paths,
             &other_class.cached_field_set::<Stats>()
         ));
-        assert!(Rc::ptr_eq(
-            &first_paths,
-            &class.cached_field_set::<Stats>()
-        ));
+        assert!(Rc::ptr_eq(&first_paths, &class.cached_field_set::<Stats>()));
 
         let hp = serializer.get_path("players.0001.hp").unwrap();
         let item = serializer.get_path("items.0001").unwrap();
@@ -3279,8 +3270,18 @@ mod field_names {
         let old = Rc::clone(&left.fields);
         drop((left, right));
         entity.class = Rc::new(Class::new(1, "Team".into(), schema()));
-        assert_eq!(old.hp(&entity, 1), None);
-        assert_eq!(old.item(&entity), None);
+        assert_eq!(
+            old.hp
+                .as_ref()
+                .and_then(|field| field.read::<u32>(&entity, [1])),
+            None
+        );
+        assert_eq!(
+            old.item
+                .as_ref()
+                .and_then(|field| field.read::<u32>(&entity, [])),
+            None
+        );
     }
 
     #[test]
@@ -3349,9 +3350,19 @@ mod field_names {
         let other = Entity::new(2, 1, class, entity.state.clone());
         assert_eq!(Readers::get(&other).hp(), Some(42));
         entity.class = Rc::new(Class::new(2, "Other".into(), serializer));
-        assert_eq!(held.hp(&entity), None);
+        assert_eq!(
+            held.hp
+                .as_ref()
+                .and_then(|field| field.read::<u32>(&entity, [])),
+            None
+        );
         entity.class = Rc::new(Class::new(1, "Team".into(), schema()));
-        assert_eq!(held.hp(&entity), None);
+        assert_eq!(
+            held.hp
+                .as_ref()
+                .and_then(|field| field.read::<u32>(&entity, [])),
+            None
+        );
     }
 
     #[test]
@@ -3378,6 +3389,68 @@ mod field_names {
         assert_eq!(fields.qualified(), Some(42));
         assert_eq!(fields.short(), Some(42));
         assert_eq!(fields.missing(), None);
+    }
+
+    #[test]
+    fn descriptors_match_declared_spelling_and_one_numeric_component() {
+        crate::fields! {
+            Spell {
+                health: i32 = "m_iHealth",
+                items[index]: usize = "m_hItems.*",
+            }
+        }
+        assert!(Spell::health.matches("m_iHealth"));
+        assert!(!Spell::health.matches("m_iHealthExtra"));
+        assert!(!Spell::health.matches("m_iHealth.extra"));
+        assert!(Spell::items.matches("m_hItems.0002"));
+        assert!(Spell::items.matches("m_hItems.7"));
+        assert!(!Spell::items.matches("m_hItems"));
+        assert!(!Spell::items.matches("m_hItems.x"));
+        assert!(!Spell::items.matches("m_hItems.0002.owner"));
+    }
+
+    #[test]
+    fn descriptors_resolve_short_names_send_nodes_pointers_and_wildcards() {
+        crate::fields! {
+            Mark {
+                value: u32 = "x",
+                qualified: u32 = "node.x",
+                health[player]: u32 = "players.*.body.hp",
+                missing: u32 = "nope",
+            }
+        }
+        let mut body = Serializer::default();
+        body.fields.push(field("hp", FieldModel::Value));
+        body.fields.push(field("mana", FieldModel::Value));
+        let mut player = Serializer::default();
+        player
+            .fields
+            .push(field("body", FieldModel::Pointer(body.into())));
+        let mut schema = Serializer::default();
+        let mut marked = field("x", FieldModel::Value);
+        Rc::get_mut(&mut marked).unwrap().send_node = Some("node".into());
+        schema.fields.push(marked);
+        schema
+            .fields
+            .push(field("players", FieldModel::Vector(player.into())));
+        let class = crate::Class::new(1, "CTest".into(), schema.into());
+        let short = class.serializer.get_path("x").unwrap();
+        let qualified = class.serializer.get_path("node.x").unwrap();
+        assert_eq!(short, qualified);
+        assert_eq!(class.serializer.get_name(&short).as_ref(), "node.x");
+        assert!(Mark::value.matches_path(&class, &short));
+        assert!(Mark::qualified.matches_path(&class, &qualified));
+        assert!(Mark::value.matches_components(&class, short.as_slice()));
+        assert!(!Mark::value.matches("node.x"));
+        assert!(Mark::qualified.matches("node.x"));
+        assert!(!Mark::missing.matches_path(&class, &short));
+        assert!(!Mark::value.matches_components(&class, &[]));
+
+        let health = class.serializer.get_path("players.0004.body.hp").unwrap();
+        let mana = class.serializer.get_path("players.0004.body.mana").unwrap();
+        assert!(Mark::health.matches_path(&class, &health));
+        assert!(!Mark::health.matches_path(&class, &mana));
+        assert!(Mark::value.matches_path(&class, &short));
     }
 
     #[test]
@@ -3411,6 +3484,7 @@ mod field_names {
 
 #[cfg(feature = "entity-field-updates")]
 mod field_capture {
+    use crate::entity::field::Field;
     use crate::entity::field::*;
     use crate::prelude::*;
     use crate::proto::CDemoFileInfo;
