@@ -4244,6 +4244,8 @@ pub mod cdota_user_msg_unit_event {
         pub response_type: ::core::option::Option<i32>,
         #[prost(int32, optional, tag = "9")]
         pub speech_target_entity_index: ::core::option::Option<i32>,
+        #[prost(int32, optional, tag = "10")]
+        pub second_speech_target_entity_index: ::core::option::Option<i32>,
     }
     #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, ::prost::Message)]
     pub struct SpeechMute {
