@@ -1936,6 +1936,36 @@ fn observer_macro_supports_gated_field_updates() {
 
 #[cfg(feature = "entity-field-updates")]
 #[test]
+fn observer_field_updates_accept_reexported_paths() {
+    mod my_module {
+        pub use crate::metadata::EntityFieldUpdate;
+    }
+
+    struct Reexported;
+    #[observer]
+    impl Reexported {
+        #[crate::on_field_update]
+        fn one(&mut self, _: &my_module::EntityFieldUpdate) -> ObserverResult {
+            Ok(())
+        }
+    }
+
+    struct ReexportedBatch;
+    #[observer]
+    impl ReexportedBatch {
+        #[crate::on_field_update]
+        fn batch(&mut self, _: &[my_module::EntityFieldUpdate]) -> ObserverResult {
+            Ok(())
+        }
+    }
+
+    let expected = Interests::ENTITY_STATE | Interests::ENTITY_FIELD_UPDATES;
+    assert_eq!(Reexported.interests(), expected);
+    assert_eq!(ReexportedBatch.interests(), expected);
+}
+
+#[cfg(feature = "entity-field-updates")]
+#[test]
 fn entity_capture_filter_defaults_and_shared_observer_forwarding() {
     struct SelectClasses;
     #[observer]
@@ -2336,6 +2366,42 @@ impl QualifiedAttributeObserver {
 }
 
 #[test]
+fn observer_callbacks_accept_lifetimes_and_prelude_paths() {
+    #[derive(Default)]
+    struct Qualified(u8);
+    #[observer]
+    impl Qualified {
+        #[crate::on_tick_start]
+        fn tick(&mut self, _: &'_ source2_demo::prelude::Context) -> ObserverResult {
+            self.0 += 1;
+            Ok(())
+        }
+
+        #[on_entity]
+        fn entity(
+            &mut self,
+            _: source2_demo::prelude::EntityEvents,
+            _: &'_ source2_demo::prelude::Entity,
+        ) -> ObserverResult {
+            self.0 += 1;
+            Ok(())
+        }
+    }
+
+    let replay = replay_with_playback_ticks(
+        20,
+        &[
+            (EDemoCommands::DemSyncTick, 0, sync_payload()),
+            (EDemoCommands::DemPacket, 5, demo_packet_payload(&[])),
+        ],
+    );
+    let mut parser = Parser::from_slice(&replay).unwrap();
+    let observer = parser.register_observer::<Qualified>();
+    parser.run_to_end().unwrap();
+    assert_eq!(observer.borrow().0, 1);
+}
+
+#[test]
 fn observer_macro_accepts_path_qualified_handler_attributes() {
     let replay = replay_with_playback_ticks(
         20,
@@ -2364,6 +2430,22 @@ impl QualifiedAttributeRewriter {
     ) -> Result<MessageRewrite, ParserError> {
         Ok(MessageRewrite::Drop)
     }
+}
+
+#[test]
+fn rewriter_callbacks_accept_prelude_entity_paths() {
+    struct Qualified;
+    #[rewriter]
+    impl Qualified {
+        #[rewrite_field(field = "x")]
+        fn value(&mut self, _: &source2_demo::prelude::Entity, value: bool) -> bool {
+            value
+        }
+    }
+
+    assert!(Qualified
+        .interests()
+        .contains(RewriteInterests::ENTITY_FIELDS));
 }
 
 #[test]

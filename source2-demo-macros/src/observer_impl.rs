@@ -1,11 +1,11 @@
 use crate::field_filter::{self, FieldFilter};
 use crate::protobuf_map::get_enum_from_struct;
-#[cfg(any(feature = "dota", feature = "citadel"))]
-use crate::type_utils::is_combat_log_type;
 use crate::type_utils::{
     canonical_message_type, is_context_type, is_entity_type, is_game_event_type, is_message_type, is_message_type_ref, is_modified_indices_type,
-    is_payload_type, is_string_table_type, referenced_or_owned_type, stringify_type,
+    is_payload_type, is_string_table_type, referenced_or_owned_type,
 };
+#[cfg(any(feature = "dota", feature = "citadel"))]
+use crate::type_utils::{is_citadel_combat_log_type, is_combat_log_type};
 use proc_macro::TokenStream;
 use quote::{quote, ToTokens};
 use syn::parse::Parser;
@@ -259,7 +259,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                                     .inputs
                                     .iter()
                                     .skip(1)
-                                    .any(|arg| matches!(arg, FnArg::Typed(p) if !is_entity_type(&stringify_type(&p.ty))));
+                                    .any(|arg| matches!(arg, FnArg::Typed(p) if !is_entity_type(&p.ty)));
                                 (&mut capture_entity_fields, crate::type_utils::entity_args(method, &name))
                             };
                             match args {
@@ -347,8 +347,7 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
                                         )
                                     }
                                     ObserverMessageKind::Raw { enum_type, is_ref } => {
-                                        let type_string = enum_type.to_token_stream().to_string();
-                                        let root = canonical_message_type(&type_string).unwrap_or(type_string);
+                                        let root = canonical_message_type(&enum_type).unwrap_or_else(|| enum_type.to_token_stream().to_string());
                                         let message_type_arg = if is_ref {
                                             quote! { &msg_type }
                                         } else {
@@ -778,8 +777,8 @@ fn observer_context_args(method: &syn::ImplItemFn, attr_name: &str) -> syn::Resu
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        if is_context_type(&type_string) {
+        let ty = pat_type.ty.as_ref();
+        if is_context_type(ty) {
             args.push(quote! { ctx });
         } else {
             return Err(syn::Error::new_spanned(pat_type, format!("{attr_name} supports only `&Context`")));
@@ -807,12 +806,12 @@ fn observer_field_update_body(
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_context_type(&type_string) {
+        let ty = pat_type.ty.as_ref();
+        let arg = if is_context_type(ty) {
             quote! { ctx }
-        } else if is_entity_type(&type_string) {
+        } else if is_entity_type(ty) {
             quote! { entity }
-        } else if let Some(single) = field_update_arg(&pat_type.ty) {
+        } else if let Some(single) = field_update_arg(ty) {
             if per_write.replace(single).is_some() {
                 return Err(syn::Error::new_spanned(pat_type, "expected one field update parameter"));
             }
@@ -880,8 +879,12 @@ fn field_update_arg(ty: &Type) -> Option<bool> {
         Type::Slice(slice) => (slice.elem.as_ref(), false),
         element => (element, true),
     };
-    matches!(element, Type::Path(path)
-        if path.path.segments.last().is_some_and(|segment| segment.ident == "EntityFieldUpdate"))
+    // A re-export such as `my_module::EntityFieldUpdate` is recognized by its final component.
+    matches!(
+        element,
+        Type::Path(path)
+            if path.path.segments.last().is_some_and(|segment| segment.ident == "EntityFieldUpdate")
+    )
     .then_some(single)
 }
 
@@ -891,10 +894,10 @@ fn observer_game_event_args(method: &syn::ImplItemFn) -> syn::Result<proc_macro2
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_context_type(&type_string) {
+        let ty = pat_type.ty.as_ref();
+        let arg = if is_context_type(ty) {
             quote! { ctx }
-        } else if is_game_event_type(&type_string) {
+        } else if is_game_event_type(ty) {
             quote! { ge }
         } else {
             return Err(syn::Error::new_spanned(pat_type, "unsupported #[on_game_event] argument"));
@@ -910,12 +913,12 @@ fn observer_string_table_args(method: &syn::ImplItemFn) -> syn::Result<proc_macr
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_context_type(&type_string) {
+        let ty = pat_type.ty.as_ref();
+        let arg = if is_context_type(ty) {
             quote! { ctx }
-        } else if is_string_table_type(&type_string) {
+        } else if is_string_table_type(ty) {
             quote! { table }
-        } else if is_modified_indices_type(&type_string) {
+        } else if is_modified_indices_type(ty) {
             quote! { modified }
         } else {
             return Err(syn::Error::new_spanned(pat_type, "unsupported #[on_string_table] argument"));
@@ -933,16 +936,11 @@ fn observer_combat_log_args(method: &syn::ImplItemFn) -> syn::Result<(bool, proc
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        let arg = if is_context_type(&type_string) {
+        let ty = pat_type.ty.as_ref();
+        let arg = if is_context_type(ty) {
             quote! { ctx }
-        } else if is_combat_log_type(&type_string)
-            || matches!(
-                type_string.as_str(),
-                "& CitadelCombatLogEntry" | "& source2_demo :: CitadelCombatLogEntry" | "& :: source2_demo :: CitadelCombatLogEntry"
-            )
-        {
-            let is_citadel = type_string.contains("CitadelCombatLogEntry");
+        } else if is_combat_log_type(ty) || is_citadel_combat_log_type(ty) {
+            let is_citadel = is_citadel_combat_log_type(ty);
             if citadel.replace(is_citadel).is_some() {
                 return Err(syn::Error::new_spanned(pat_type, "expected one combat log entry argument"));
             }
@@ -965,13 +963,13 @@ fn observer_message_args(method: &syn::ImplItemFn) -> syn::Result<(ObserverMessa
         let FnArg::Typed(pat_type) = input else {
             continue;
         };
-        let type_string = stringify_type(pat_type.ty.as_ref());
-        if is_context_type(&type_string) {
+        let ty = pat_type.ty.as_ref();
+        if is_context_type(ty) {
             args.push(ObserverArg::Context);
             continue;
         }
 
-        if is_message_type(&type_string) || is_message_type_ref(&type_string) {
+        if is_message_type(ty) || is_message_type_ref(ty) {
             if message_type.is_some() {
                 return Err(syn::Error::new_spanned(pat_type, "#[on_message] supports only one message type argument"));
             }
@@ -981,7 +979,7 @@ fn observer_message_args(method: &syn::ImplItemFn) -> syn::Result<(ObserverMessa
             continue;
         }
 
-        if is_payload_type(&type_string) {
+        if is_payload_type(ty) {
             if payload {
                 return Err(syn::Error::new_spanned(pat_type, "#[on_message] supports only one raw payload argument"));
             }
