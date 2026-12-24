@@ -564,7 +564,19 @@ fn var_u32_round_trips_boundaries() {
 
 #[test]
 fn var_i32_round_trips_zigzag_edges() {
-    for value in [0, 1, -1, 2, -2, i32::MAX, i32::MIN] {
+    for value in [
+        0,
+        1,
+        -1,
+        2,
+        -2,
+        (1 << 30) - 1,
+        1 << 30,
+        -(1 << 30),
+        -(1 << 30) - 1,
+        i32::MAX,
+        i32::MIN,
+    ] {
         let mut out = Vec::new();
         let mut writer = BitstreamWriter::new(&mut out);
         writer.write_var_i32(value).expect("write var_i32");
@@ -572,6 +584,7 @@ fn var_i32_round_trips_zigzag_edges() {
         drop(writer);
 
         assert_eq!(decode_zigzag_i32(read_var_u32_from_bytes(&out)), value);
+        assert_eq!(SliceReader::new(&out).read_var_i32(), value);
     }
 }
 

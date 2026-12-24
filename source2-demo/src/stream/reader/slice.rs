@@ -173,11 +173,8 @@ impl<'a> BitsReader for SliceReader<'a> {
 
     #[inline]
     fn read_var_i32(&mut self) -> i32 {
-        let ux = self.read_var_u32() as i32;
-        if ux & 1 != 0 {
-            return !(ux >> 1);
-        }
-        ux >> 1
+        let encoded = self.read_var_u32();
+        ((encoded >> 1) as i32) ^ -((encoded & 1) as i32)
     }
 
     #[inline]
