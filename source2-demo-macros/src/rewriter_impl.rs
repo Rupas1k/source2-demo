@@ -32,7 +32,6 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     let mut replace_entity_field_body = quote!();
     let mut field_filters = Vec::new();
     let mut raw_field_handler = false;
-    let mut should_rewrite_entity_body = quote!();
     let mut should_track_entity_body = quote!();
 
     let tracking = match field_filter::Tracking::from_impl(&input.attrs) {
@@ -177,15 +176,6 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                         Err(error) => replace_entity_field_body.extend(error.to_compile_error()),
                     }
                 }
-                "should_rewrite_entity" => {
-                    add_flag!(ENTITY_FIELDS);
-                    let args = crate::type_utils::entity_args(method, "should_rewrite_entity").unwrap_or_else(|e| e.to_compile_error());
-                    should_rewrite_entity_body.extend(quote! {
-                        if !self.#method_name(#args) {
-                            return false;
-                        }
-                    });
-                }
                 "should_track_entity" => {
                     add_flag!(ENTITY_FIELDS);
                     let args = crate::type_utils::entity_args(method, "should_track_entity").unwrap_or_else(|e| e.to_compile_error());
@@ -311,16 +301,6 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
             ) -> Option<::source2_demo::FieldValue> {
                 #replace_entity_field_body
                 None
-            }
-
-            fn should_rewrite_entity(
-                &mut self,
-                ctx: &::source2_demo::Context,
-                event: ::source2_demo::EntityEvents,
-                entity: &::source2_demo::Entity,
-            ) -> bool {
-                #should_rewrite_entity_body
-                true
             }
 
             fn should_track_entity(

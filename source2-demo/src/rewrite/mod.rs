@@ -233,21 +233,10 @@ where
             .any(|filter| (filter.matches)(class, field))
     }
 
-    pub(crate) fn should_rewrite_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {
+    pub(crate) fn select_rewriters(&mut self, class: &str) -> bool {
         let mut any = false;
-        for (mut handler, filter) in self
-            .rewriters
-            .subscribers(RewriteInterests::ENTITY_FIELDS)
-            .zip(&mut self.entity_rewrite.filters)
-        {
-            let allowed = handler.should_rewrite_entity(&self.parser.context, event, entity);
-            if filter.standalone {
-                if !allowed {
-                    return false;
-                }
-                continue;
-            }
-            filter.enabled = allowed && (filter.matches)(entity.class().name(), None);
+        for filter in &mut self.entity_rewrite.filters {
+            filter.enabled = !filter.standalone && (filter.matches)(class, None);
             any |= filter.enabled;
         }
         any

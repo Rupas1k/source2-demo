@@ -317,7 +317,7 @@ where
         bits: Option<usize>,
     ) {
         let track = self.should_track_entity(event, entity);
-        let rewrite = self.should_rewrite_entity(event, entity);
+        let rewrite = self.select_rewriters(entity.class().name());
         if !rewrite && track {
             self.parser.field_reader.read_class_fields(
                 reader,

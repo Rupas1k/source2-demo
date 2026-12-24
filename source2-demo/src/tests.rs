@@ -4429,7 +4429,7 @@ mod field_rewrite {
         let mut replay = Vec::new();
         let mut writer = fixture(&mut replay);
         writer.add_rewriter(Other);
-        assert!(!writer.should_rewrite_entity(EntityEvents::Created, &Entity::default()));
+        assert!(!writer.select_rewriters("CTest"));
         writer.add_rewriter(Edit(true));
         assert!(!writer.matches_field("CTest", Some("first")));
         assert!(writer.matches_field("COther", Some("first")));
@@ -4533,22 +4533,17 @@ mod field_rewrite {
     }
 
     #[test]
-    fn rewriters_gate_their_own_replacements_and_share_tracking() {
+    fn rewriters_can_decline_replacements_and_share_tracking() {
         struct Local(bool, bool);
         #[rewriter]
         impl Local {
-            #[should_rewrite_entity]
-            fn allow(&self) -> bool {
-                self.0
-            }
             #[should_track_entity]
             fn track(&self) -> bool {
                 self.1
             }
             #[rewrite_field(field = "first")]
-            fn flip(&self, value: bool) -> bool {
-                assert!(self.0);
-                !value
+            fn flip(&self, value: bool) -> Option<bool> {
+                self.0.then_some(!value)
             }
         }
         for local_first in [true, false] {
@@ -4584,7 +4579,7 @@ mod field_rewrite {
     }
 
     #[test]
-    fn field_only_filters_respect_explicit_entity_vetoes() {
+    fn field_only_filters_apply_across_classes() {
         struct FieldOnly;
         #[rewriter]
         impl FieldOnly {
@@ -4594,27 +4589,15 @@ mod field_rewrite {
             }
         }
 
-        struct Gate(bool);
-        #[rewriter]
-        impl Gate {
-            #[should_rewrite_entity]
-            fn allowed(&mut self) -> bool {
-                self.0
-            }
-        }
-
         let mut replay = Vec::new();
         let mut writer = fixture(&mut replay);
         writer.add_rewriter(FieldOnly);
-        let gate = writer.add_rewriter(Gate(false));
         assert!(writer.matches_field("OtherClass", Some("target")));
         assert!(!writer.matches_field("CTest", Some("last")));
         assert_eq!(
             writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
-            None
+            Some(vec![EDITED])
         );
-        assert!(!writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().1);
-        gate.borrow_mut().0 = true;
         assert_eq!(
             writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
             [0, EDITED]
@@ -5670,7 +5653,7 @@ mod generic_handlers {
     where
         T: Copy,
     {
-        #[crate::should_rewrite_entity]
+        #[crate::should_track_entity]
         fn accept(&self, _: &source2_demo::EntityEvents) -> bool {
             true
         }

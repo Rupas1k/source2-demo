@@ -62,11 +62,6 @@ impl ReplayAnonymizer {
         Ok(())
     }
 
-    #[should_rewrite_entity]
-    fn should_rewrite_entity(&mut self, entity: &Entity) -> bool {
-        ["CCitadelPlayerController", "CCitadelGameRulesProxy"].contains(&entity.class().name())
-    }
-
     #[should_track_entity]
     fn should_track_entity(&mut self) -> bool {
         false

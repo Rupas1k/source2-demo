@@ -434,10 +434,9 @@ pub fn observer(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   levels of decoding.
 /// - With `entity-field-selection`, place `#[track_fields]` on the impl to
 ///   retain the fields your callbacks read. Each `#[rewrite_field]` target is
-///   included automatically. Class predicates also gate rewriting, so dynamic
-///   hooks are optional.
-/// - `#[should_rewrite_entity]` chooses whether an entity is eligible for
-///   rewriting. `#[rewrite_field]` chooses which of its fields are rewritten.
+///   included automatically.
+/// - Use `#[rewrite_field(class = ..., field = ...)]` to select rewrite targets.
+///   Return `None` from the handler to leave a value unchanged at runtime.
 ///   `#[replace_entity_field]` replaces one decoded value, and
 ///   `#[should_track_entity]` filters which entities retain state.
 ///
@@ -883,20 +882,6 @@ pub fn rewrite_field(_attr: TokenStream, item: TokenStream) -> TokenStream {
     item
 }
 
-/// Filters which entities enter the entity field rewrite path.
-///
-/// Return `false` to skip this rewriter's callbacks for that entity. On an
-/// impl without field handlers the predicate gates all rewriters.
-/// Use this to keep broad `#[rewrite_field]` handlers from forcing the
-/// writer to decode and re-encode unrelated entity classes.
-///
-/// The handler can receive `ctx: &Context`, `event: EntityEvents`, and
-/// `entity: &Entity` in any order. Return `bool`.
-#[proc_macro_attribute]
-pub fn should_rewrite_entity(attr: TokenStream, item: TokenStream) -> TokenStream {
-    marker(attr, item)
-}
-
 /// Filters which entities retain decoded field state while rewriting.
 ///
 /// State is shared and retained if any field handler requests it (the default).
@@ -1110,8 +1095,7 @@ pub fn __fields(input: TokenStream) -> TokenStream {
 /// Include dependencies read through helpers or other entities in `Context`.
 /// An entity rewriter without a selection, an unrestricted callback or a raw
 /// `#[replace_entity_field]` requests full state. Tracking alone never edits a
-/// field. Dynamic `#[should_track_entity]` and `#[should_rewrite_entity]`
-/// hooks still apply.
+/// field. `#[should_track_entity]` can still restrict state retention at runtime.
 ///
 /// The parser tracks the union requested by all entity observers. An entity
 /// observer without a selection requires full state. Untracked fields are

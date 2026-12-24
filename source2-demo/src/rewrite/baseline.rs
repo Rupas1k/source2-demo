@@ -75,7 +75,7 @@ where
         };
 
         let mut entity = Entity::new(0, 0, class, Default::default());
-        if !self.should_rewrite_entity(EntityEvents::Created, &entity) {
+        if !self.select_rewriters(entity.class().name()) {
             return Ok(None);
         }
 

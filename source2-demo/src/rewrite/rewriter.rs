@@ -170,7 +170,7 @@ pub trait DemoRewriter {
         &[]
     }
 
-    /// A standalone filter can veto rewriting and tracking for all handlers.
+    /// A standalone filter can veto tracking for all handlers.
     /// Override only for filters that never supply field replacements.
     fn is_entity_filter_only(&self) -> bool {
         false
@@ -223,19 +223,6 @@ pub trait DemoRewriter {
         value: &FieldValue,
     ) -> Option<FieldValue> {
         self.replace_entity_field(ctx, event, entity, field_name, value)
-    }
-
-    /// Decides whether an entity should enter the decoded field rewrite path.
-    ///
-    /// Requires [`RewriteInterests::ENTITY_FIELDS`]. Returning `false` skips
-    /// this rewriter's callbacks. A standalone filter vetoes all callbacks.
-    fn should_rewrite_entity(
-        &mut self,
-        ctx: &Context,
-        event: EntityEvents,
-        entity: &Entity,
-    ) -> bool {
-        true
     }
 
     /// Decides whether decoded state should be retained for an entity.
@@ -378,15 +365,6 @@ where
     ) -> Option<FieldValue> {
         self.borrow_mut()
             .replace_entity_field_by_path(ctx, event, entity, field_name, path, value)
-    }
-
-    fn should_rewrite_entity(
-        &mut self,
-        ctx: &Context,
-        event: EntityEvents,
-        entity: &Entity,
-    ) -> bool {
-        self.borrow_mut().should_rewrite_entity(ctx, event, entity)
     }
 
     fn should_track_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> bool {
