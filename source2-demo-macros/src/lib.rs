@@ -437,7 +437,6 @@ pub fn observer(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   included automatically.
 /// - Use `#[rewrite_field(class = ..., field = ...)]` to select rewrite targets.
 ///   Return `None` from the handler to leave a value unchanged at runtime.
-///   `#[replace_entity_field]` replaces one decoded value, and
 ///   `#[should_track_entity]` filters which entities retain state.
 ///
 /// # Return Values
@@ -803,20 +802,6 @@ pub fn rewrite_svc_update_string_table(attr: TokenStream, item: TokenStream) -> 
     marker(attr, item)
 }
 
-/// Replaces decoded entity field values with custom logic.
-///
-/// This low-level form receives the current field as `&FieldValue` and returns
-/// `Option<FieldValue>`. Return `Some` to replace the value; return `None` to
-/// leave it unchanged or let later generated checks continue.
-///
-/// The handler can receive `ctx: &Context`, `event: EntityEvents`,
-/// `entity: &Entity`, `field_name: &str`, and `value: &FieldValue` in any
-/// order.
-#[proc_macro_attribute]
-pub fn replace_entity_field(attr: TokenStream, item: TokenStream) -> TokenStream {
-    marker(attr, item)
-}
-
 /// Replaces decoded entity field values with class and field filters.
 ///
 /// # Attribute Arguments
@@ -825,12 +810,13 @@ pub fn replace_entity_field(attr: TokenStream, item: TokenStream) -> TokenStream
 /// - `field = ...` is optional. Omitting it matches every field.
 ///
 /// The writer checks whether any handler can match before preparing a rewrite.
-/// Tracked entities still decode every value so handlers see the full state.
-/// For untracked entities, unmatched values are skipped. Explicit entity gates
-/// still take precedence and the first replacement wins.
+/// With `#[track_fields]`, the writer retains the selected paths and rewrite
+/// targets. The first handler to return a replacement wins.
 ///
-/// Both filters accept an exact string literal or the `exact`, `starts_with`,
+/// Both filters accept a string literal for equality and the `exact`, `starts_with`,
 /// `ends_with`, `contains`, `any`, `all`, and `not` predicates.
+///
+/// Use a bare `#[rewrite_field]` with `&FieldValue` for a raw callback.
 ///
 /// Field-specific handlers may use typed values such as `u64`, `bool`, or
 /// `String`. Handlers without a field filter must use `FieldValue` or `&FieldValue`
@@ -851,9 +837,9 @@ pub fn replace_entity_field(attr: TokenStream, item: TokenStream) -> TokenStream
 /// - `entity: &Entity`
 /// - `field_name: &str`
 ///
-/// Parameters can appear in any order except that `field_name: &str` must come
-/// before the field value parameter. This matters because `&str` can itself be
-/// the field value type.
+/// Without a field filter, raw values and field names can appear in either
+/// order. For typed handlers, put `field_name: &str` before the value because
+/// the value itself may also be a string.
 ///
 /// # Return Values
 ///
@@ -1093,9 +1079,9 @@ pub fn __fields(input: TokenStream) -> TokenStream {
 /// A writer shares the union of its entity rewriters' selections. Each
 /// `#[rewrite_field]` adds its targets when selection is enabled on that impl.
 /// Include dependencies read through helpers or other entities in `Context`.
-/// An entity rewriter without a selection, an unrestricted callback or a raw
-/// `#[replace_entity_field]` requests full state. Tracking alone never edits a
-/// field. `#[should_track_entity]` can still restrict state retention at runtime.
+/// An entity rewriter without a selection or with an unrestricted callback
+/// requests full state. Tracking alone never edits a field.
+/// `#[should_track_entity]` can still restrict state retention at runtime.
 ///
 /// The parser tracks the union requested by all entity observers. An entity
 /// observer without a selection requires full state. Untracked fields are

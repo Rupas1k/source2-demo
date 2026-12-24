@@ -2,10 +2,7 @@ use super::{class_name_predicate, emit_predicate, field_path_filter, with_class,
 use proc_macro2::TokenStream;
 use quote::quote;
 
-pub(crate) fn rewrite_method(filters: &[FieldFilter], raw_handler: bool) -> TokenStream {
-    if raw_handler {
-        return TokenStream::new();
-    }
+pub(crate) fn rewrite_method(filters: &[FieldFilter]) -> TokenStream {
     let mut name_pairs = Vec::new();
     let mut uses_name = false;
     for filter in filters {

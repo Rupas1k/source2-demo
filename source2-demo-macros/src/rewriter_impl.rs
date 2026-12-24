@@ -31,7 +31,6 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     let mut rewrite_svc_update_string_table_body = quote!();
     let mut replace_entity_field_body = quote!();
     let mut field_filters = Vec::new();
-    let mut raw_field_handler = false;
     let mut should_track_entity_body = quote!();
 
     let tracking = match field_filter::Tracking::from_impl(&input.attrs) {
@@ -54,7 +53,11 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
             };
 
             match segment.ident.to_string().as_str() {
-                "track_fields" => return syn::Error::new_spanned(attr, "place #[track_fields] on the rewriter impl").to_compile_error().into(),
+                "track_fields" => {
+                    return syn::Error::new_spanned(attr, "place #[track_fields] on the rewriter impl")
+                        .to_compile_error()
+                        .into()
+                }
                 "rewrite_demo_message" => {
                     add_flag!(DEMO_MESSAGE);
                     if packet_message_method_is_raw(method) {
@@ -159,16 +162,6 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                         }
                     });
                 }
-                "replace_entity_field" => {
-                    raw_field_handler = true;
-                    add_flag!(ENTITY_FIELDS);
-                    let args = replace_entity_field_method_args(method);
-                    replace_entity_field_body.extend(quote! {
-                        if let Some(value) = self.#method_name(#args) {
-                            return Some(value);
-                        }
-                    });
-                }
                 "rewrite_field" => {
                     add_flag!(ENTITY_FIELDS);
                     match rewrite_field_body(attr, method, &mut field_filters) {
@@ -190,9 +183,9 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
         }
     }
 
-    let tracking_method = (!raw_field_handler).then(|| field_filter::tracking_method(&tracking, &field_filters));
-    let filter_only = !raw_field_handler && field_filters.is_empty();
-    let filter_method = field_filter::rewrite_method(&field_filters, raw_field_handler);
+    let tracking_method = field_filter::tracking_method(&tracking, &field_filters);
+    let filter_only = field_filters.is_empty();
+    let filter_method = field_filter::rewrite_method(&field_filters);
     let ret = quote! {
         impl #impl_generics ::source2_demo::writer::DemoRewriter for #struct_name #where_clause {
             fn interests(&self) -> ::source2_demo::writer::RewriteInterests {
@@ -323,14 +316,12 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
 fn rewrite_field_body(attr: &syn::Attribute, method: &syn::ImplItemFn, filters: &mut Vec<FieldFilter>) -> syn::Result<proc_macro2::TokenStream> {
     let method_name = &method.sig.ident;
     let filter = FieldFilter::parse(attr)?;
-    if !filter.has_field() {
-        ensure_rewrite_field_raw_value(method)?;
-    }
+    let (value_index, value_type) = rewrite_field_value(method, filter.has_field())?;
     let class_predicate = filter.matches_entity();
     let field_predicate = filter.matches_rewrite_field();
     filters.push(filter);
-    let value_predicate = rewrite_field_value_predicate(method)?;
-    let args = rewrite_field_method_args(method)?;
+    let value_predicate = rewrite_field_value_predicate(value_type);
+    let args = rewrite_field_method_args(method, value_index)?;
 
     Ok(quote! {
         if (#class_predicate) && (#field_predicate) && (#value_predicate) {
@@ -342,8 +333,7 @@ fn rewrite_field_body(attr: &syn::Attribute, method: &syn::ImplItemFn, filters: 
     })
 }
 
-fn rewrite_field_method_args(method: &syn::ImplItemFn) -> syn::Result<proc_macro2::TokenStream> {
-    let value_arg_index = rewrite_field_value_arg_index(method)?;
+fn rewrite_field_method_args(method: &syn::ImplItemFn, value_arg_index: usize) -> syn::Result<proc_macro2::TokenStream> {
     let mut args = Vec::new();
 
     for (index, input) in method.sig.inputs.iter().enumerate().skip(1) {
@@ -375,59 +365,21 @@ fn rewrite_field_method_args(method: &syn::ImplItemFn) -> syn::Result<proc_macro
     Ok(quote! { #(#args),* })
 }
 
-fn replace_entity_field_method_args(method: &syn::ImplItemFn) -> proc_macro2::TokenStream {
-    let mut args = Vec::new();
-
-    for input in method.sig.inputs.iter().skip(1) {
-        let FnArg::Typed(pat_type) = input else {
-            continue;
-        };
-        let ty = pat_type.ty.as_ref();
-        let arg = if is_context_type(ty) {
-            quote! { ctx }
-        } else if is_entity_events_type(ty) {
-            quote! { event }
-        } else if is_entity_type(ty) {
-            quote! { entity }
-        } else if is_shared_str(ty) {
-            quote! { field_name }
-        } else if is_field_value_ref_type(ty) {
-            quote! { value }
-        } else {
-            quote! { compile_error!("unsupported #[replace_entity_field] argument") }
-        };
-        args.push(arg);
-    }
-
-    quote! { #(#args),* }
-}
-
-fn rewrite_field_value_arg_index(method: &syn::ImplItemFn) -> syn::Result<usize> {
+fn rewrite_field_value(method: &syn::ImplItemFn, typed: bool) -> syn::Result<(usize, &Type)> {
+    // A raw callback may take a field name after its value.
     for (index, input) in method.sig.inputs.iter().enumerate().skip(1).rev() {
-        let FnArg::Typed(pat_type) = input else {
-            continue;
-        };
-        if is_rewrite_field_value_type(pat_type.ty.as_ref()) {
-            return Ok(index);
+        let FnArg::Typed(arg) = input else { continue };
+        let ty = arg.ty.as_ref();
+        if is_raw_field_value_type(ty) || (typed && is_rewrite_field_value_type(ty)) {
+            return Ok((index, ty));
         }
     }
-
-    Err(syn::Error::new_spanned(&method.sig, "#[rewrite_field] needs a value argument"))
-}
-
-fn ensure_rewrite_field_raw_value(method: &syn::ImplItemFn) -> syn::Result<()> {
-    let value_arg_index = rewrite_field_value_arg_index(method)?;
-    let Some(FnArg::Typed(pat_type)) = method.sig.inputs.iter().nth(value_arg_index) else {
-        return Ok(());
-    };
-    if is_raw_field_value_type(pat_type.ty.as_ref()) {
-        Ok(())
+    let message = if typed {
+        "#[rewrite_field] needs a value argument"
     } else {
-        Err(syn::Error::new_spanned(
-            pat_type,
-            "class-only #[rewrite_field] handlers must use FieldValue",
-        ))
-    }
+        "#[rewrite_field] without a field filter requires FieldValue or &FieldValue"
+    };
+    Err(syn::Error::new_spanned(&method.sig, message))
 }
 
 fn rewrite_field_value_arg(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
@@ -446,22 +398,13 @@ fn rewrite_field_value_arg(ty: &Type) -> syn::Result<proc_macro2::TokenStream> {
     }
 }
 
-fn rewrite_field_value_predicate(method: &syn::ImplItemFn) -> syn::Result<proc_macro2::TokenStream> {
-    let value_arg_index = rewrite_field_value_arg_index(method)?;
-    let Some(FnArg::Typed(pat_type)) = method.sig.inputs.iter().nth(value_arg_index) else {
-        return Ok(quote! { true });
-    };
-    let ty = pat_type.ty.as_ref();
+fn rewrite_field_value_predicate(ty: &Type) -> proc_macro2::TokenStream {
     if is_raw_field_value_type(ty) {
-        Ok(quote! { true })
+        quote! { true }
     } else if is_shared_str(ty) || is_owned_string(ty) || is_shared_string(ty) {
-        Ok(quote! {
-            <&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).is_ok()
-        })
+        quote! { <&::source2_demo::FieldValue as ::std::convert::TryInto<String>>::try_into(value).is_ok() }
     } else {
-        Ok(quote! {
-            <&::source2_demo::FieldValue as ::std::convert::TryInto<#ty>>::try_into(value).is_ok()
-        })
+        quote! { <&::source2_demo::FieldValue as ::std::convert::TryInto<#ty>>::try_into(value).is_ok() }
     }
 }
 

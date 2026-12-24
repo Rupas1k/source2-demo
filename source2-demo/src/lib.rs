@@ -60,10 +60,9 @@ pub mod writer {
     #[cfg(feature = "entity-field-selection")]
     pub use source2_demo_macros::track_fields;
     pub use source2_demo_macros::{
-        replace_entity_field, rewrite_demo_message, rewrite_demo_string_tables, rewrite_field,
-        rewrite_packet_message, rewrite_packet_messages, rewrite_string_table_entry,
-        rewrite_svc_create_string_table, rewrite_svc_update_string_table, rewriter,
-        should_track_entity,
+        rewrite_demo_message, rewrite_demo_string_tables, rewrite_field, rewrite_packet_message,
+        rewrite_packet_messages, rewrite_string_table_entry, rewrite_svc_create_string_table,
+        rewrite_svc_update_string_table, rewriter, should_track_entity,
     };
 }
 

@@ -4913,8 +4913,10 @@ mod field_rewrite {
                 panic!("already replaced")
             }
 
-            #[replace_entity_field]
-            fn raw(&mut self, _: &FieldValue) -> Option<FieldValue> {
+            #[rewrite_field]
+            fn raw(&mut self, value: &FieldValue, name: &str) -> Option<FieldValue> {
+                assert!(matches!(name, "first" | "last"));
+                assert!(matches!(value, FieldValue::Boolean(true)));
                 self.0 += 1;
                 None
             }
