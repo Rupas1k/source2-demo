@@ -813,7 +813,7 @@ pub fn rewrite_svc_update_string_table(attr: TokenStream, item: TokenStream) -> 
 /// With `#[track_fields]`, the writer retains the selected paths and rewrite
 /// targets. The first handler to return a replacement wins.
 ///
-/// Both filters accept a string literal for equality and the `exact`, `starts_with`,
+/// Both filters accept a string literal for equality and the `starts_with`,
 /// `ends_with`, `contains`, `any`, `all`, and `not` predicates.
 ///
 /// Use a bare `#[rewrite_field]` with `&FieldValue` for a raw callback.

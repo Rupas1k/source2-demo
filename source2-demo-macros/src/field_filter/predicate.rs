@@ -123,7 +123,6 @@ fn parse_predicate(expr: &Expr, allow_descriptor: bool) -> syn::Result<Predicate
             };
             let name = ident.to_string();
             match name.as_str() {
-                "exact" => Ok(Predicate::Equal(single_string_arg(expr, &call.args)?.clone())),
                 "starts_with" => Ok(Predicate::StartsWith(single_string_arg(expr, &call.args)?.clone())),
                 "ends_with" => Ok(Predicate::EndsWith(single_string_arg(expr, &call.args)?.clone())),
                 "contains" => Ok(Predicate::Contains(single_string_arg(expr, &call.args)?.clone())),
@@ -160,7 +159,7 @@ fn parse_predicate(expr: &Expr, allow_descriptor: bool) -> syn::Result<Predicate
                 }
                 _ => Err(syn::Error::new_spanned(
                     ident,
-                    "unknown predicate; expected exact, starts_with, ends_with, contains, any, all, or not",
+                    "unknown predicate; use a string literal for equality or starts_with, ends_with, contains, any, all, or not",
                 )),
             }
         }
