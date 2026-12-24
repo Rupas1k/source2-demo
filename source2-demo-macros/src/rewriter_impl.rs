@@ -35,6 +35,14 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     let mut should_rewrite_entity_body = quote!();
     let mut should_track_entity_body = quote!();
 
+    let tracking = match field_filter::Tracking::from_impl(&input.attrs) {
+        Ok(filters) => filters,
+        Err(error) => return error.to_compile_error().into(),
+    };
+    if !tracking.is_empty() {
+        add_flag!(ENTITY_FIELDS);
+    }
+
     for item in &input.items {
         let syn::ImplItem::Fn(method) = item else {
             continue;
@@ -47,6 +55,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
             };
 
             match segment.ident.to_string().as_str() {
+                "track_fields" => return syn::Error::new_spanned(attr, "place #[track_fields] on the rewriter impl").to_compile_error().into(),
                 "rewrite_demo_message" => {
                     add_flag!(DEMO_MESSAGE);
                     if packet_message_method_is_raw(method) {
@@ -191,6 +200,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
         }
     }
 
+    let tracking_method = (!raw_field_handler).then(|| field_filter::tracking_method(&tracking, &field_filters));
     let filter_only = !raw_field_handler && field_filters.is_empty();
     let filter_method = field_filter::rewrite_method(&field_filters, raw_field_handler);
     let ret = quote! {
@@ -276,6 +286,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
                 #filter_only
             }
 
+            #tracking_method
             #filter_method
 
             fn replace_entity_field(

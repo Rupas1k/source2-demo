@@ -57,6 +57,8 @@ pub mod writer {
         BitstreamWriter, MessageWriter,
     };
     pub use crate::string_table::StringTableEntryUpdate;
+    #[cfg(feature = "entity-field-selection")]
+    pub use source2_demo_macros::track_fields;
     pub use source2_demo_macros::{
         replace_entity_field, rewrite_demo_message, rewrite_demo_string_tables, rewrite_field,
         rewrite_packet_message, rewrite_packet_messages, rewrite_string_table_entry,

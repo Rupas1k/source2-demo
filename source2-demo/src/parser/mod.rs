@@ -428,27 +428,48 @@ where
         #[cfg(feature = "entity-field-selection")]
         if mask.contains(Interests::ENTITY_STATE) {
             let first = !self.global_mask.contains(Interests::ENTITY_STATE);
-            if !self.context.classes.classes_vec.is_empty() {
-                assert!(
-                    self.field_selection.is_empty(),
-                    "register entity observers before parsing with selective tracking"
-                );
-            } else if first || !self.field_selection.is_empty() {
-                // An empty selection after the first entity observer means full state.
-                let observer = rc.borrow();
-                let roots = observer.field_tracking_filter();
-                let sets = observer.tracked_field_sets();
-                if roots.is_none() && sets.is_empty() {
-                    self.field_selection.clear();
-                } else {
-                    self.field_selection.push(FieldSelection { roots, sets });
-                }
-            }
+            let observer = rc.borrow();
+            self.register_field_selection(
+                first,
+                FieldSelection {
+                    roots: observer.field_tracking_filter(),
+                    sets: observer.tracked_field_sets(),
+                },
+            );
         }
         self.global_mask |= mask;
         self.observer_masks.push(mask);
         self.observers.push(Box::new(rc.clone()));
         rc
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    pub(crate) fn register_field_selection(&mut self, first: bool, selection: FieldSelection) {
+        if !self.context.classes.classes_vec.is_empty() {
+            assert!(
+                self.field_selection.is_empty(),
+                "register entity handlers before selective parsing"
+            );
+        } else if first || !self.field_selection.is_empty() {
+            // An empty selection after the first handler means full state.
+            if selection.roots.is_none() && selection.sets.is_empty() {
+                self.field_selection.clear();
+            } else {
+                self.field_selection.push(selection);
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn selects_fields(&self) -> bool {
+        #[cfg(feature = "entity-field-selection")]
+        {
+            !self.field_selection.is_empty()
+        }
+        #[cfg(not(feature = "entity-field-selection"))]
+        {
+            false
+        }
     }
 
     #[inline]

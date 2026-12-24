@@ -11,6 +11,22 @@ pub(crate) struct PacketEntities<'a> {
 }
 
 impl<'a> PacketEntities<'a> {
+    /// Creates and updates each have one length. Deletes have none.
+    #[inline]
+    pub(crate) fn next_field_bits(
+        lengths: &mut Option<&[u8]>,
+        cmd: u32,
+    ) -> Result<Option<usize>, ParserError> {
+        if cmd & 1 == 0 {
+            if let Some(input) = lengths {
+                return Ok(Some(
+                    source2_demo_protobufs::prost::encoding::decode_varint(input)? as usize,
+                ));
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn parse(mut buf: &'a [u8]) -> Result<Self, ParserError> {
         use source2_demo_protobufs::prost::encoding::{
             check_wire_type, decode_key, decode_length_delimiter, decode_varint, skip_field,

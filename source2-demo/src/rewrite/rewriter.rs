@@ -157,6 +157,19 @@ pub trait DemoRewriter {
         Ok(MessageRewrite::Keep)
     }
 
+    /// Select additional roots for retained writer state. Without a root filter
+    /// or tracked sets, an entity rewriter requests full state.
+    #[cfg(feature = "entity-field-selection")]
+    fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
+        None
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[doc(hidden)]
+    fn tracked_field_sets(&self) -> &'static [crate::__paths::TrackedFields] {
+        &[]
+    }
+
     /// A standalone filter can veto rewriting and tracking for all handlers.
     /// Override only for filters that never supply field replacements.
     fn is_entity_filter_only(&self) -> bool {
@@ -313,6 +326,17 @@ where
     ) -> Result<MessageRewrite, ParserError> {
         self.borrow_mut()
             .rewrite_svc_update_string_table(ctx, tick, message)
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    fn field_tracking_filter(&self) -> Option<fn(&str, &str, bool) -> bool> {
+        self.borrow().field_tracking_filter()
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[doc(hidden)]
+    fn tracked_field_sets(&self) -> &'static [crate::__paths::TrackedFields] {
+        self.borrow().tracked_field_sets()
     }
 
     fn is_entity_filter_only(&self) -> bool {

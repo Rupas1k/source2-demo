@@ -114,6 +114,17 @@ impl Parse for EntityCallback {
 struct ParsedSets(Vec<Tracking>);
 
 impl Tracking {
+    pub(crate) fn from_impl(attrs: &[Attribute]) -> syn::Result<Vec<Self>> {
+        let mut tracking = Vec::new();
+        for attr in attrs.iter().filter(|a| path_is(a.path(), "track_fields")) {
+            if !cfg!(feature = "entity-field-selection") {
+                return Err(syn::Error::new_spanned(attr, "track_fields requires the entity-field-selection feature"));
+            }
+            tracking.extend(Self::parse(attr)?);
+        }
+        Ok(tracking)
+    }
+
     pub(crate) fn parse(attr: &Attribute) -> syn::Result<Vec<Self>> {
         let Meta::List(list) = &attr.meta else {
             return Err(syn::Error::new_spanned(attr, "expected a field set"));

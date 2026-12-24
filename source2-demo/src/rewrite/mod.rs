@@ -158,6 +158,14 @@ where
     {
         let interests = rewriter.interests();
         if interests.contains(RewriteInterests::ENTITY_FIELDS) {
+            #[cfg(feature = "entity-field-selection")]
+            self.parser.register_field_selection(
+                self.entity_rewrite.filters.is_empty(),
+                crate::parser::FieldSelection {
+                    roots: rewriter.field_tracking_filter(),
+                    sets: rewriter.tracked_field_sets(),
+                },
+            );
             self.entity_rewrite.filter_cache.clear();
             self.entity_rewrite.filters.push(FieldRewriteFilter {
                 matches: rewriter.field_rewrite_filter(),

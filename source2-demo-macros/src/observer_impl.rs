@@ -31,19 +31,14 @@ pub(crate) fn expand_observer(attr: TokenStream, item: TokenStream) -> TokenStre
         };
     }
 
-    let mut tracking_filters = Vec::new();
+    let mut tracking_filters = match field_filter::Tracking::from_impl(&input.attrs) {
+        Ok(filters) => filters,
+        Err(error) => return error.to_compile_error().into(),
+    };
+    if !tracking_filters.is_empty() {
+        add_flag!(ENTITY_STATE);
+    }
     for a in &input.attrs {
-        if attr_is(a, "track_fields") {
-            if !cfg!(feature = "entity-field-selection") {
-                errors.extend(syn::Error::new_spanned(a, "track_fields requires the entity-field-selection feature").to_compile_error());
-            } else {
-                match field_filter::Tracking::parse(a) {
-                    Ok(filters) => tracking_filters.extend(filters),
-                    Err(error) => errors.extend(error.to_compile_error()),
-                }
-                add_flag!(ENTITY_STATE);
-            }
-        }
         if attr_is(a, "uses_all") {
             mode_all = true;
         }

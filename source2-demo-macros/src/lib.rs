@@ -432,6 +432,10 @@ pub fn observer(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   `#[rewrite_svc_create_string_table]`, and
 ///   `#[rewrite_svc_update_string_table]` target string-table data at different
 ///   levels of decoding.
+/// - With `entity-field-selection`, place `#[track_fields]` on the impl to
+///   retain the fields your callbacks read. Each `#[rewrite_field]` target is
+///   included automatically. Class predicates also gate rewriting, so dynamic
+///   hooks are optional.
 /// - `#[should_rewrite_entity]` chooses whether an entity is eligible for
 ///   rewriting. `#[rewrite_field]` chooses which of its fields are rewritten.
 ///   `#[replace_entity_field]` replaces one decoded value, and
@@ -1079,7 +1083,7 @@ pub fn __fields(input: TokenStream) -> TokenStream {
 }
 
 /// Retain the paths declared by a `fields!` type. Place below `#[observer]`
-/// on the impl. Use the short form for all classes, or supply a class predicate.
+/// or `#[rewriter]` on the impl. Use the short form for all classes, or supply a class predicate.
 /// Repeat the attribute to combine sets, or pass a list that shares one class
 /// predicate: `fields = [HeroFields, PositionFields]` and
 /// `#[track_fields([LifeFields, NameFields])]`. An empty list is an error.
@@ -1100,6 +1104,14 @@ pub fn __fields(input: TokenStream) -> TokenStream {
 /// state. Siblings are skipped. A wildcard selects all elements at its level.
 /// Selecting a container itself retains all its descendants. Paths absent from
 /// the replay schema are ignored.
+///
+/// A writer shares the union of its entity rewriters' selections. Each
+/// `#[rewrite_field]` adds its targets when selection is enabled on that impl.
+/// Include dependencies read through helpers or other entities in `Context`.
+/// An entity rewriter without a selection, an unrestricted callback or a raw
+/// `#[replace_entity_field]` requests full state. Tracking alone never edits a
+/// field. Dynamic `#[should_track_entity]` and `#[should_rewrite_entity]`
+/// hooks still apply.
 ///
 /// The parser tracks the union requested by all entity observers. An entity
 /// observer without a selection requires full state. Untracked fields are

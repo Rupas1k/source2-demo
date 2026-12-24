@@ -1,12 +1,12 @@
 use super::{
     DecodedEntityField, DemoWriter, EntityRewriteState, FieldReplacement, FieldRewriteFilter,
 };
-use crate::entity::field::{Decode, Encode, FieldPath, FieldState, Serializer, Skip};
+use crate::entity::field::{Decode, Encode, FieldPath, FieldState, Skip};
 use crate::entity::{Entity, EntityEvents};
 use crate::error::ParserError;
 use crate::proto::{CSvcMsgPacketEntities, Message};
 use crate::stream::copy::{bit_position, copy_original_bits};
-use crate::stream::reader::{BitsReader, MessageReader, SliceReader};
+use crate::stream::reader::{BitsReader, MessageReader, PacketEntities, SliceReader};
 use crate::stream::writer::{BitsWriter, BitstreamWriter};
 use crate::{Class, HashMap};
 use source2_demo_protobufs::prost::encoding::{decode_varint, encode_varint};
@@ -82,7 +82,7 @@ impl EntityRewriteState {
         let class = &entity.class;
         self.decoded_fields.clear();
         let cache = Self::class_cache(&mut self.filter_cache, class);
-        entity.state.set_fields(&self.rewrite_paths, |fp| {
+        let mut decode = |reader: &mut SliceReader, fp: &FieldPath| {
             let (decoder, container) = class.serializer.get_decoder(fp);
             let value_start = bit_position(reader);
             let value = decoder.decode(reader);
@@ -96,7 +96,22 @@ impl EntityRewriteState {
                 });
             }
             (value, container)
-        });
+        };
+        #[cfg(feature = "entity-field-selection")]
+        if let Some(mask) = &class.selected {
+            for fp in &self.rewrite_paths {
+                if mask.retains(fp) {
+                    let (value, container) = decode(reader, fp);
+                    entity.state.set(fp, value, container);
+                } else {
+                    class.serializer.get_decoder(fp).0.skip(reader);
+                }
+            }
+            return;
+        }
+        entity
+            .state
+            .set_fields(&self.rewrite_paths, |fp| decode(reader, fp));
     }
 }
 
@@ -158,6 +173,10 @@ where
         let mut reader = SliceReader::new(entity_data);
         self.entity_rewrite.replacements.clear();
         self.entity_rewrite.length_index = 0;
+        let mut lengths = serialized
+            .as_deref()
+            .map(Vec::as_slice)
+            .filter(|v| self.parser.selects_fields() && !v.is_empty());
         let mut index = usize::MAX;
 
         for _ in 0..updated_entries {
@@ -166,12 +185,13 @@ where
 
             let cmd = reader.read_bits(2);
 
+            let bits = PacketEntities::next_field_bits(&mut lengths, cmd)?;
             match EntityEvents::from_cmd(cmd) {
                 EntityEvents::Created => {
-                    self.rewrite_entity_created(&mut reader, index)?;
+                    self.rewrite_entity_created(&mut reader, index, bits)?;
                 }
                 EntityEvents::Updated => {
-                    self.rewrite_entity_updated(&mut reader, index);
+                    self.rewrite_entity_updated(&mut reader, index, bits);
                 }
                 EntityEvents::Deleted => {
                     self.parser.context.entities.entities_vec[index].index = u32::MAX;
@@ -243,6 +263,7 @@ where
         &mut self,
         reader: &mut SliceReader<'_>,
         index: usize,
+        bits: Option<usize>,
     ) -> Result<(), ParserError> {
         let class_id = reader.read_bits(self.parser.context.classes.class_id_size) as i32;
 
@@ -257,15 +278,20 @@ where
             .get_by_id_rc(class_id as usize)?
             .clone();
 
-        let state = self.entity_baseline_state(class_id, &class.serializer);
+        let state = self.parser.entity_baseline_state(&class);
         let mut entity = Entity::new(index as u32, serial, class, state);
 
-        self.rewrite_fields(reader, EntityEvents::Created, &mut entity);
+        self.rewrite_fields(reader, EntityEvents::Created, &mut entity, bits);
         self.parser.context.entities.entities_vec[index] = entity;
         Ok(())
     }
 
-    fn rewrite_entity_updated(&mut self, reader: &mut SliceReader<'_>, index: usize) {
+    fn rewrite_entity_updated(
+        &mut self,
+        reader: &mut SliceReader<'_>,
+        index: usize,
+        bits: Option<usize>,
+    ) {
         let class = self.parser.context.entities.entities_vec[index]
             .class
             .clone();
@@ -279,7 +305,7 @@ where
             &mut self.parser.context.entities.entities_vec[index],
             placeholder,
         );
-        self.rewrite_fields(reader, EntityEvents::Updated, &mut entity);
+        self.rewrite_fields(reader, EntityEvents::Updated, &mut entity, bits);
         self.parser.context.entities.entities_vec[index] = entity;
     }
 
@@ -288,25 +314,26 @@ where
         reader: &mut SliceReader<'_>,
         event: EntityEvents,
         entity: &mut Entity,
+        bits: Option<usize>,
     ) {
         let track = self.should_track_entity(event, entity);
         let rewrite = self.should_rewrite_entity(event, entity);
+        if !rewrite && track {
+            self.parser.field_reader.read_class_fields(
+                reader,
+                &entity.class,
+                &mut entity.state,
+                bits,
+            );
+            return;
+        }
         self.entity_rewrite.read_paths(reader);
         if !rewrite {
-            let paths = &self.entity_rewrite.rewrite_paths;
-            let serializer = &entity.class.serializer;
-            if track {
-                entity.state.set_fields(paths, |fp| {
-                    let (decoder, container) = serializer.get_decoder(fp);
-                    (decoder.decode(reader), container)
-                });
-            } else {
-                for fp in paths {
-                    let (decoder, _) = serializer.get_decoder(fp);
-                    decoder.skip(reader);
-                }
-                entity.state = FieldState::default();
+            for fp in &self.entity_rewrite.rewrite_paths {
+                let (decoder, _) = entity.class.serializer.get_decoder(fp);
+                decoder.skip(reader);
             }
+            entity.state = FieldState::default();
             return;
         }
 
@@ -368,25 +395,5 @@ where
             }
         }
         self.entity_rewrite.decoded_fields = decoded_fields;
-    }
-
-    fn entity_baseline_state(&mut self, class_id: i32, serializer: &Serializer) -> FieldState {
-        self.parser
-            .context
-            .baselines
-            .states
-            .entry(class_id)
-            .or_insert_with(|| {
-                let mut state = FieldState::default();
-                if let Some(baseline) = self.parser.context.baselines.baselines.get(&class_id) {
-                    self.parser.field_reader.read_fields(
-                        &mut SliceReader::new(baseline.as_ref()),
-                        serializer,
-                        &mut state,
-                    );
-                }
-                state
-            })
-            .clone()
     }
 }

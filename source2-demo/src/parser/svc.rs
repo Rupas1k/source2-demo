@@ -178,24 +178,7 @@ where
             .get_by_id_rc(class_id as usize)?
             .clone();
 
-        let entity_baseline = self
-            .context
-            .baselines
-            .states
-            .entry(class_id)
-            .or_insert_with(|| {
-                let mut state = FieldState::default();
-                if let Some(baseline) = self.context.baselines.baselines.get(&class_id) {
-                    self.field_reader.read_class_fields(
-                        &mut SliceReader::new(baseline.as_ref()),
-                        &class,
-                        &mut state,
-                        None,
-                    );
-                }
-                state
-            })
-            .clone();
+        let entity_baseline = self.entity_baseline_state(&class);
 
         debug_assert!(
             index < self.context.entities.entities_vec.len(),
@@ -278,14 +261,35 @@ where
 }
 
 impl<R: MessageReader> Parser<'_, R> {
+    pub(crate) fn entity_baseline_state(&mut self, class: &crate::Class) -> FieldState {
+        let class_id = class.id();
+        self.context
+            .baselines
+            .states
+            .entry(class_id)
+            .or_insert_with(|| {
+                let mut state = FieldState::default();
+                if let Some(baseline) = self.context.baselines.baselines.get(&class_id) {
+                    self.field_reader.read_class_fields(
+                        &mut SliceReader::new(baseline.as_ref()),
+                        class,
+                        &mut state,
+                        None,
+                    );
+                }
+                state
+            })
+            .clone()
+    }
+
     // Choose the decoding path once per packet so full state needs no per-entity filter checks.
     fn decode_entities<const SELECT: bool>(
         &mut self,
         packet_entities: &PacketEntities<'_>,
     ) -> Result<(), ParserError> {
         let mut reader = SliceReader::new(packet_entities.entity_data);
-        let mut lengths = packet_entities.serialized_entities;
-        let use_lengths = SELECT && !lengths.is_empty();
+        let lengths = packet_entities.serialized_entities;
+        let mut lengths = (SELECT && !lengths.is_empty()).then_some(lengths);
 
         let mut index = usize::MAX;
 
@@ -294,12 +298,7 @@ impl<R: MessageReader> Parser<'_, R> {
 
             let cmd = reader.read_bits(2);
 
-            // Creates and updates each have one length. Deletes have none.
-            let bits = if use_lengths && cmd & 1 == 0 {
-                Some(source2_demo_protobufs::prost::encoding::decode_varint(&mut lengths)? as usize)
-            } else {
-                None
-            };
+            let bits = PacketEntities::next_field_bits(&mut lengths, cmd)?;
             match EntityEvents::from_cmd(cmd) {
                 EntityEvents::Created => self.entity_created(&mut reader, index, bits)?,
                 EntityEvents::Updated => self.entity_updated::<SELECT>(&mut reader, index, bits)?,

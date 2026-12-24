@@ -4215,7 +4215,7 @@ mod field_rewrite {
         Rc::new(Class::new(0, "CTest".into(), serializer.into()))
     }
 
-    fn fixture(replay: &mut Vec<u8>) -> DemoWriter<'_, SliceReader<'_>, Cursor<Vec<u8>>> {
+    fn empty_writer(replay: &mut Vec<u8>) -> DemoWriter<'_, SliceReader<'_>, Cursor<Vec<u8>>> {
         replay.extend_from_slice(b"PBDEMS2\0\x10\0\0\0\0\0\0\0");
         write_demo_message(
             &mut *replay,
@@ -4224,7 +4224,11 @@ mod field_rewrite {
             &CDemoFileInfo::default().encode_to_vec(),
         )
         .unwrap();
-        let mut writer = DemoWriter::from_slice(replay, Cursor::new(Vec::new())).unwrap();
+        DemoWriter::from_slice(replay, Cursor::new(Vec::new())).unwrap()
+    }
+
+    fn fixture(replay: &mut Vec<u8>) -> DemoWriter<'_, SliceReader<'_>, Cursor<Vec<u8>>> {
+        let mut writer = empty_writer(replay);
         let class = test_class(["first", "target", "last"]);
         writer
             .parser
@@ -4615,6 +4619,139 @@ mod field_rewrite {
             writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
             [0, EDITED]
         );
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[test]
+    fn writer_selects_callback_and_read_paths_in_baselines_and_updates() {
+        crate::fields! { Reads { flag: bool = "last" } }
+        crate::fields! { Edits { target: bool = "target" } }
+        struct Select;
+        #[rewriter]
+        #[track_fields(class = "CTest", fields = [Reads])]
+        impl Select {
+            #[rewrite_field(class = "CTest", field = Edits::target)]
+            fn flip(&mut self, entity: &Entity, value: bool) -> bool {
+                assert_eq!(Reads::get(entity).flag(), Some(true));
+                assert_eq!(Edits::get(entity).target(), Some(value));
+                assert!(entity.get_property("first").is_err());
+                !value
+            }
+        }
+
+        let mut replay = Vec::new();
+        let mut writer = empty_writer(&mut replay);
+        writer.add_rewriter(Select);
+        super::load_selection_classes(&mut writer.parser);
+        let class = writer.parser.context.classes.classes_vec[0].clone();
+        writer.parser.context.entities.entities_vec[0] =
+            Entity::new(0, 1, class.clone(), Default::default());
+        writer
+            .parser
+            .context
+            .baselines
+            .baselines
+            .insert(0, vec![INPUT].into());
+        let baseline = writer.parser.entity_baseline_state(&class);
+        assert!(baseline
+            .get_value(&class.serializer.get_path("first").unwrap())
+            .is_none());
+        assert_eq!(
+            baseline.get_value(&class.serializer.get_path("last").unwrap()),
+            Some(&FieldValue::Boolean(true))
+        );
+        assert_eq!(
+            writer.rewrite_instance_baseline_data(0, &[INPUT]).unwrap(),
+            Some(vec![EDITED])
+        );
+        assert_eq!(
+            writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
+            [0, EDITED]
+        );
+        let entity = &writer.parser.context.entities.entities_vec[0];
+        assert_eq!(Edits::get(entity).target(), Some(true));
+        assert!(entity.get_property("first").is_err());
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[test]
+    fn selective_writer_preserves_unmatched_updates_across_deletes() {
+        crate::fields! { Reads { flag: bool = "first" } }
+        struct Flip;
+        #[rewriter]
+        #[track_fields(class = "CTest", fields = Reads)]
+        impl Flip {
+            #[rewrite_field(class = "CTest", field = "target")]
+            fn flip(&mut self, value: bool) -> bool {
+                !value
+            }
+        }
+
+        for indexed in [false, true] {
+            let mut replay = Vec::new();
+            let mut writer = empty_writer(&mut replay);
+            writer.add_rewriter(Flip);
+            super::load_selection_classes(&mut writer.parser);
+            let ctx = &mut writer.parser.context;
+            for (index, class) in [(0, 1), (2, 0)] {
+                ctx.entities.entities_vec[index] = Entity::new(
+                    index as u32,
+                    1,
+                    ctx.classes.classes_vec[class].clone(),
+                    Default::default(),
+                );
+            }
+            let mut lengths = indexed.then(|| vec![8, 8]);
+            let input = [0, INPUT, 3 << 6, 0, INPUT];
+            let (out, changed) = writer
+                .rewrite_entity_data(&input, 3, lengths.as_mut())
+                .unwrap();
+            assert!(changed);
+            assert_eq!(out, [0, INPUT, 3 << 6, 0, EDITED]);
+            assert_eq!(lengths, indexed.then(|| vec![8, 8]));
+            let entities = &writer.parser.context.entities.entities_vec;
+            assert_eq!(Reads::get(&entities[0]).flag(), None);
+            assert_eq!(Reads::get(&entities[2]).flag(), Some(true));
+            assert!(entities[2].get_property("last").is_err());
+        }
+    }
+
+    #[cfg(feature = "entity-field-selection")]
+    #[test]
+    fn writer_unions_tracking_only_sets_and_defaults_to_full_state() {
+        crate::fields! { FirstFields { flag: bool = "first" } }
+        crate::fields! { LastFields { flag: bool = "last" } }
+        struct First;
+        #[rewriter]
+        #[track_fields(FirstFields)]
+        impl First {}
+        struct Last;
+        #[rewriter]
+        #[track_fields(class = "CTest", fields = LastFields)]
+        impl Last {}
+
+        for full in [false, true] {
+            let mut replay = Vec::new();
+            let mut writer = empty_writer(&mut replay);
+            writer.add_rewriter(First);
+            if full {
+                writer.add_rewriter(Edit(true));
+            }
+            writer.add_rewriter(Last);
+            super::load_selection_classes(&mut writer.parser);
+            let class = writer.parser.context.classes.classes_vec[0].clone();
+            writer.parser.context.entities.entities_vec[0] =
+                Entity::new(0, 1, class, Default::default());
+            let mut lengths = vec![8];
+            let (_, changed) = writer
+                .rewrite_entity_data(&[0, INPUT], 1, Some(&mut lengths))
+                .unwrap();
+            assert_eq!(changed, full);
+            let entity = &writer.parser.context.entities.entities_vec[0];
+            assert_eq!(FirstFields::get(entity).flag(), Some(true));
+            assert_eq!(LastFields::get(entity).flag(), Some(true));
+            assert_eq!(entity.get_property("target").is_ok(), full);
+        }
     }
 
     #[test]
