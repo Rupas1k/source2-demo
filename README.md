@@ -237,8 +237,9 @@ struct Health;
 impl Health {
     #[on_entity(class = starts_with("CDOTA_Unit_Hero_"), fields = HeroFields)]
     fn on_hero(&mut self, entity: &Entity) -> ObserverResult {
-        let health = HeroFields::get(entity).health();
-        let _ = health;
+        if let Some(health) = HeroFields::get(entity).health() {
+            println!("{} has {health} HP", entity.class().name());
+        }
         Ok(())
     }
 }
