@@ -204,6 +204,7 @@ impl PackedStringTableState {
             });
 
             let mut value_compressed = false;
+            reader.refill();
             let value = reader.read_bool().then(|| {
                 let bit_size = if self.format.user_data_fixed_size {
                     self.format.user_data_size as u32

@@ -255,6 +255,7 @@ impl StringTable {
                 key
             });
 
+            reader.refill();
             let value = reader.read_bool().then(|| {
                 let mut is_compressed = false;
                 let bit_size = if self.user_data_fixed_size {
