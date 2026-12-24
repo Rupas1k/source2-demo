@@ -4713,12 +4713,13 @@ mod field_rewrite {
         #[track_fields(class = "CTest", fields = LastFields)]
         impl Last {}
 
-        for full in [false, true] {
+        for tracking in [None, Some(true), Some(false)] {
+            let full = tracking.is_some();
             let mut replay = Vec::new();
             let mut writer = empty_writer(&mut replay);
             writer.add_rewriter(First);
-            if full {
-                writer.add_rewriter(Edit(true));
+            if let Some(track) = tracking {
+                writer.add_rewriter(Edit(track));
             }
             writer.add_rewriter(Last);
             super::load_selection_classes(&mut writer.parser);

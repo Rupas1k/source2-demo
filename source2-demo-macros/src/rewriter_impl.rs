@@ -184,7 +184,7 @@ pub(crate) fn expand_rewriter(item: TokenStream) -> TokenStream {
     }
 
     let tracking_method = field_filter::tracking_method(&tracking, &field_filters);
-    let filter_only = field_filters.is_empty();
+    let filter_only = field_filters.is_empty() && tracking.is_empty();
     let filter_method = field_filter::rewrite_method(&field_filters);
     let ret = quote! {
         impl #impl_generics ::source2_demo::writer::DemoRewriter for #struct_name #where_clause {
