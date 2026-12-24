@@ -123,6 +123,7 @@ impl PackedStringTableFormat {
 pub(crate) struct PackedStringTableState {
     format: PackedStringTableFormat,
     keys: Vec<String>,
+    original_keys: crate::HashMap<i32, String>,
 }
 
 impl PackedStringTableState {
@@ -130,6 +131,7 @@ impl PackedStringTableState {
         Self {
             format,
             keys: vec![String::new(); 32],
+            original_keys: Default::default(),
         }
     }
 
@@ -137,6 +139,10 @@ impl PackedStringTableState {
         Self {
             format: PackedStringTableFormat::from_table(table),
             keys: table.keys.borrow().clone(),
+            original_keys: table
+                .iter()
+                .map(|row| (row.index(), row.key().to_owned()))
+                .collect(),
         }
     }
 
@@ -173,10 +179,9 @@ impl PackedStringTableState {
     ) -> Result<Vec<StringTableEntryUpdate>, ParserError> {
         let mut reader = SliceReader::new(data);
         let mut index = -1;
-        let mut delta_pos = 0;
         let mut entries = Vec::with_capacity(num_entries.max(0) as usize);
 
-        for _ in 0..num_entries {
+        for sequence in 0..num_entries {
             reader.refill();
 
             index += 1;
@@ -184,24 +189,15 @@ impl PackedStringTableState {
                 index += reader.read_var_u32() as i32 + 1;
             }
 
-            let key = reader.read_bool().then(|| {
-                let delta_zero = if delta_pos > 32 { delta_pos & 31 } else { 0 };
-                let key = if reader.read_bool() {
-                    let pos = (delta_zero + reader.read_bits_unchecked(5) as usize) & 31;
-                    let size = reader.read_bits_unchecked(5) as usize;
-
-                    if delta_pos < pos || self.keys[pos].len() < size {
-                        reader.read_cstring()
-                    } else {
-                        self.keys[pos][..size].to_string() + &reader.read_cstring()
-                    }
-                } else {
-                    reader.read_cstring()
-                };
-                self.keys[delta_pos & 31].clone_from(&key);
-                delta_pos += 1;
-                key
-            });
+            let key = super::read_key(
+                &mut reader,
+                &mut self.keys,
+                sequence as usize,
+                self.original_keys.get(&index).map(String::as_str),
+            );
+            if let Some(key) = &key {
+                self.original_keys.insert(index, key.clone());
+            }
 
             let mut value_compressed = false;
             reader.refill();

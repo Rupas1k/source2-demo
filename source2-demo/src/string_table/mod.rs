@@ -218,7 +218,6 @@ impl StringTable {
         let items = &mut self.items;
         let mut reader = SliceReader::new(buf);
         let mut index = -1;
-        let mut delta_pos = 0;
         let mut keys = self.keys.borrow_mut();
 
         let mut modified = vec![];
@@ -227,7 +226,7 @@ impl StringTable {
             return Ok(modified);
         }
 
-        for _ in 0..num_updates {
+        for sequence in 0..num_updates {
             reader.refill();
 
             index += 1;
@@ -235,25 +234,8 @@ impl StringTable {
                 index += reader.read_var_u32() as i32 + 1;
             }
 
-            let key = reader.read_bool().then(|| {
-                let delta_zero = if delta_pos > 32 { delta_pos & 31 } else { 0 };
-                let key = if reader.read_bool() {
-                    let pos = (delta_zero + reader.read_bits_unchecked(5) as usize) & 31;
-                    let size = reader.read_bits_unchecked(5) as usize;
-
-                    if delta_pos < pos || keys[pos].len() < size {
-                        reader.read_cstring()
-                    } else {
-                        let x = String::new();
-                        x + &keys[pos][..size] + &reader.read_cstring()
-                    }
-                } else {
-                    reader.read_cstring()
-                };
-                keys[delta_pos & 31].clone_from(&key);
-                delta_pos += 1;
-                key
-            });
+            let previous = items.get(index as usize).map(|item| item.key.as_str());
+            let key = read_key(&mut reader, &mut keys, sequence as usize, previous);
 
             reader.refill();
             let value = reader.read_bool().then(|| {
@@ -281,9 +263,7 @@ impl StringTable {
                 });
 
                 if self.name == "instancebaseline" {
-                    let baseline_key = key
-                        .as_deref()
-                        .or_else(|| items.get(index as usize).map(|item| item.key.as_str()));
+                    let baseline_key = key.as_deref().or(previous);
                     if let Some(baseline_key) = baseline_key {
                         baselines.add_baseline(baseline_key.parse().unwrap_or(-1), value.clone());
                     }
@@ -306,4 +286,31 @@ impl StringTable {
 
         Ok(modified)
     }
+}
+
+fn read_key(
+    reader: &mut SliceReader<'_>,
+    history: &mut [String],
+    sequence: usize,
+    previous: Option<&str>,
+) -> Option<String> {
+    let key = reader.read_bool().then(|| {
+        if !reader.read_bool() {
+            return reader.read_cstring();
+        }
+        let base = sequence.saturating_sub(32);
+        let slot = (base + reader.read_bits_unchecked(5) as usize) & 31;
+        let size = reader.read_bits_unchecked(5) as usize;
+        let suffix = reader.read_cstring();
+        match history[slot].get(..size) {
+            Some(prefix) if slot <= sequence => prefix.to_owned() + &suffix,
+            _ => suffix,
+        }
+    });
+
+    // Every update occupies a history slot, even when the wire omits its key.
+    let entry = &mut history[sequence & 31];
+    entry.clear();
+    entry.push_str(key.as_deref().or(previous).unwrap_or_default());
+    key
 }
