@@ -837,7 +837,7 @@ pub fn rewrite_svc_update_string_table(attr: TokenStream, item: TokenStream) -> 
 /// - `entity: &Entity`
 /// - `field_name: &str`
 ///
-/// Without a field filter, raw values and field names can appear in either
+/// With `FieldValue` or `&FieldValue`, the value and field name can appear in either
 /// order. For typed handlers, put `field_name: &str` before the value because
 /// the value itself may also be a string.
 ///

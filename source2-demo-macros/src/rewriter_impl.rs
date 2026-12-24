@@ -354,8 +354,8 @@ fn rewrite_field_method_args(method: &syn::ImplItemFn, value_arg_index: usize) -
             quote! { entity }
         } else if is_shared_str(ty) {
             quote! { field_name }
-        } else if is_field_value_ref_type(ty) {
-            quote! { value }
+        } else if is_rewrite_field_value_type(ty) {
+            return Err(syn::Error::new_spanned(pat_type, "#[rewrite_field] accepts only one value argument"));
         } else {
             return Err(syn::Error::new_spanned(pat_type, "unsupported #[rewrite_field] argument"));
         };
@@ -366,13 +366,20 @@ fn rewrite_field_method_args(method: &syn::ImplItemFn, value_arg_index: usize) -
 }
 
 fn rewrite_field_value(method: &syn::ImplItemFn, typed: bool) -> syn::Result<(usize, &Type)> {
-    // A raw callback may take a field name after its value.
+    // An explicit FieldValue takes precedence over a trailing &str field name.
+    let mut candidate = None;
     for (index, input) in method.sig.inputs.iter().enumerate().skip(1).rev() {
         let FnArg::Typed(arg) = input else { continue };
         let ty = arg.ty.as_ref();
-        if is_raw_field_value_type(ty) || (typed && is_rewrite_field_value_type(ty)) {
+        if is_raw_field_value_type(ty) {
             return Ok((index, ty));
         }
+        if typed && candidate.is_none() && is_rewrite_field_value_type(ty) {
+            candidate = Some((index, ty));
+        }
+    }
+    if let Some(value) = candidate {
+        return Ok(value);
     }
     let message = if typed {
         "#[rewrite_field] needs a value argument"

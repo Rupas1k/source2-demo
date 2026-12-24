@@ -4962,6 +4962,27 @@ mod field_rewrite {
     }
 
     #[test]
+    fn filtered_raw_callback_accepts_field_name_after_value() {
+        struct Raw;
+        #[rewriter]
+        impl Raw {
+            #[rewrite_field(field = "target")]
+            fn flip(&mut self, value: &FieldValue, name: &str) -> bool {
+                assert_eq!(name, "target");
+                !value.bool()
+            }
+        }
+
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(Raw);
+        assert_eq!(
+            writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
+            [0, EDITED]
+        );
+    }
+
+    #[test]
     fn raw_callbacks_remain_eligible_and_first_replacement_wins() {
         struct Mixed(usize);
         #[rewriter]
