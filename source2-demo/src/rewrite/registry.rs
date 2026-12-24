@@ -33,6 +33,11 @@ impl<'a> Registry<'a> {
         self.interests.intersects(interests)
     }
 
+    pub fn entity_rewriter(&self, index: usize) -> RefMut<'_, dyn DemoRewriter + 'a> {
+        let slot = RewriteInterests::ENTITY_FIELDS.bits().trailing_zeros() as usize;
+        self.handlers[self.subscribers[slot][index]].borrow_mut()
+    }
+
     pub fn subscribers(
         &self,
         flag: RewriteInterests,

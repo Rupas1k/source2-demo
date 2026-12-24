@@ -75,7 +75,7 @@ where
         };
 
         let mut entity = Entity::new(0, 0, class, Default::default());
-        if !self.select_rewriters(entity.class().name()) {
+        if !self.entity_rewrite.has_field_handlers(&entity.class) {
             return Ok(None);
         }
 

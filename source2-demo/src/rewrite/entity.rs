@@ -16,6 +16,7 @@ use std::rc::Rc;
 // Cache only static filters. A match still runs the actual callbacks.
 pub(super) struct ClassFilterCache {
     class: Rc<Class>,
+    pub(super) handlers: Box<[usize]>,
     // Root fields are dense. The outer Option marks a populated slot,
     // and a missing name in that slot means no filter matched.
     roots: Vec<Option<Option<Rc<str>>>>,
@@ -23,28 +24,39 @@ pub(super) struct ClassFilterCache {
 }
 
 impl ClassFilterCache {
-    fn new(class: &Rc<Class>) -> Self {
+    fn new(class: &Rc<Class>, filters: &[FieldRewriteFilter]) -> Self {
+        let handlers: Box<[_]> = filters
+            .iter()
+            .enumerate()
+            .filter(|(_, filter)| !filter.standalone && (filter.matches)(class.name(), None))
+            .map(|(index, _)| index)
+            .collect();
+        let roots = if handlers.is_empty() {
+            Vec::new()
+        } else {
+            vec![None; class.serializer.fields.len()]
+        };
         Self {
             class: class.clone(),
-            roots: vec![None; class.serializer.fields.len()],
+            handlers,
+            roots,
             nested: HashMap::default(),
         }
     }
 
     fn matching_name(&mut self, filters: &[FieldRewriteFilter], fp: &FieldPath) -> Option<Rc<str>> {
         let class = &self.class;
+        let matching = || self.handlers.iter().map(|&i| &filters[i]);
         let resolve = || {
-            let path_hit = filters
-                .iter()
-                .any(|filter| filter.paths.is_some_and(|matches| matches(class, fp)));
-            let uses_name = filters.iter().any(|filter| filter.uses_name);
+            let path_hit =
+                matching().any(|filter| filter.paths.is_some_and(|matches| matches(class, fp)));
+            let uses_name = matching().any(|filter| filter.uses_name);
             if !path_hit && !uses_name {
                 return None;
             }
             let name = class.serializer.get_name(fp);
             (path_hit
-                || filters
-                    .iter()
+                || matching()
                     .any(|filter| filter.uses_name && (filter.matches)(class.name(), Some(&name))))
             .then_some(name)
         };
@@ -59,17 +71,15 @@ impl ClassFilterCache {
 }
 
 impl EntityRewriteState {
-    fn class_cache<'c>(
-        caches: &'c mut HashMap<i32, ClassFilterCache>,
-        class: &Rc<Class>,
-    ) -> &'c mut ClassFilterCache {
-        let cache = caches
+    pub(super) fn has_field_handlers(&mut self, class: &Rc<Class>) -> bool {
+        let cache = self
+            .filter_cache
             .entry(class.id())
-            .or_insert_with(|| ClassFilterCache::new(class));
+            .or_insert_with(|| ClassFilterCache::new(class, &self.filters));
         if !Rc::ptr_eq(&cache.class, class) {
-            *cache = ClassFilterCache::new(class);
+            *cache = ClassFilterCache::new(class, &self.filters);
         }
-        cache
+        !cache.handlers.is_empty()
     }
 
     pub(super) fn read_paths(&mut self, reader: &mut SliceReader) {
@@ -81,7 +91,10 @@ impl EntityRewriteState {
     pub(super) fn decode_tracked_fields(&mut self, reader: &mut SliceReader, entity: &mut Entity) {
         let class = &entity.class;
         self.decoded_fields.clear();
-        let cache = Self::class_cache(&mut self.filter_cache, class);
+        let cache = self
+            .filter_cache
+            .get_mut(&class.id())
+            .expect("class filter");
         let mut decode = |reader: &mut SliceReader, fp: &FieldPath| {
             let (decoder, container) = class.serializer.get_decoder(fp);
             let value_start = bit_position(reader);
@@ -317,7 +330,7 @@ where
         bits: Option<usize>,
     ) {
         let track = self.should_track_entity(event, entity);
-        let rewrite = self.select_rewriters(entity.class().name());
+        let rewrite = self.entity_rewrite.has_field_handlers(&entity.class);
         if !rewrite && track {
             self.parser.field_reader.read_class_fields(
                 reader,
@@ -341,10 +354,11 @@ where
             for i in 0..self.entity_rewrite.rewrite_paths.len() {
                 let fp = self.entity_rewrite.rewrite_paths[i];
                 let (decoder, container) = entity.class.serializer.get_decoder(&fp);
-                let cache = EntityRewriteState::class_cache(
-                    &mut self.entity_rewrite.filter_cache,
-                    &entity.class,
-                );
+                let cache = self
+                    .entity_rewrite
+                    .filter_cache
+                    .get_mut(&entity.class.id())
+                    .expect("class filter");
                 let Some(name) = cache.matching_name(&self.entity_rewrite.filters, &fp) else {
                     decoder.skip(reader);
                     continue;

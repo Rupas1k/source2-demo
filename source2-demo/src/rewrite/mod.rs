@@ -51,7 +51,6 @@ struct FieldRewriteFilter {
     paths: Option<fn(&crate::Class, &FieldPath) -> bool>,
     uses_name: bool,
     standalone: bool,
-    enabled: bool,
 }
 
 struct EntityRewriteState {
@@ -172,7 +171,6 @@ where
                 paths: rewriter.field_path_filter(),
                 uses_name: rewriter.field_rewrite_uses_name(),
                 standalone: rewriter.is_entity_filter_only(),
-                enabled: false,
             });
         }
         let rewriter = Rc::new(RefCell::new(rewriter));
@@ -233,15 +231,6 @@ where
             .any(|filter| (filter.matches)(class, field))
     }
 
-    pub(crate) fn select_rewriters(&mut self, class: &str) -> bool {
-        let mut any = false;
-        for filter in &mut self.entity_rewrite.filters {
-            filter.enabled = !filter.standalone && (filter.matches)(class, None);
-            any |= filter.enabled;
-        }
-        any
-    }
-
     fn should_track_entity(&mut self, event: EntityEvents, entity: &Entity) -> bool {
         let mut requested = false;
         let mut has_handler = false;
@@ -272,19 +261,13 @@ where
         value: &FieldValue,
     ) -> Option<FieldValue> {
         let ctx = &self.parser.context;
-        self.rewriters
-            .subscribers(RewriteInterests::ENTITY_FIELDS)
-            .zip(&self.entity_rewrite.filters)
-            .filter(|(_, filter)| filter.enabled)
-            .find_map(|(mut rewriter, _)| {
-                rewriter.replace_entity_field_by_path(
-                    ctx,
-                    event,
-                    entity,
-                    field_name,
-                    Some(path),
-                    value,
-                )
+        self.entity_rewrite.filter_cache[&entity.class.id()]
+            .handlers
+            .iter()
+            .find_map(|&index| {
+                self.rewriters
+                    .entity_rewriter(index)
+                    .replace_entity_field_by_path(ctx, event, entity, field_name, Some(path), value)
             })
     }
 

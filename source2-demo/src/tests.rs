@@ -4429,7 +4429,7 @@ mod field_rewrite {
         let mut replay = Vec::new();
         let mut writer = fixture(&mut replay);
         writer.add_rewriter(Other);
-        assert!(!writer.select_rewriters("CTest"));
+        assert!(!writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().1);
         writer.add_rewriter(Edit(true));
         assert!(!writer.matches_field("CTest", Some("first")));
         assert!(writer.matches_field("COther", Some("first")));
@@ -4901,6 +4901,63 @@ mod field_rewrite {
             let entity = &writer.parser.context.entities.entities_vec[0];
             assert_eq!(entity.get_property("last").is_ok(), track);
         }
+    }
+
+    #[test]
+    fn writer_caches_class_eligibility_in_entity_subscriber_order() {
+        use crate::writer::RewriteInterests;
+        use std::cell::Cell;
+
+        thread_local! {
+            static CLASS_CHECKS: Cell<usize> = const { Cell::new(0) };
+        }
+
+        struct Packets;
+        impl DemoRewriter for Packets {
+            fn interests(&self) -> RewriteInterests {
+                RewriteInterests::PACKET_MESSAGE
+            }
+        }
+
+        struct Flip;
+        impl DemoRewriter for Flip {
+            fn interests(&self) -> RewriteInterests {
+                RewriteInterests::ENTITY_FIELDS
+            }
+
+            fn field_rewrite_filter(&self) -> fn(&str, Option<&str>) -> bool {
+                |class, field| {
+                    if field.is_none() {
+                        CLASS_CHECKS.with(|checks| checks.set(checks.get() + 1));
+                    }
+                    class == "CTest" && field.is_none_or(|name| name == "target")
+                }
+            }
+
+            fn replace_entity_field(
+                &mut self,
+                _: &Context,
+                _: EntityEvents,
+                _: &Entity,
+                name: &str,
+                _: &FieldValue,
+            ) -> Option<FieldValue> {
+                (name == "target").then_some(FieldValue::Boolean(true))
+            }
+        }
+
+        let mut replay = Vec::new();
+        let mut writer = fixture(&mut replay);
+        writer.add_rewriter(Packets);
+        writer.add_rewriter(Other);
+        writer.add_rewriter(Flip);
+        for _ in 0..3 {
+            assert_eq!(
+                writer.rewrite_entity_data(&[0, INPUT], 1, None).unwrap().0,
+                [0, EDITED]
+            );
+        }
+        assert_eq!(CLASS_CHECKS.with(Cell::get), 1);
     }
 
     #[test]
